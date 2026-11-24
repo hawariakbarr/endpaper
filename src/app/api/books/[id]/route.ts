@@ -1,0 +1,123 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { isAuthenticated } from "@/lib/auth";
+import { cacheCoverAsset } from "@/lib/book-lookup";
+import {
+  deleteBook,
+  getLibrarySnapshot,
+  recordReadingSession,
+  updateBook
+} from "@/lib/storage";
+
+const patchBookSchema = z.object({
+  title: z.string().min(1).max(240).optional(),
+  subtitle: z.string().max(240).optional(),
+  authors: z.array(z.string().min(1).max(120)).min(1).optional(),
+  synopsis: z.string().max(4000).optional(),
+  publishedYear: z.number().int().min(1000).max(2100).optional(),
+  pageCount: z.number().int().min(1).max(10000).optional(),
+  isbn: z.string().max(32).optional(),
+  categories: z.array(z.string().max(80)).optional(),
+  coverUrl: z.string().optional(),
+  spineColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  status: z.enum(["reading", "finished", "want_to_read", "paused"]).optional(),
+  format: z.enum(["physical", "kindle", "both"]).optional(),
+  isFavorite: z.boolean().optional(),
+  progressMode: z.enum(["pages", "percent"]).optional(),
+  currentPage: z.number().int().min(0).optional(),
+  percentComplete: z.number().int().min(0).max(100).optional(),
+  rating: z.number().int().min(1).max(5).nullable().optional(),
+  startedAt: z.string().nullable().optional(),
+  finishedAt: z.string().nullable().optional(),
+  ebookBookmark: z.string().max(500).nullable().optional(),
+  logSession: z.boolean().optional()
+});
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  if (!(await isAuthenticated())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const { id } = await context.params;
+  try {
+    const raw = await request.json();
+    const parsed = patchBookSchema.safeParse(raw);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Invalid update fields.", details: parsed.error.flatten() },
+        { status: 400 }
+      );
+    }
+
+    const { logSession, rating, startedAt, finishedAt, ebookBookmark, ...rest } =
+      parsed.data;
+    const snapshot = await getLibrarySnapshot();
+    const before = snapshot.books.find((b) => b.id === id);
+    if (!before) {
+      return NextResponse.json({ error: "Book not found." }, { status: 404 });
+    }
+
+    let coverUrl = rest.coverUrl;
+    if (coverUrl && coverUrl !== before.coverUrl) {
+      coverUrl = await cacheCoverAsset(coverUrl, id);
+    }
+
+    const patch: Record<string, unknown> = {
+      ...rest,
+      ...(coverUrl !== undefined ? { coverUrl } : {}),
+      ...(rating !== undefined ? { rating: rating ?? undefined } : {}),
+      ...(startedAt !== undefined ? { startedAt: startedAt ?? undefined } : {}),
+      ...(finishedAt !== undefined ? { finishedAt: finishedAt ?? undefined } : {}),
+      ...(ebookBookmark !== undefined
+        ? { ebookBookmark: ebookBookmark ?? undefined }
+        : {})
+    };
+
+    const updated = await updateBook(id, patch);
+    if (!updated) {
+      return NextResponse.json({ error: "Book not found." }, { status: 404 });
+    }
+
+    // Automatically log reading session if progress increased
+    let session = null;
+    const pagesDelta = Math.max(0, updated.currentPage - before.currentPage);
+    const percentDelta = Math.max(
+      0,
+      updated.percentComplete - before.percentComplete
+    );
+    if (logSession && (pagesDelta > 0 || percentDelta > 0)) {
+      session = await recordReadingSession({
+        bookId: id,
+        pagesDelta,
+        percentDelta
+      });
+    }
+
+    return NextResponse.json({ book: updated, session });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to update book" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  if (!(await isAuthenticated())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const { id } = await context.params;
+  const removed = await deleteBook(id);
+  if (!removed) {
+    return NextResponse.json(
+      { error: "Cannot delete this item." },
+      { status: 400 }
+    );
+  }
+  return NextResponse.json({ deleted: true });
+}

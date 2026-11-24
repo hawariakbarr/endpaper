@@ -1,0 +1,29 @@
+import { NextResponse } from "next/server";
+import { isAuthenticated } from "@/lib/auth";
+import { getLibrarySnapshot } from "@/lib/storage";
+import type { LibraryBackupPayload } from "@/types/library";
+
+export async function GET() {
+  if (!(await isAuthenticated())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const snapshot = await getLibrarySnapshot();
+  const payload: LibraryBackupPayload = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    books: snapshot.books,
+    journalPages: snapshot.journalPages,
+    readingSessions: snapshot.readingSessions,
+    settings: snapshot.settings
+  };
+
+  const today = new Date().toISOString().slice(0, 10);
+  return new NextResponse(JSON.stringify(payload, null, 2), {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Disposition": `attachment; filename="ex-libris-mila-backup-${today}.json"`
+    }
+  });
+}

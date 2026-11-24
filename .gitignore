@@ -1,0 +1,16 @@
+node_modules/
+.next/
+out/
+.env
+.env.local
+.env.*.local
+.data/
+decisions.tsv
+public/pdf.worker.min.mjs
+public/pdfjs/
+test-results/
+playwright-report/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+.DS_Store

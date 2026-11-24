@@ -1,0 +1,206 @@
+export type BookStatus = "reading" | "finished" | "want_to_read" | "paused";
+
+export type ShelfTabId =
+  | "all"
+  | "reading"
+  | "finished"
+  | "want_to_read"
+  | "paused"
+  | "favorites";
+
+export type BookFormat = "physical" | "kindle" | "both";
+
+export type ProgressMode = "pages" | "percent";
+
+export type EbookFormat = "epub" | "pdf";
+
+export interface EbookMatch {
+  format: EbookFormat;
+  source: "gutendex" | "standard_ebooks" | "internet_archive" | "personal_opds";
+  label: string;
+  downloadUrl: string;
+  title?: string;
+  authors?: string[];
+}
+
+export type PaperStyle = "plain" | "dots" | "ruled";
+
+export type BookSource =
+  | "manual"
+  | "ai_search"
+  | "epub"
+  | "pdf"
+  | "kindle_clippings"
+  | "cover_photo"
+  | "goodreads_csv"
+  | "storygraph_csv"
+  | "starter";
+
+export type InkColor = "#1F3FB0" | "#141414" | "#9E3B2B" | "#2E5A44";
+
+export interface InkStrokePoint {
+  x: number;
+  y: number;
+  pressure: number;
+}
+
+export interface InkStroke {
+  id: string;
+  points: InkStrokePoint[];
+  color: string;
+  width: number;
+  /** "ink" stays visible as freehand art/doodle; "converted" is attached to a spatial note */
+  mode: "ink" | "converted";
+  linkedNoteId?: string;
+  createdAt: string;
+}
+
+export interface SpatialNote {
+  id: string;
+  /** Normalized percentages (0-100) relative to the notebook page canvas so notes stay anchored across tablet/desktop resizes */
+  xPct: number;
+  yPct: number;
+  widthPct: number;
+  text: string;
+  color: string;
+  sourceStrokeIds: string[];
+  showOriginalInk: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BookQuote {
+  id: string;
+  text: string;
+  location?: string;
+  source: "manual" | "kindle" | "reader";
+  createdAt: string;
+}
+
+export interface JournalPage {
+  id: string;
+  bookId: string;
+  pageNumber: number;
+  entryDate: string;
+  title: string;
+  paperStyle: PaperStyle;
+  bodyText: string;
+  inkStrokes: InkStroke[];
+  spatialNotes: SpatialNote[];
+  quotes: BookQuote[];
+  mood?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Book {
+  id: string;
+  title: string;
+  subtitle?: string;
+  authors: string[];
+  synopsis: string;
+  publishedYear?: number;
+  pageCount?: number;
+  isbn?: string;
+  language?: string;
+  categories: string[];
+  coverUrl?: string;
+  spineColor: string;
+  spineTextColor: string;
+  status: BookStatus;
+  format: BookFormat;
+  isFavorite: boolean;
+  isPersonalJournal: boolean;
+  progressMode: ProgressMode;
+  currentPage: number;
+  percentComplete: number;
+  rating?: number;
+  startedAt?: string;
+  finishedAt?: string;
+  source: BookSource;
+  ebookFormat?: EbookFormat;
+  ebookFileName?: string;
+  ebookSizeBytes?: number;
+  ebookBookmark?: string;
+  ebookSourceLabel?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReadingSession {
+  id: string;
+  bookId: string;
+  sessionDate: string;
+  pagesDelta: number;
+  percentDelta: number;
+  durationSeconds?: number;
+  note?: string;
+  createdAt: string;
+}
+
+export interface CsvImportedBook {
+  title: string;
+  authors: string[];
+  isbn?: string;
+  pageCount?: number;
+  publishedYear?: number;
+  status: BookStatus;
+  format: BookFormat;
+  rating?: number;
+  finishedAt?: string;
+  review?: string;
+  sourcePlatform: "goodreads" | "storygraph";
+}
+
+export interface LibraryBackupPayload {
+  version: 1;
+  exportedAt: string;
+  books: Book[];
+  journalPages: JournalPage[];
+  readingSessions: ReadingSession[];
+  settings: LibrarySettings;
+}
+
+export interface LibrarySettings {
+  id: string;
+  yearlyGoal: number;
+  birthdayLetterSeen: boolean;
+  theme: "paper" | "night";
+  opdsUrl?: string;
+  updatedAt: string;
+}
+
+export interface LibrarySnapshot {
+  books: Book[];
+  journalPages: JournalPage[];
+  readingSessions: ReadingSession[];
+  settings: LibrarySettings;
+  storageMode: "supabase" | "local";
+  aiConfigured: boolean;
+}
+
+export interface BookSearchCandidate {
+  id: string;
+  title: string;
+  subtitle?: string;
+  authors: string[];
+  synopsis: string;
+  publishedYear?: number;
+  pageCount?: number;
+  isbn?: string;
+  categories: string[];
+  coverUrl?: string;
+  source: "google_books" | "open_library" | "ai_resolved";
+  confidenceNote?: string;
+  ebookMatches?: EbookMatch[];
+}
+
+export interface KindleImportBook {
+  title: string;
+  author: string;
+  highlights: Array<{
+    text: string;
+    location?: string;
+    addedAt?: string;
+  }>;
+}

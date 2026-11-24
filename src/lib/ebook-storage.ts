@@ -1,0 +1,318 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import crypto from "node:crypto";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { EbookFormat } from "@/types/library";
+
+export const MAX_EBOOK_BYTES = 50 * 1024 * 1024; // 50 MB max per ebook
+
+const EBOOKS_DIR = path.join(process.cwd(), ".data", "ebooks");
+const EBOOKS_BUCKET = "ebooks";
+
+const LEGAL_EBOOK_HOSTS = new Set([
+  "gutenberg.org",
+  "www.gutenberg.org",
+  "standardebooks.org",
+  "www.standardebooks.org",
+  "archive.org",
+  "openlibrary.org",
+  "books.google.com"
+]);
+
+function getSupabaseAdmin(): SupabaseClient | null {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return null;
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+}
+
+function safeBookSlug(bookId: string): string {
+  const clean = bookId.replace(/[^a-zA-Z0-9_-]/g, "");
+  if (!clean) throw new Error("Invalid book identifier.");
+  return clean;
+}
+
+export function isBlockedMetadataHost(rawHost: string): boolean {
+  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    host === "169.254.169.254" ||
+    host.startsWith("169.254.") ||
+    host === "metadata.google.internal" ||
+    host === "metadata.goog" ||
+    host === "fd00:ec2::254" ||
+    host.startsWith("fe80:")
+  ) {
+    return true;
+  }
+  // IPv4-mapped IPv6 forms (e.g. ::ffff:169.254.169.254 or ::ffff:a9fe:a9fe)
+  if (
+    host.includes("::ffff:169.254.") ||
+    host.includes("::ffff:a9fe:") ||
+    host === "0:0:0:0:0:ffff:a9fe:a9fe"
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function validateEbookMagicBytes(
+  buffer: Buffer,
+  format: EbookFormat
+): boolean {
+  if (buffer.length < 16) return false;
+  if (format === "epub") {
+    // ZIP local file header: PK\x03\x04
+    return (
+      buffer[0] === 0x50 &&
+      buffer[1] === 0x4b &&
+      buffer[2] === 0x03 &&
+      buffer[3] === 0x04
+    );
+  }
+  // PDF specification allows `%PDF-X.Y` anywhere within the first 1024 bytes;
+  // reject HTML/script polyglot prefixes ahead of the PDF header.
+  const head = buffer
+    .subarray(0, Math.min(buffer.length, 1024))
+    .toString("latin1");
+  const match = /%PDF-\d\.\d/.exec(head);
+  if (!match) return false;
+  const prefix = head.slice(0, match.index).toLowerCase();
+  if (/<(?:!doctype|html|script|svg|body|head)\b/.test(prefix)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Validates that a remote ebook fetch URL belongs either to a known legal
+ * public-domain / open-access host or to the user's configured Personal OPDS origin.
+ */
+export function isApprovedRemoteEbookUrl(
+  rawUrl: string,
+  configuredOpdsUrl?: string
+): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+
+  const proto = parsed.protocol.toLowerCase();
+  if (proto !== "https:" && proto !== "http:") return false;
+
+  const host = parsed.hostname.toLowerCase();
+  if (isBlockedMetadataHost(host)) return false;
+
+  // Exact origin match for the user's own configured Calibre-Web / Kavita OPDS server
+  if (configuredOpdsUrl) {
+    try {
+      const opdsParsed = new URL(configuredOpdsUrl);
+      if (
+        !isBlockedMetadataHost(opdsParsed.hostname) &&
+        parsed.origin.toLowerCase() === opdsParsed.origin.toLowerCase()
+      ) {
+        return true;
+      }
+    } catch {
+      // ignore malformed opdsUrl
+    }
+  }
+
+  if (proto !== "https:") return false;
+  if (LEGAL_EBOOK_HOSTS.has(host)) return true;
+  if (host.endsWith(".archive.org") || host.endsWith(".gutenberg.org")) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Performs an SSRF-safe bounded remote download with manual redirect validation
+ * before every hop and streaming byte-limit enforcement (never buffers > maxBytes).
+ */
+export async function fetchApprovedRemoteBuffer(
+  initialUrl: string,
+  opts: {
+    configuredOpdsUrl?: string;
+    maxBytes?: number;
+    timeoutMs?: number;
+    headers?: Record<string, string>;
+  } = {}
+): Promise<Buffer> {
+  const maxBytes = opts.maxBytes ?? MAX_EBOOK_BYTES;
+  const timeoutMs = opts.timeoutMs ?? 25000;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    let currentUrl = initialUrl;
+    let res: Response | null = null;
+
+    for (let hop = 0; hop < 5; hop++) {
+      if (!isApprovedRemoteEbookUrl(currentUrl, opts.configuredOpdsUrl)) {
+        throw new Error(
+          "Only approved open-access hosts (Project Gutenberg, Standard Ebooks, Internet Archive) or your configured Personal OPDS server are allowed."
+        );
+      }
+      res = await fetch(currentUrl, {
+        signal: controller.signal,
+        redirect: "manual",
+        headers: opts.headers
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get("location");
+        if (!loc) throw new Error("Remote host sent redirect without location.");
+        currentUrl = new URL(loc, currentUrl).toString();
+        continue;
+      }
+      break;
+    }
+
+    if (!res) throw new Error("No response from remote ebook host.");
+    if (res.status >= 300 && res.status < 400) {
+      throw new Error("Too many redirects while fetching remote ebook.");
+    }
+    if (!res.ok) {
+      throw new Error(`Could not download remote ebook (HTTP ${res.status}).`);
+    }
+
+    const declaredLen = Number(res.headers.get("content-length") || 0);
+    if (declaredLen > maxBytes) {
+      throw new Error("Remote ebook exceeds the 50 MB size limit.");
+    }
+
+    if (!res.body) {
+      const ab = await res.arrayBuffer();
+      if (ab.byteLength > maxBytes) {
+        throw new Error("Remote ebook exceeds the 50 MB size limit.");
+      }
+      return Buffer.from(ab);
+    }
+
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new Error("Remote ebook exceeds the 50 MB size limit.");
+        }
+        chunks.push(value);
+      }
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function saveEbookFile(
+  bookId: string,
+  format: EbookFormat,
+  buffer: Buffer
+): Promise<{ sizeBytes: number }> {
+  if (buffer.length === 0) {
+    throw new Error("Ebook file is empty.");
+  }
+  if (buffer.length > MAX_EBOOK_BYTES) {
+    throw new Error("Ebook file exceeds the 50 MB size limit.");
+  }
+  if (!validateEbookMagicBytes(buffer, format)) {
+    throw new Error(
+      `File does not look like a valid ${format.toUpperCase()} document.`
+    );
+  }
+
+  const slug = safeBookSlug(bookId);
+  const fileName = `${slug}.${format}`;
+  const otherFormat: EbookFormat = format === "epub" ? "pdf" : "epub";
+  const otherFileName = `${slug}.${otherFormat}`;
+
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    const contentType =
+      format === "epub" ? "application/epub+zip" : "application/pdf";
+    const { error } = await supabase.storage
+      .from(EBOOKS_BUCKET)
+      .upload(fileName, buffer, {
+        contentType,
+        upsert: true
+      });
+    if (error) {
+      throw new Error(`Supabase ebook upload failed: ${error.message}`);
+    }
+    await supabase.storage
+      .from(EBOOKS_BUCKET)
+      .remove([otherFileName])
+      .catch(() => undefined);
+    return { sizeBytes: buffer.length };
+  }
+
+  await fs.mkdir(EBOOKS_DIR, { recursive: true });
+  const targetPath = path.join(EBOOKS_DIR, fileName);
+  const tempPath = `${targetPath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  await fs.writeFile(tempPath, buffer);
+  await fs.rename(tempPath, targetPath);
+  await fs
+    .unlink(path.join(EBOOKS_DIR, otherFileName))
+    .catch(() => undefined);
+
+  return { sizeBytes: buffer.length };
+}
+
+export async function readEbookFile(
+  bookId: string,
+  format: EbookFormat
+): Promise<{ buffer: Buffer; sizeBytes: number } | null> {
+  const slug = safeBookSlug(bookId);
+  const fileName = `${slug}.${format}`;
+
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    const { data, error } = await supabase.storage
+      .from(EBOOKS_BUCKET)
+      .download(fileName);
+    if (error || !data) return null;
+    const ab = await data.arrayBuffer();
+    const buffer = Buffer.from(ab);
+    return { buffer, sizeBytes: buffer.length };
+  }
+
+  try {
+    const targetPath = path.join(EBOOKS_DIR, fileName);
+    const buffer = await fs.readFile(targetPath);
+    return { buffer, sizeBytes: buffer.length };
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteEbookFile(bookId: string): Promise<void> {
+  let slug: string;
+  try {
+    slug = safeBookSlug(bookId);
+  } catch {
+    return;
+  }
+
+  const files = [`${slug}.epub`, `${slug}.pdf`];
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    await supabase.storage
+      .from(EBOOKS_BUCKET)
+      .remove(files)
+      .catch(() => undefined);
+    return;
+  }
+
+  await Promise.all(
+    files.map((f) => fs.unlink(path.join(EBOOKS_DIR, f)).catch(() => undefined))
+  );
+}

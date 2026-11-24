@@ -1,0 +1,1486 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import {
+  BookOpen,
+  BookOpenText,
+  Check,
+  Notebook,
+  Pause,
+  Play,
+  Plus,
+  Star,
+  Stop,
+  Timer,
+  Trash,
+  X
+} from "@phosphor-icons/react";
+import type {
+  Book,
+  BookFormat,
+  BookQuote,
+  BookStatus,
+  JournalPage,
+  ProgressMode
+} from "@/types/library";
+import { ARCHIVAL_SPINE_SWATCHES } from "@/lib/spine";
+import { INK_BLOBS, computeInkBlobRadius } from "@/lib/shelf-math";
+import { formatLocalIsoDate } from "@/lib/reading-metrics";
+import { deleteCachedEbook } from "@/lib/ebook-cache";
+import { BookCoverGraphic } from "@/components/BookArtwork";
+import { HybridJournalCanvas } from "@/components/HybridJournalCanvas";
+import type { ReaderProgressUpdate } from "@/components/EbookReaderPane";
+
+const EbookReaderPane = dynamic(
+  () => import("@/components/EbookReaderPane").then((m) => m.EbookReaderPane),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-full items-center justify-center p-12 text-sm text-[var(--muted)]">
+        Loading iPad reader...
+      </div>
+    )
+  }
+);
+
+interface BookDetailSheetProps {
+  book: Book | null;
+  pages: JournalPage[];
+  initialPageId?: string;
+  aiConfigured: boolean;
+  theme: "paper" | "night";
+  onClose: () => void;
+  onBookUpdated: (book: Book) => void;
+  onBookDeleted: (bookId: string) => void;
+  onPageSaved: (page: JournalPage) => void;
+  onPageDeleted: (pageId: string) => void;
+  onSessionLogged: () => Promise<void>;
+}
+
+type ReadingTimerState =
+  | { phase: "idle" }
+  | { phase: "running"; startedAtMs: number; accumulatedMs: number }
+  | { phase: "paused"; accumulatedMs: number }
+  | {
+      phase: "summary";
+      durationSeconds: number;
+      endValueInput: string;
+      note: string;
+    };
+
+function formatClock(totalSeconds: number): string {
+  const hrs = Math.floor(totalSeconds / 3600);
+  const mins = Math.floor((totalSeconds % 3600) / 60);
+  const secs = totalSeconds % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+}
+
+export function BookDetailSheet({
+  book,
+  pages,
+  initialPageId,
+  aiConfigured,
+  theme,
+  onClose,
+  onBookUpdated,
+  onBookDeleted,
+  onPageSaved,
+  onPageDeleted,
+  onSessionLogged
+}: BookDetailSheetProps) {
+  const [activeView, setActiveView] = useState<"read" | "journal" | "overview">(
+    "journal"
+  );
+  const [splitView, setSplitView] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
+  const [localPage, setLocalPage] = useState<JournalPage | null>(null);
+  const [saveStatus, setSaveStatus] = useState<"saved" | "saving" | "dirty">(
+    "saved"
+  );
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [progressInput, setProgressInput] = useState("");
+  const [savingBook, setSavingBook] = useState(false);
+  const [timerState, setTimerState] = useState<ReadingTimerState>({
+    phase: "idle"
+  });
+  const [timerNowMs, setTimerNowMs] = useState(() => Date.now());
+  const [lastSessionToast, setLastSessionToast] = useState<string | null>(null);
+
+  const inkCircleRefs = useRef<Array<SVGCircleElement | null>>([]);
+  const saveTimerRef = useRef<number | null>(null);
+  const dirtyPageRef = useRef<JournalPage | null>(null);
+  const activeBookIdRef = useRef<string | null>(book?.id ?? null);
+  activeBookIdRef.current = book?.id ?? null;
+
+  const sortedPages = useMemo(
+    () => [...pages].sort((a, b) => a.pageNumber - b.pageNumber),
+    [pages]
+  );
+
+  // Sync active tab, progress field, and stop timer cleanly when closing or switching books
+  useEffect(() => {
+    if (!book) {
+      setTimerState({ phase: "idle" });
+      setSplitView(false);
+      setFocusMode(false);
+      return;
+    }
+    setConfirmDelete(false);
+    setTimerState({ phase: "idle" });
+    setSplitView(false);
+    setFocusMode(false);
+    setLastSessionToast(null);
+    setActiveView("journal");
+    setProgressInput(
+      book.progressMode === "percent"
+        ? String(book.percentComplete)
+        : String(book.currentPage)
+    );
+
+    if (initialPageId && sortedPages.some((p) => p.id === initialPageId)) {
+      setSelectedPageId(initialPageId);
+    } else if (sortedPages.length > 0) {
+      setSelectedPageId(sortedPages[0].id);
+    } else {
+      setSelectedPageId(null);
+    }
+  }, [book?.id, initialPageId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Bind local editable copy of selected page only when switching books/pages (never clobbering active typing)
+  useEffect(() => {
+    if (!book) return;
+    if (dirtyPageRef.current && dirtyPageRef.current.id === selectedPageId) {
+      return;
+    }
+    const found = sortedPages.find((p) => p.id === selectedPageId) || sortedPages[0];
+    if (found) {
+      setLocalPage(found);
+      setSelectedPageId(found.id);
+      setSaveStatus("saved");
+    } else {
+      const today = formatLocalIsoDate();
+      setLocalPage({
+        id: `draft-${book.id}-1`,
+        bookId: book.id,
+        pageNumber: 1,
+        entryDate: today,
+        title: book.isPersonalJournal ? "Random thoughts" : "Reading notes",
+        paperStyle: book.isPersonalJournal ? "dots" : "ruled",
+        bodyText: "",
+        inkStrokes: [],
+        spatialNotes: [],
+        quotes: [],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      });
+      setSaveStatus("saved");
+    }
+  }, [book?.id, selectedPageId, sortedPages]);
+
+  const [coverReady, setCoverReady] = useState(false);
+
+  // Check if external cover image is genuinely loaded (>20px) before ink-bleed SVG mask
+  useEffect(() => {
+    setCoverReady(false);
+    if (!book?.coverUrl || book.isPersonalJournal) return;
+    let alive = true;
+    const probe = new Image();
+    probe.onload = () => {
+      if (alive && probe.naturalWidth > 20 && probe.naturalHeight > 20) {
+        setCoverReady(true);
+      }
+    };
+    probe.src = book.coverUrl;
+    return () => {
+      alive = false;
+    };
+  }, [book?.coverUrl, book?.isPersonalJournal]);
+
+  // Subtle ink-bleed reveal on cover when switching to Overview
+  useEffect(() => {
+    if (!book || activeView !== "overview" || !coverReady) return;
+    const reduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    ).matches;
+    const start = performance.now();
+    let rafId = 0;
+
+    const animateInk = (now: number) => {
+      const elapsed = reduced ? 3000 : now - start;
+      for (let i = 0; i < INK_BLOBS.length; i++) {
+        const c = inkCircleRefs.current[i];
+        if (!c) continue;
+        const r = computeInkBlobRadius(elapsed, INK_BLOBS[i].delay, 900, 620);
+        c.setAttribute("r", r.toFixed(1));
+      }
+      if (!reduced && elapsed < 1500) {
+        rafId = requestAnimationFrame(animateInk);
+      }
+    };
+    rafId = requestAnimationFrame(animateInk);
+    return () => cancelAnimationFrame(rafId);
+  }, [book, activeView]);
+
+  // Tick live reading timer every 500ms while running
+  useEffect(() => {
+    if (timerState.phase !== "running") return;
+    setTimerNowMs(Date.now());
+    const id = window.setInterval(() => setTimerNowMs(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, [timerState.phase]);
+
+  const flushPendingSaveRef = useRef<() => void>(() => {});
+
+  // Close on Escape (flushing any pending journal autosave and stopping timer first)
+  useEffect(() => {
+    if (!book) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        flushPendingSaveRef.current();
+        setTimerState({ phase: "idle" });
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [book, onClose]);
+
+  if (!book) return null;
+
+  const persistPage = async (pageToSave: JournalPage): Promise<JournalPage | null> => {
+    setSaveStatus("saving");
+    try {
+      const isDraft = pageToSave.id.startsWith("draft-");
+      const res = await fetch("/api/journal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(isDraft ? {} : { id: pageToSave.id }),
+          bookId: pageToSave.bookId,
+          pageNumber: pageToSave.pageNumber,
+          entryDate: pageToSave.entryDate,
+          title: pageToSave.title,
+          paperStyle: pageToSave.paperStyle,
+          bodyText: pageToSave.bodyText,
+          inkStrokes: pageToSave.inkStrokes,
+          spatialNotes: pageToSave.spatialNotes,
+          quotes: pageToSave.quotes,
+          mood: pageToSave.mood
+        })
+      });
+      const data = await res.json();
+      if (res.ok && data.page) {
+        onPageSaved(data.page);
+        if (activeBookIdRef.current === pageToSave.bookId) {
+          if (dirtyPageRef.current === pageToSave) {
+            dirtyPageRef.current = null;
+            setSaveStatus("saved");
+          }
+          if (isDraft) {
+            setSelectedPageId(data.page.id);
+            setLocalPage(data.page);
+          }
+        }
+        return data.page as JournalPage;
+      }
+      if (activeBookIdRef.current === pageToSave.bookId) {
+        setSaveStatus("dirty");
+      }
+      return null;
+    } catch {
+      if (activeBookIdRef.current === pageToSave.bookId) {
+        setSaveStatus("dirty");
+      }
+      return null;
+    }
+  };
+
+  const flushPendingSave = () => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (dirtyPageRef.current) {
+      const pending = dirtyPageRef.current;
+      void persistPage(pending);
+    }
+  };
+  flushPendingSaveRef.current = flushPendingSave;
+
+  const handleCloseSheet = () => {
+    flushPendingSave();
+    setTimerState({ phase: "idle" });
+    onClose();
+  };
+
+  const handlePageEdit = (updated: JournalPage) => {
+    dirtyPageRef.current = updated;
+    setLocalPage(updated);
+    setSaveStatus("dirty");
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      void persistPage(updated);
+    }, 650);
+  };
+
+  const handleCreateNewPage = async () => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    let persistedDraftPageNumber = 0;
+    if (dirtyPageRef.current) {
+      const pending = dirtyPageRef.current;
+      const saved = await persistPage(pending);
+      if (saved) persistedDraftPageNumber = saved.pageNumber;
+    }
+    const maxPageNum = Math.max(
+      persistedDraftPageNumber,
+      ...sortedPages.map((p) => p.pageNumber),
+      0
+    );
+    const nextNum = maxPageNum + 1;
+    const res = await fetch("/api/journal", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        bookId: book.id,
+        pageNumber: nextNum,
+        entryDate: formatLocalIsoDate(),
+        title: `Page ${nextNum}`,
+        paperStyle: localPage?.paperStyle || "dots",
+        bodyText: "",
+        inkStrokes: [],
+        spatialNotes: [],
+        quotes: []
+      })
+    });
+    const data = await res.json();
+    if (res.ok && data.page) {
+      onPageSaved(data.page);
+      setSelectedPageId(data.page.id);
+      setLocalPage(data.page);
+    }
+  };
+
+  const handleDeleteCurrentPage = async () => {
+    if (!localPage || localPage.id.startsWith("draft-")) return;
+    await fetch(`/api/journal?id=${encodeURIComponent(localPage.id)}`, {
+      method: "DELETE"
+    });
+    onPageDeleted(localPage.id);
+    const remaining = sortedPages.filter((p) => p.id !== localPage.id);
+    setSelectedPageId(remaining[0]?.id || null);
+  };
+
+  const patchBook = async (
+    patch: Partial<Book> & { logSession?: boolean }
+  ): Promise<boolean> => {
+    setSavingBook(true);
+    try {
+      const res = await fetch(`/api/books/${encodeURIComponent(book.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+        keepalive: true
+      });
+      const data = await res.json();
+      if (res.ok && data.book) {
+        onBookUpdated(data.book);
+        if (data.session) {
+          await onSessionLogged();
+        }
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      setSavingBook(false);
+    }
+  };
+
+  const handleCommitProgress = async () => {
+    const val = Math.max(0, Math.round(Number(progressInput) || 0));
+    const today = formatLocalIsoDate();
+    if (book.progressMode === "percent") {
+      const pct = Math.min(100, val);
+      const currentPage = book.pageCount
+        ? Math.round((pct / 100) * book.pageCount)
+        : book.currentPage;
+      await patchBook({
+        percentComplete: pct,
+        currentPage,
+        status: pct >= 100 ? "finished" : book.status === "want_to_read" ? "reading" : book.status,
+        finishedAt:
+          pct >= 100
+            ? book.finishedAt || today
+            : book.finishedAt,
+        startedAt: book.startedAt || today,
+        logSession: true
+      });
+    } else {
+      const page = book.pageCount ? Math.min(book.pageCount, val) : val;
+      const pct = book.pageCount
+        ? Math.min(100, Math.round((page / book.pageCount) * 100))
+        : book.percentComplete;
+      await patchBook({
+        currentPage: page,
+        percentComplete: pct,
+        status:
+          book.pageCount && page >= book.pageCount
+            ? "finished"
+            : book.status === "want_to_read" && page > 0
+              ? "reading"
+              : book.status,
+        finishedAt:
+          book.pageCount && page >= book.pageCount
+            ? book.finishedAt || today
+            : book.finishedAt,
+        startedAt: book.startedAt || today,
+        logSession: true
+      });
+    }
+  };
+
+  const liveElapsedSeconds =
+    timerState.phase === "running"
+      ? Math.max(
+          0,
+          Math.floor(
+            (timerState.accumulatedMs + Math.max(0, timerNowMs - timerState.startedAtMs)) /
+              1000
+          )
+        )
+      : timerState.phase === "paused"
+        ? Math.floor(timerState.accumulatedMs / 1000)
+        : timerState.phase === "summary"
+          ? timerState.durationSeconds
+          : 0;
+
+  const handleFinishTimer = () => {
+    const durationSeconds = Math.max(1, liveElapsedSeconds);
+    const currentVal =
+      book.progressMode === "percent"
+        ? String(book.percentComplete)
+        : String(book.currentPage);
+    setTimerState({
+      phase: "summary",
+      durationSeconds,
+      endValueInput: currentVal,
+      note: ""
+    });
+  };
+
+  const handleLogTimedSession = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (timerState.phase !== "summary") return;
+    setSavingBook(true);
+    try {
+      const targetVal = Math.max(0, Math.round(Number(timerState.endValueInput) || 0));
+      let nextPage = book.currentPage;
+      let nextPct = book.percentComplete;
+      let pagesDelta = 0;
+      let percentDelta = 0;
+
+      if (book.progressMode === "percent") {
+        nextPct = Math.min(100, targetVal);
+        percentDelta = Math.max(0, nextPct - book.percentComplete);
+        if (book.pageCount) {
+          nextPage = Math.round((nextPct / 100) * book.pageCount);
+          pagesDelta = Math.max(0, nextPage - book.currentPage);
+        }
+      } else {
+        nextPage = book.pageCount ? Math.min(book.pageCount, targetVal) : targetVal;
+        pagesDelta = Math.max(0, nextPage - book.currentPage);
+        if (book.pageCount) {
+          nextPct = Math.min(100, Math.round((nextPage / book.pageCount) * 100));
+          percentDelta = Math.max(0, nextPct - book.percentComplete);
+        }
+      }
+
+      const today = formatLocalIsoDate();
+      const sessionRes = await fetch("/api/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bookId: book.id,
+          sessionDate: today,
+          pagesDelta,
+          percentDelta,
+          durationSeconds: timerState.durationSeconds,
+          note: timerState.note.trim() || undefined
+        })
+      });
+      if (!sessionRes.ok) {
+        setLastSessionToast("Could not save session. Please try again.");
+        return;
+      }
+
+      const finished =
+        nextPct >= 100 || (Boolean(book.pageCount) && nextPage >= (book.pageCount || 0));
+
+      const patched = await patchBook({
+        currentPage: nextPage,
+        percentComplete: nextPct,
+        status: finished
+          ? "finished"
+          : book.status === "want_to_read"
+            ? "reading"
+            : book.status,
+        startedAt: book.startedAt || today,
+        finishedAt: finished ? book.finishedAt || today : book.finishedAt,
+        logSession: false
+      });
+
+      await onSessionLogged();
+      if (!patched) {
+        setLastSessionToast(
+          "Session logged, but book progress could not update. Please retry."
+        );
+        return;
+      }
+
+      setProgressInput(
+        book.progressMode === "percent" ? String(nextPct) : String(nextPage)
+      );
+
+      const pace =
+        timerState.durationSeconds >= 60 && pagesDelta > 0
+          ? ` (${Math.round(pagesDelta / (timerState.durationSeconds / 3600))} pages/hr)`
+          : "";
+      const deltaLabel =
+        pagesDelta > 0
+          ? `+${pagesDelta} pages`
+          : percentDelta > 0
+            ? `+${percentDelta}%`
+            : "no page change";
+      setLastSessionToast(
+        `Session saved: ${formatClock(timerState.durationSeconds)}, ${deltaLabel}${pace}.`
+      );
+      setTimerState({ phase: "idle" });
+    } finally {
+      setSavingBook(false);
+    }
+  };
+
+  const handleReaderProgressSync = async (update: ReaderProgressUpdate) => {
+    const today = formatLocalIsoDate();
+    const nextPct = Math.min(100, Math.max(0, Math.round(update.percent)));
+    const nextPage =
+      update.currentPage !== undefined
+        ? update.currentPage
+        : book.pageCount
+          ? Math.round((nextPct / 100) * book.pageCount)
+          : book.currentPage;
+
+    const nextStatus =
+      nextPct >= 100
+        ? "finished"
+        : book.status === "want_to_read"
+          ? "reading"
+          : book.status;
+
+    // Optimistically update bookmark in parent snapshot so rapid Read -> Journal -> Read switches resume cleanly
+    onBookUpdated({
+      ...book,
+      ebookBookmark: update.bookmark,
+      percentComplete: nextPct,
+      currentPage: nextPage,
+      ...(update.pageCount && !book.pageCount
+        ? { pageCount: update.pageCount }
+        : {}),
+      status: nextStatus
+    });
+
+    await patchBook({
+      ebookBookmark: update.bookmark,
+      percentComplete: nextPct,
+      currentPage: nextPage,
+      ...(update.pageCount && !book.pageCount
+        ? { pageCount: update.pageCount }
+        : {}),
+      status: nextStatus,
+      startedAt: book.startedAt || today,
+      finishedAt: nextPct >= 100 ? book.finishedAt || today : book.finishedAt,
+      logSession: false
+    });
+    setProgressInput(
+      book.progressMode === "percent" ? String(nextPct) : String(nextPage)
+    );
+  };
+
+  const handleSaveReaderQuote = (incoming: {
+    text: string;
+    location?: string;
+  }) => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+
+    const targetPage: JournalPage = localPage || {
+      id: `draft-${book.id}-1`,
+      bookId: book.id,
+      pageNumber: 1,
+      entryDate: formatLocalIsoDate(),
+      title: "Reading notes",
+      paperStyle: "ruled",
+      bodyText: "",
+      inkStrokes: [],
+      spatialNotes: [],
+      quotes: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+
+    const newQuote: BookQuote = {
+      id: `q-${Date.now().toString(36)}`,
+      text: incoming.text.trim(),
+      location: incoming.location,
+      source: "reader",
+      createdAt: new Date().toISOString()
+    };
+
+    const updatedPage: JournalPage = {
+      ...targetPage,
+      quotes: [...targetPage.quotes, newQuote],
+      updatedAt: new Date().toISOString()
+    };
+    dirtyPageRef.current = updatedPage;
+    setLocalPage(updatedPage);
+    void persistPage(updatedPage);
+  };
+
+  const handleDeleteBook = async () => {
+    const res = await fetch(`/api/books/${encodeURIComponent(book.id)}`, {
+      method: "DELETE"
+    });
+    if (res.ok) {
+      void deleteCachedEbook(book.id);
+      onBookDeleted(book.id);
+      onClose();
+    }
+  };
+
+  const pctDisplay =
+    book.progressMode === "percent"
+      ? book.percentComplete
+      : book.pageCount
+        ? Math.min(100, Math.round((book.currentPage / book.pageCount) * 100))
+        : 0;
+
+  return (
+    <div
+      data-modal="true"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="book-detail-title"
+      className="fixed inset-0 z-[70] flex flex-col overflow-hidden bg-[var(--sheet)]"
+    >
+      {/* Warm Tactile Stationery Sheet Top Bar */}
+      {!(focusMode && activeView === "read") && (
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--hairline)] bg-[var(--sheet)] px-4 py-3 sm:px-7">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleCloseSheet}
+              className="lbl box-btn"
+              aria-label="Close book sheet"
+            >
+              <X size={13} weight="bold" />
+              Shelf
+            </button>
+
+            <div className="hidden min-w-0 sm:block">
+              <h2
+                id="book-detail-title"
+                className="serif truncate text-lg leading-none font-normal text-[var(--ink)]"
+              >
+                {book.title}
+              </h2>
+              <p className="lbl mt-1 text-[10.5px] text-[var(--muted)]">
+                {book.authors.join(", ")}
+              </p>
+            </div>
+          </div>
+
+          {/* Segmented Pill Toggle: Read (iPad EPUB/PDF) / Journal / Book & Progress */}
+          <div className="flex items-center gap-1 rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-1">
+            {!book.isPersonalJournal && (
+              <button
+                type="button"
+                onClick={() => {
+                  flushPendingSave();
+                  setActiveView("read");
+                }}
+                className={`lbl flex h-8 items-center gap-1.5 rounded-full px-3.5 transition-colors ${
+                  activeView === "read"
+                    ? "bg-[var(--sage)] text-white"
+                    : "text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                <BookOpen size={14} />
+                Read
+                {book.ebookFormat && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[9px] uppercase ${
+                      activeView === "read"
+                        ? "bg-white/20 text-white"
+                        : "bg-[var(--sage-soft)] text-[var(--sage)]"
+                    }`}
+                  >
+                    {book.ebookFormat}
+                  </span>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setFocusMode(false);
+                setActiveView("journal");
+              }}
+              className={`lbl flex h-8 items-center gap-1.5 rounded-full px-3.5 transition-colors ${
+                activeView === "journal"
+                  ? "bg-[var(--cobalt)] text-white"
+                  : "text-[var(--muted)] hover:text-[var(--ink)]"
+              }`}
+            >
+              <Notebook size={14} />
+              Journal ({Math.max(1, sortedPages.length)})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                flushPendingSave();
+                setFocusMode(false);
+                setActiveView("overview");
+              }}
+              className={`lbl flex h-8 items-center gap-1.5 rounded-full px-3.5 transition-colors ${
+                activeView === "overview"
+                  ? "bg-[var(--ink)] text-[var(--sheet)]"
+                  : "text-[var(--muted)] hover:text-[var(--ink)]"
+              }`}
+            >
+              <BookOpenText size={14} />
+              {book.isPersonalJournal ? "Binding" : "Book & Progress"}
+            </button>
+          </div>
+
+          {/* Save status + quick favorite */}
+          <div className="flex items-center gap-2.5">
+            {(activeView === "journal" || (activeView === "read" && splitView)) && (
+              <span className="mono text-[11px] text-[var(--muted)]">
+                {saveStatus === "saving"
+                  ? "Saving..."
+                  : saveStatus === "dirty"
+                    ? "Unsaved"
+                    : "Saved"}
+              </span>
+            )}
+            {!book.isPersonalJournal && (
+              <button
+                type="button"
+                onClick={() => void patchBook({ isFavorite: !book.isFavorite })}
+                aria-label={
+                  book.isFavorite ? "Remove from favorites" : "Add to favorites"
+                }
+                className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
+                  book.isFavorite
+                    ? "border-transparent bg-[var(--cobalt-soft)] text-[var(--cobalt)]"
+                    : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                <Star
+                  size={15}
+                  weight={book.isFavorite ? "fill" : "regular"}
+                />
+              </button>
+            )}
+          </div>
+        </header>
+      )}
+
+      {/* Scrollable Sheet Content / Built-in iPad EPUB & PDF Reader */}
+      <div
+        className={
+          activeView === "read"
+            ? "min-h-0 flex-1 overflow-hidden"
+            : "flex-1 overflow-y-auto"
+        }
+      >
+        {activeView === "read" && !book.isPersonalJournal ? (
+          <div
+            className={
+              splitView
+                ? "grid h-full min-h-0 grid-cols-1 lg:grid-cols-2"
+                : "h-full min-h-0"
+            }
+          >
+            <div
+              className={
+                splitView
+                  ? "h-full min-h-0 border-r border-[var(--hairline)]"
+                  : "h-full min-h-0"
+              }
+            >
+              <EbookReaderPane
+                book={book}
+                defaultTheme={theme}
+                splitView={splitView}
+                focusMode={focusMode}
+                timerRunning={timerState.phase === "running"}
+                onToggleSplitView={() => setSplitView((v) => !v)}
+                onToggleFocusMode={() => setFocusMode((v) => !v)}
+                onStartTimer={() =>
+                  setTimerState((prev) =>
+                    prev.phase === "running"
+                      ? prev
+                      : {
+                          phase: "running",
+                          startedAtMs: Date.now(),
+                          accumulatedMs:
+                            prev.phase === "paused" ? prev.accumulatedMs : 0
+                        }
+                  )
+                }
+                onBookUpdated={onBookUpdated}
+                onProgressSync={(u) => void handleReaderProgressSync(u)}
+                onSaveQuote={handleSaveReaderQuote}
+              />
+            </div>
+
+            {splitView && localPage && (
+              <div
+                data-testid="split-journal-pane"
+                className="hidden h-full min-h-0 overflow-y-auto bg-[var(--paper)]/60 p-4 sm:p-5 lg:block"
+              >
+                <div className="mb-3 flex items-center justify-between">
+                  <span className="lbl text-[var(--cobalt)]">
+                    Split-View Journal · P.{localPage.pageNumber}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSplitView(false)}
+                    className="lbl box-btn h-7 px-3 text-[10.5px]"
+                  >
+                    Hide Journal
+                  </button>
+                </div>
+                <HybridJournalCanvas
+                  bookTitle={book.title}
+                  bookAuthors={book.authors}
+                  theme={theme}
+                  page={localPage}
+                  aiConfigured={aiConfigured}
+                  onChangePage={handlePageEdit}
+                />
+              </div>
+            )}
+          </div>
+        ) : activeView === "journal" ? (
+          <div className="mx-auto max-w-4xl px-4 py-6 sm:px-8">
+            {/* Compact reading progress bar right above journal for non-personal books */}
+            {!book.isPersonalJournal && (
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--hairline)] pb-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="lbl text-[var(--cobalt)]">
+                    {book.status.replace(/_/g, " ")}
+                  </span>
+                  <span className="mono text-xs text-[var(--muted)]">
+                    {book.progressMode === "percent"
+                      ? `${book.percentComplete}% (${book.format})`
+                      : `p. ${book.currentPage}${book.pageCount ? ` / ${book.pageCount}` : ""} (${pctDisplay}%)`}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="flex overflow-hidden rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void patchBook({ progressMode: "pages" });
+                        setProgressInput(String(book.currentPage));
+                      }}
+                      className={`lbl rounded-full px-2.5 py-1 text-[10px] ${
+                        book.progressMode === "pages"
+                          ? "bg-[var(--ink)] text-[var(--sheet)]"
+                          : "text-[var(--muted)]"
+                      }`}
+                    >
+                      Page
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void patchBook({ progressMode: "percent" });
+                        setProgressInput(String(book.percentComplete));
+                      }}
+                      className={`lbl rounded-full px-2.5 py-1 text-[10px] ${
+                        book.progressMode === "percent"
+                          ? "bg-[var(--ink)] text-[var(--sheet)]"
+                          : "text-[var(--muted)]"
+                      }`}
+                    >
+                      Kindle %
+                    </button>
+                  </div>
+
+                  <input
+                    type="number"
+                    min={0}
+                    max={book.progressMode === "percent" ? 100 : book.pageCount || 9999}
+                    value={progressInput}
+                    onChange={(e) => setProgressInput(e.target.value)}
+                    aria-label="Reading progress value"
+                    className="stationery-input mono h-8 w-20 px-2.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingBook}
+                    onClick={() => void handleCommitProgress()}
+                    className="lbl box-btn box-btn-cobalt h-8 px-3"
+                  >
+                    <Check size={12} weight="bold" />
+                    Update
+                  </button>
+
+                  {timerState.phase === "idle" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTimerState({
+                          phase: "running",
+                          startedAtMs: Date.now(),
+                          accumulatedMs: 0
+                        })
+                      }
+                      className="lbl box-btn h-8 px-3"
+                      title="Start live reading session stopwatch"
+                    >
+                      <Timer size={13} />
+                      Start Timer
+                    </button>
+                  )}
+
+                  {timerState.phase === "running" && (
+                    <div className="flex items-center gap-1.5 rounded-full border border-[var(--cobalt)]/30 bg-[var(--cobalt-soft)] px-3 py-1">
+                      <span className="mono text-xs font-medium text-[var(--cobalt)]">
+                        {formatClock(liveElapsedSeconds)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTimerState({
+                            phase: "paused",
+                            accumulatedMs:
+                              timerState.accumulatedMs +
+                              Math.max(0, Date.now() - timerState.startedAtMs)
+                          })
+                        }
+                        aria-label="Pause reading timer"
+                        className="p-0.5 text-[var(--ink)] hover:text-[var(--cobalt)]"
+                      >
+                        <Pause size={12} weight="fill" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleFinishTimer}
+                        className="lbl text-[10.5px] text-[var(--cobalt)] underline"
+                      >
+                        Finish
+                      </button>
+                    </div>
+                  )}
+
+                  {timerState.phase === "paused" && (
+                    <div className="flex items-center gap-1.5 rounded-full border border-[var(--rule)] bg-[var(--surface)] px-3 py-1">
+                      <span className="mono text-xs text-[var(--muted)]">
+                        {formatClock(liveElapsedSeconds)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTimerState({
+                            phase: "running",
+                            startedAtMs: Date.now(),
+                            accumulatedMs: timerState.accumulatedMs
+                          })
+                        }
+                        aria-label="Resume reading timer"
+                        className="p-0.5 text-[var(--ink)] hover:text-[var(--cobalt)]"
+                      >
+                        <Play size={12} weight="fill" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleFinishTimer}
+                        className="lbl text-[10.5px] text-[var(--cobalt)] underline"
+                      >
+                        Finish
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Inline Reading Session Summary Form */}
+            {!book.isPersonalJournal && timerState.phase === "summary" && (
+              <form
+                onSubmit={handleLogTimedSession}
+                data-testid="session-summary-form"
+                className="mb-5 rounded-2xl border border-[var(--cobalt)]/25 bg-[var(--surface)] p-4 shadow-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Stop size={13} weight="fill" className="text-[var(--cobalt)]" />
+                    <span className="lbl text-[var(--cobalt)]">
+                      SESSION SUMMARY · {formatClock(timerState.durationSeconds)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTimerState({ phase: "idle" })}
+                    className="lbl text-[10px] text-[var(--muted)] hover:text-[var(--ink)]"
+                  >
+                    DISCARD
+                  </button>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-end gap-3">
+                  <div>
+                    <label className="lbl block text-[9.5px] text-[var(--muted)]">
+                      {book.progressMode === "percent"
+                        ? "NEW KINDLE %"
+                        : "NEW PAGE NUMBER"}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={
+                        book.progressMode === "percent"
+                          ? 100
+                          : book.pageCount || 9999
+                      }
+                      value={timerState.endValueInput}
+                      onChange={(e) =>
+                        setTimerState({
+                          ...timerState,
+                          endValueInput: e.target.value
+                        })
+                      }
+                      className="mono mt-1 h-8 w-28 border border-[var(--hairline)] bg-[var(--sheet)] px-2 text-xs"
+                    />
+                  </div>
+
+                  <div className="min-w-[180px] flex-1">
+                    <label className="lbl block text-[9.5px] text-[var(--muted)]">
+                      SHORT NOTE (OPTIONAL)
+                    </label>
+                    <input
+                      value={timerState.note}
+                      onChange={(e) =>
+                        setTimerState({ ...timerState, note: e.target.value })
+                      }
+                      placeholder="Late night chapter with tea..."
+                      className="mt-1 h-8 w-full border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 text-xs"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingBook}
+                    className="lbl box-btn box-btn-solid h-8 px-4"
+                  >
+                    LOG SESSION
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {lastSessionToast && (
+              <div className="mb-4 flex items-center justify-between border border-[var(--hairline)] bg-[var(--surface)] px-3.5 py-2 text-xs text-[var(--ink)]">
+                <span>{lastSessionToast}</span>
+                <button
+                  type="button"
+                  onClick={() => setLastSessionToast(null)}
+                  className="lbl text-[9.5px] text-[var(--muted)] hover:text-[var(--ink)]"
+                >
+                  DISMISS
+                </button>
+              </div>
+            )}
+
+            {/* Multi-Page Switcher Strip */}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {sortedPages.length === 0 && localPage ? (
+                  <span className="lbl rounded-full bg-[var(--ink)] px-3.5 py-1.5 text-[var(--sheet)]">
+                    Page 1
+                  </span>
+                ) : (
+                  sortedPages.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        flushPendingSave();
+                        setSelectedPageId(p.id);
+                      }}
+                      className={`lbl rounded-full border px-3.5 py-1.5 transition-colors ${
+                        p.id === localPage?.id
+                          ? "border-transparent bg-[var(--ink)] text-[var(--sheet)]"
+                          : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      P.{p.pageNumber}
+                      {p.title ? ` · ${p.title.slice(0, 14)}` : ""}
+                    </button>
+                  ))
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleCreateNewPage()}
+                  className="lbl box-btn h-7 px-2.5"
+                >
+                  <Plus size={11} weight="bold" />
+                  NEW PAGE
+                </button>
+              </div>
+
+              {sortedPages.length > 1 && localPage && !localPage.id.startsWith("draft-") && (
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteCurrentPage()}
+                  className="lbl flex items-center gap-1 text-[10px] text-[var(--muted)] hover:text-[var(--danger)]"
+                >
+                  <Trash size={12} />
+                  DELETE PAGE
+                </button>
+              )}
+            </div>
+
+            {/* Dual-Layer Hybrid Keyboard + Stylus Pen Canvas */}
+            {localPage && (
+              <HybridJournalCanvas
+                bookTitle={book.title}
+                bookAuthors={book.authors}
+                theme={theme}
+                page={localPage}
+                aiConfigured={aiConfigured}
+                onChangePage={handlePageEdit}
+              />
+            )}
+          </div>
+        ) : (
+          /* Editorial Book Overview & Progress Sheet (inspired by is-she-birthday-again-) */
+          <div className="mx-auto grid max-w-5xl gap-10 px-6 py-10 md:grid-cols-[1.15fr_0.85fr] md:items-start">
+            <div className="space-y-6">
+              <div>
+                <span className="lbl text-[var(--cobalt)]">
+                  {book.authors.join(", ")}
+                </span>
+                <h1 className="serif mt-2 text-4xl leading-[1.03] font-normal tracking-[-0.025em] sm:text-6xl">
+                  {book.title}
+                </h1>
+                <p className="lbl mt-3 text-[var(--muted)]">
+                  {[
+                    book.publishedYear,
+                    book.pageCount ? `${book.pageCount} PAGES` : null,
+                    book.isbn ? `ISBN ${book.isbn}` : null,
+                    book.categories[0]?.toUpperCase()
+                  ]
+                    .filter(Boolean)
+                    .join(" / ")}
+                </p>
+              </div>
+
+              <p className="serif text-[17px] leading-[1.6] text-[var(--ink)]">
+                {book.synopsis}
+              </p>
+
+              {/* Status, Format, Rating & Dates */}
+              {!book.isPersonalJournal && (
+                <div className="space-y-4 border-t border-[var(--hairline)] pt-5">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        SHELF STATUS
+                      </label>
+                      <select
+                        value={book.status}
+                        onChange={(e) =>
+                          void patchBook({
+                            status: e.target.value as BookStatus,
+                            ...(e.target.value === "finished" && !book.finishedAt
+                              ? {
+                                  finishedAt: new Date()
+                                    .toISOString()
+                                    .slice(0, 10),
+                                  percentComplete: 100,
+                                  currentPage: book.pageCount || book.currentPage
+                                }
+                              : {})
+                          })
+                        }
+                        className="mt-1.5 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-sm"
+                      >
+                        <option value="reading">Reading</option>
+                        <option value="finished">Finished</option>
+                        <option value="want_to_read">Want to Read</option>
+                        <option value="paused">Paused</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        FORMAT
+                      </label>
+                      <select
+                        value={book.format}
+                        onChange={(e) =>
+                          void patchBook({
+                            format: e.target.value as BookFormat,
+                            progressMode:
+                              e.target.value === "kindle"
+                                ? ("percent" as ProgressMode)
+                                : book.progressMode
+                          })
+                        }
+                        className="mt-1.5 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-sm"
+                      >
+                        <option value="physical">Physical Book</option>
+                        <option value="kindle">Kindle</option>
+                        <option value="both">Physical + Kindle</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Rating stars */}
+                  <div>
+                    <span className="lbl block text-[var(--muted)]">RATING</span>
+                    <div className="mt-1.5 flex items-center gap-1.5">
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() =>
+                            void patchBook({
+                              rating: book.rating === n ? undefined : n
+                            })
+                          }
+                          aria-label={`Rate ${n} out of 5`}
+                          className="p-1 text-[var(--cobalt)]"
+                        >
+                          <Star
+                            size={19}
+                            weight={
+                              book.rating && n <= book.rating
+                                ? "fill"
+                                : "regular"
+                            }
+                          />
+                        </button>
+                      ))}
+                      {book.rating && (
+                        <span className="mono ml-2 text-xs text-[var(--muted)]">
+                          {book.rating} / 5
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Start / Finish Dates */}
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        STARTED READING
+                      </label>
+                      <input
+                        type="date"
+                        value={book.startedAt || ""}
+                        onChange={(e) =>
+                          void patchBook({
+                            startedAt: e.target.value || undefined
+                          })
+                        }
+                        className="mono mt-1.5 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        FINISHED READING
+                      </label>
+                      <input
+                        type="date"
+                        value={book.finishedAt || ""}
+                        onChange={(e) =>
+                          void patchBook({
+                            finishedAt: e.target.value || undefined
+                          })
+                        }
+                        className="mono mt-1.5 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Spine Color Customization */}
+              <div className="border-t border-[var(--hairline)] pt-5">
+                <span className="lbl block text-[var(--muted)]">
+                  3D SPINE BINDING COLOR
+                </span>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  {ARCHIVAL_SPINE_SWATCHES.map((swatch) => (
+                    <button
+                      key={swatch.hex}
+                      type="button"
+                      title={swatch.name}
+                      aria-label={swatch.name}
+                      onClick={() =>
+                        void patchBook({ spineColor: swatch.hex })
+                      }
+                      className={`h-7 w-7 border ${
+                        book.spineColor === swatch.hex
+                          ? "border-[var(--ink)] ring-2 ring-[var(--ink)] ring-offset-1"
+                          : "border-[var(--hairline)]"
+                      }`}
+                      style={{ backgroundColor: swatch.hex }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setActiveView("journal")}
+                  className="lbl box-btn box-btn-cobalt h-10 px-5"
+                >
+                  OPEN BOOK JOURNAL
+                </button>
+
+                {!book.isPersonalJournal && (
+                  confirmDelete ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteBook()}
+                        className="lbl h-10 border border-[var(--danger)] bg-[var(--danger)] px-4 text-white"
+                      >
+                        CONFIRM REMOVE
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDelete(false)}
+                        className="lbl box-btn h-10 px-3"
+                      >
+                        CANCEL
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(true)}
+                      className="lbl h-10 border border-[var(--hairline)] px-4 text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                    >
+                      REMOVE FROM SHELF
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+
+            {/* Right Column: Cover with SVG Ink-Bleed Mask Reveal + Archival Fallback */}
+            <div className="flex justify-center">
+              <div className="relative aspect-[2/3] w-full max-w-[320px] overflow-hidden border border-[var(--hairline)]">
+                <BookCoverGraphic book={book} />
+                {book.coverUrl && !book.isPersonalJournal && coverReady && (
+                  <svg
+                    viewBox="0 0 480 720"
+                    className="absolute inset-0 z-30 h-full w-full"
+                    aria-label={`Cover of ${book.title}`}
+                  >
+                    <defs>
+                      <filter
+                        id="book-ink-filter"
+                        x="-160"
+                        y="-160"
+                        width="800"
+                        height="1040"
+                        filterUnits="userSpaceOnUse"
+                      >
+                        <feTurbulence
+                          type="fractalNoise"
+                          baseFrequency="0.012"
+                          numOctaves="3"
+                          seed="7"
+                          result="noise"
+                        />
+                        <feDisplacementMap
+                          in="SourceGraphic"
+                          in2="noise"
+                          scale="90"
+                          xChannelSelector="R"
+                          yChannelSelector="G"
+                        />
+                      </filter>
+                      <mask
+                        id="book-ink-mask"
+                        maskUnits="userSpaceOnUse"
+                        x="-160"
+                        y="-160"
+                        width="800"
+                        height="1040"
+                      >
+                        <rect
+                          x="-160"
+                          y="-160"
+                          width="800"
+                          height="1040"
+                          fill="black"
+                        />
+                        <g filter="url(#book-ink-filter)">
+                          {INK_BLOBS.map((blob, i) => (
+                            <circle
+                              key={i}
+                              cx={blob.cx}
+                              cy={blob.cy}
+                              r="0"
+                              fill="white"
+                              ref={(el) => {
+                                inkCircleRefs.current[i] = el;
+                              }}
+                            />
+                          ))}
+                        </g>
+                      </mask>
+                    </defs>
+                    <image
+                      href={book.coverUrl}
+                      x="0"
+                      y="0"
+                      width="480"
+                      height="720"
+                      preserveAspectRatio="xMidYMid slice"
+                      mask="url(#book-ink-mask)"
+                    />
+                  </svg>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

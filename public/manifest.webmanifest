@@ -1,0 +1,18 @@
+{
+  "name": "Ex Libris, Mila",
+  "short_name": "Ex Libris",
+  "description": "Mila's personal 3D bookshelf, reading tracker, and hybrid ink-and-paper journal.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#EDEBE6",
+  "theme_color": "#EDEBE6",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

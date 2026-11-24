@@ -1,0 +1,1146 @@
+"use client";
+
+import { useRef, useState } from "react";
+import {
+  BookOpenText,
+  Camera,
+  Check,
+  FileText,
+  MagnifyingGlass,
+  Sparkle,
+  UploadSimple,
+  X
+} from "@phosphor-icons/react";
+import type {
+  Book,
+  BookFormat,
+  BookSearchCandidate,
+  BookStatus,
+  CsvImportedBook,
+  EbookMatch,
+  KindleImportBook
+} from "@/types/library";
+import { ARCHIVAL_SPINE_SWATCHES, deterministicSpineColor } from "@/lib/spine";
+import { extractClosestArchivalSwatch } from "@/lib/color-extract";
+
+interface AddBookModalProps {
+  open: boolean;
+  aiConfigured: boolean;
+  onClose: () => void;
+  onBookCreated: (book: Book) => void;
+  onKindleImported: () => Promise<void>;
+}
+
+type IntakeTab = "search" | "upload" | "manual";
+
+export function AddBookModal({
+  open,
+  aiConfigured,
+  onClose,
+  onBookCreated,
+  onKindleImported
+}: AddBookModalProps) {
+  const [tab, setTab] = useState<IntakeTab>("search");
+  const [query, setQuery] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [candidates, setCandidates] = useState<BookSearchCandidate[]>([]);
+  const [searchNote, setSearchNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Selected candidate review before adding to shelf
+  const [draft, setDraft] = useState<{
+    title: string;
+    subtitle: string;
+    authors: string;
+    synopsis: string;
+    publishedYear: string;
+    pageCount: string;
+    isbn: string;
+    categories: string;
+    coverUrl: string;
+    spineColor: string;
+    status: BookStatus;
+    format: BookFormat;
+    source: Book["source"];
+    ebookMatches?: EbookMatch[];
+    selectedRemoteEbook?: EbookMatch | null;
+    attachLocalEbook?: boolean;
+  } | null>(null);
+
+  // Uploaded EPUB/PDF kept in memory so saving the book also attaches it to the built-in reader
+  const [pendingLocalEbook, setPendingLocalEbook] = useState<File | null>(null);
+
+  // Kindle clippings batch preview
+  const [kindleBooks, setKindleBooks] = useState<KindleImportBook[]>([]);
+  const [selectedKindleKeys, setSelectedKindleKeys] = useState<Set<number>>(
+    new Set()
+  );
+
+  // Goodreads / StoryGraph CSV batch preview
+  const [csvBooks, setCsvBooks] = useState<CsvImportedBook[]>([]);
+  const [csvPlatform, setCsvPlatform] = useState<"goodreads" | "storygraph">(
+    "goodreads"
+  );
+  const [selectedCsvKeys, setSelectedCsvKeys] = useState<Set<number>>(new Set());
+
+  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const manualCoverRef = useRef<HTMLInputElement>(null);
+
+  if (!open) return null;
+
+  const resetAndClose = () => {
+    setError(null);
+    setSearchNote(null);
+    setDraft(null);
+    setPendingLocalEbook(null);
+    setKindleBooks([]);
+    setCsvBooks([]);
+    onClose();
+  };
+
+  const selectCandidateForReview = (
+    c: BookSearchCandidate,
+    source: Book["source"] = "ai_search",
+    localFile: File | null = null
+  ) => {
+    if (!localFile) {
+      setPendingLocalEbook(null);
+    }
+    const auto = deterministicSpineColor(`${c.title}-${c.authors.join(",")}`);
+    const firstMatch = c.ebookMatches?.[0] ?? null;
+    setDraft({
+      title: c.title,
+      subtitle: c.subtitle || "",
+      authors: c.authors.join(", "),
+      synopsis: c.synopsis || "",
+      publishedYear: c.publishedYear ? String(c.publishedYear) : "",
+      pageCount: c.pageCount ? String(c.pageCount) : "",
+      isbn: c.isbn || "",
+      categories: c.categories.join(", "),
+      coverUrl: c.coverUrl || "",
+      spineColor: auto.spineColor,
+      status: "want_to_read",
+      format:
+        source === "epub" || source === "pdf" || firstMatch ? "kindle" : "physical",
+      source,
+      ebookMatches: c.ebookMatches,
+      selectedRemoteEbook: localFile ? null : firstMatch,
+      attachLocalEbook: Boolean(localFile)
+    });
+
+    if (c.coverUrl) {
+      void extractClosestArchivalSwatch(c.coverUrl).then((swatch) => {
+        if (!swatch) return;
+        setDraft((prev) =>
+          prev && prev.coverUrl === c.coverUrl
+            ? { ...prev, spineColor: swatch }
+            : prev
+        );
+      });
+    }
+  };
+
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!query.trim()) return;
+    setError(null);
+    setSearchNote(null);
+    setSearching(true);
+    try {
+      const res = await fetch("/api/books/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: query.trim() })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Search failed");
+      setCandidates(data.candidates || []);
+      if (data.aiNote) {
+        setSearchNote(data.aiNote);
+      } else if ((data.candidates || []).length === 0) {
+        setSearchNote(
+          "No matching books found. Try another spelling or switch to Manual Entry."
+        );
+      } else if (!aiConfigured) {
+        setSearchNote(
+          "Matched directly via Google Books & Open Library (set 9router API env for fuzzy AI matching)."
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not search books.");
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handleFileUpload = async (file: File) => {
+    setError(null);
+    setSearchNote(null);
+    setKindleBooks([]);
+    setCsvBooks([]);
+    setUploading(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch("/api/books/parse-file", {
+        method: "POST",
+        body: form
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not parse file");
+
+      if (data.kind === "library_csv") {
+        const list = (data.csvBooks || []) as CsvImportedBook[];
+        setCsvBooks(list);
+        setCsvPlatform(
+          data.platform === "storygraph" ? "storygraph" : "goodreads"
+        );
+        setSelectedCsvKeys(new Set(list.map((_, i) => i)));
+        setSearchNote(
+          `Found ${list.length} book(s) in your ${data.platform === "storygraph" ? "StoryGraph" : "Goodreads"} CSV export. Existing titles on your shelf will be skipped.`
+        );
+      } else if (data.kind === "kindle_clippings") {
+        const list = (data.kindleBooks || []) as KindleImportBook[];
+        setKindleBooks(list);
+        setSelectedKindleKeys(new Set(list.map((_, i) => i)));
+        setSearchNote(
+          `Found ${list.length} books with Kindle highlights. Choose which to import.`
+        );
+      } else {
+        const list = (data.candidates || []) as BookSearchCandidate[];
+        setCandidates(list);
+        if (data.note) setSearchNote(data.note);
+        if (list.length > 0) {
+          const src: Book["source"] =
+            data.kind === "epub"
+              ? "epub"
+              : data.kind === "pdf"
+                ? "pdf"
+                : "cover_photo";
+          const isReadableEbook = data.kind === "epub" || data.kind === "pdf";
+          setPendingLocalEbook(isReadableEbook ? file : null);
+          selectCandidateForReview(list[0], src, isReadableEbook ? file : null);
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleManualCoverPick = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string" && draft) {
+        const dataUrl = reader.result;
+        setDraft({ ...draft, coverUrl: dataUrl });
+        void extractClosestArchivalSwatch(dataUrl).then((swatch) => {
+          if (!swatch) return;
+          setDraft((prev) =>
+            prev && prev.coverUrl === dataUrl
+              ? { ...prev, spineColor: swatch }
+              : prev
+          );
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleCommitBook = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draft || !draft.title.trim()) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const authors = draft.authors
+        .split(",")
+        .map((a) => a.trim())
+        .filter(Boolean);
+      const categories = draft.categories
+        .split(",")
+        .map((c) => c.trim())
+        .filter(Boolean);
+
+      const res = await fetch("/api/books", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: draft.title.trim(),
+          subtitle: draft.subtitle.trim() || undefined,
+          authors: authors.length ? authors : ["Unknown Author"],
+          synopsis: draft.synopsis.trim(),
+          publishedYear: draft.publishedYear
+            ? Number(draft.publishedYear)
+            : undefined,
+          pageCount: draft.pageCount ? Number(draft.pageCount) : undefined,
+          isbn: draft.isbn.trim() || undefined,
+          categories,
+          coverUrl: draft.coverUrl.trim() || undefined,
+          spineColor: draft.spineColor,
+          status: draft.status,
+          format: draft.format,
+          progressMode: draft.format === "kindle" ? "percent" : "pages",
+          currentPage: 0,
+          percentComplete: 0,
+          source: draft.source
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to save book");
+      let finalBook: Book = data.book;
+
+      // Attach uploaded local EPUB/PDF or selected open-access/OPDS ebook to the built-in iPad reader
+      let attachWarning: string | null = null;
+      if (draft.attachLocalEbook && pendingLocalEbook) {
+        try {
+          const ebForm = new FormData();
+          ebForm.append("file", pendingLocalEbook);
+          const ebRes = await fetch(
+            `/api/books/${encodeURIComponent(finalBook.id)}/ebook`,
+            { method: "POST", body: ebForm }
+          );
+          const ebData = await ebRes.json().catch(() => ({}));
+          if (ebRes.ok && ebData.book) {
+            finalBook = ebData.book;
+          } else {
+            attachWarning =
+              (ebData as { error?: string }).error ||
+              "Book saved to shelf, but attaching the ebook file failed. You can attach it from the Read tab.";
+          }
+        } catch {
+          attachWarning =
+            "Book saved to shelf, but attaching the ebook file failed. You can attach it from the Read tab.";
+        }
+      } else if (draft.selectedRemoteEbook) {
+        try {
+          const ebRes = await fetch(
+            `/api/books/${encodeURIComponent(finalBook.id)}/ebook`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                remoteUrl: draft.selectedRemoteEbook.downloadUrl,
+                format: draft.selectedRemoteEbook.format,
+                sourceLabel: draft.selectedRemoteEbook.label,
+                fileName: `${finalBook.title}.${draft.selectedRemoteEbook.format}`
+              })
+            }
+          );
+          const ebData = await ebRes.json().catch(() => ({}));
+          if (ebRes.ok && ebData.book) {
+            finalBook = ebData.book;
+          } else {
+            attachWarning =
+              (ebData as { error?: string }).error ||
+              "Book saved to shelf, but fetching the remote ebook failed. You can attach a file from the Read tab.";
+          }
+        } catch {
+          attachWarning =
+            "Book saved to shelf, but fetching the remote ebook failed. You can attach a file from the Read tab.";
+        }
+      }
+
+      onBookCreated(finalBook);
+      if (attachWarning) {
+        setDraft(null);
+        setPendingLocalEbook(null);
+        setError(attachWarning);
+      } else {
+        resetAndClose();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add book");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleImportSelectedKindle = async () => {
+    const chosen = kindleBooks.filter((_, i) => selectedKindleKeys.has(i));
+    if (chosen.length === 0) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/books/import-kindle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ books: chosen })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Kindle import failed");
+      await onKindleImported();
+      resetAndClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Kindle import failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleImportSelectedCsv = async () => {
+    const chosen = csvBooks.filter((_, i) => selectedCsvKeys.has(i));
+    if (chosen.length === 0) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const BATCH_SIZE = 250;
+      for (let i = 0; i < chosen.length; i += BATCH_SIZE) {
+        const batch = chosen.slice(i, i + BATCH_SIZE);
+        const res = await fetch("/api/books/import-csv", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ books: batch })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "CSV import failed");
+      }
+      await onKindleImported();
+      resetAndClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "CSV import failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      data-modal="true"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="add-book-heading"
+      className="fixed inset-0 z-[75] flex items-center justify-center bg-black/25 p-3 backdrop-blur-xs sm:p-6"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) resetAndClose();
+      }}
+    >
+      <div className="stationery-card flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-[var(--hairline)] px-6 py-4">
+          <div>
+            <span className="lbl text-[var(--cobalt)]">Catalog Intake</span>
+            <h2
+              id="add-book-heading"
+              className="serif mt-1 text-2xl font-normal tracking-[-0.02em]"
+            >
+              Add a book to Mila&apos;s shelf
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={resetAndClose}
+            className="lbl box-btn"
+            aria-label="Close add book dialog"
+          >
+            <X size={13} weight="bold" />
+            Close
+          </button>
+        </div>
+
+        {/* Mode selector tabs */}
+        {!draft && (
+          <div className="flex border-b border-[var(--hairline)] px-6 pt-3">
+            {(
+              [
+                { id: "search", label: "AI & Title Search" },
+                { id: "upload", label: "Upload File / Kindle / Cover" },
+                { id: "manual", label: "Manual Entry" }
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setTab(t.id);
+                  setError(null);
+                  setPendingLocalEbook(null);
+                  if (t.id === "manual") {
+                    setDraft({
+                      title: "",
+                      subtitle: "",
+                      authors: "",
+                      synopsis: "",
+                      publishedYear: "",
+                      pageCount: "",
+                      isbn: "",
+                      categories: "",
+                      coverUrl: "",
+                      spineColor: ARCHIVAL_SPINE_SWATCHES[1].hex,
+                      status: "want_to_read",
+                      format: "physical",
+                      source: "manual"
+                    });
+                  }
+                }}
+                className={`lbl -mb-px border-b-2 px-3 py-2.5 transition-colors ${
+                  tab === t.id
+                    ? "border-[var(--cobalt)] text-[var(--cobalt)]"
+                    : "border-transparent text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-6">
+          {error && (
+            <div
+              role="alert"
+              className="mb-4 border border-[var(--danger)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger)]"
+            >
+              {error}
+            </div>
+          )}
+
+          {/* Step 2: Review & Confirm Selected Book */}
+          {draft ? (
+            <form onSubmit={handleCommitBook} className="space-y-5">
+              <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-3">
+                <span className="lbl text-[var(--cobalt)]">
+                  CONFIRM METADATA & SPINE
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft(null);
+                    setPendingLocalEbook(null);
+                    if (tab === "manual") setTab("search");
+                  }}
+                  className="lbl text-[var(--muted)] hover:text-[var(--ink)]"
+                >
+                  BACK TO RESULTS
+                </button>
+              </div>
+
+              <div className="grid gap-6 sm:grid-cols-[160px_1fr]">
+                {/* Cover Preview + Manual Override */}
+                <div className="flex flex-col gap-3">
+                  <div
+                    className="relative aspect-[2/3] w-full overflow-hidden border border-[var(--hairline)]"
+                    style={{ backgroundColor: draft.spineColor }}
+                  >
+                    {draft.coverUrl ? (
+                      <img
+                        src={draft.coverUrl}
+                        alt="Book cover preview"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full flex-col justify-between p-4 text-[#F4F2ED]">
+                        <span className="lbl text-[8px] opacity-75">
+                          CLOTH EDITION
+                        </span>
+                        <span className="serif text-lg leading-tight">
+                          {draft.title || "Untitled"}
+                        </span>
+                        <span className="lbl text-[8px] opacity-75">
+                          {draft.authors || "Author"}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <input
+                    ref={manualCoverRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (f) handleManualCoverPick(f);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => manualCoverRef.current?.click()}
+                    className="lbl box-btn w-full"
+                  >
+                    <Camera size={12} />
+                    REPLACE COVER
+                  </button>
+
+                  <div>
+                    <span className="lbl block text-[var(--muted)]">
+                      3D SPINE COLOR
+                    </span>
+                    <div className="mt-2 grid grid-cols-6 gap-1.5">
+                      {ARCHIVAL_SPINE_SWATCHES.map((swatch) => (
+                        <button
+                          key={swatch.hex}
+                          type="button"
+                          title={swatch.name}
+                          aria-label={swatch.name}
+                          onClick={() =>
+                            setDraft({ ...draft, spineColor: swatch.hex })
+                          }
+                          className={`h-5 w-full border ${
+                            draft.spineColor === swatch.hex
+                              ? "border-[var(--ink)] ring-1 ring-[var(--ink)]"
+                              : "border-transparent"
+                          }`}
+                          style={{ backgroundColor: swatch.hex }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Metadata Form */}
+                <div className="grid gap-3.5">
+                  <div>
+                    <label className="lbl block text-[var(--muted)]">
+                      TITLE *
+                    </label>
+                    <input
+                      required
+                      value={draft.title}
+                      onChange={(e) =>
+                        setDraft({ ...draft, title: e.target.value })
+                      }
+                      className="serif mt-1 h-10 w-full border border-[var(--hairline)] bg-[var(--surface)] px-3 text-lg"
+                    />
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        AUTHOR(S)
+                      </label>
+                      <input
+                        value={draft.authors}
+                        onChange={(e) =>
+                          setDraft({ ...draft, authors: e.target.value })
+                        }
+                        placeholder="Comma separated"
+                        className="mt-1 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-3 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        COVER URL (AUTO-CACHED)
+                      </label>
+                      <input
+                        value={draft.coverUrl}
+                        onChange={(e) =>
+                          setDraft({ ...draft, coverUrl: e.target.value })
+                        }
+                        placeholder="https://..."
+                        className="mono mt-1 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-3 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        YEAR
+                      </label>
+                      <input
+                        type="number"
+                        value={draft.publishedYear}
+                        onChange={(e) =>
+                          setDraft({ ...draft, publishedYear: e.target.value })
+                        }
+                        className="mono mt-1 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-3 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        PAGES
+                      </label>
+                      <input
+                        type="number"
+                        value={draft.pageCount}
+                        onChange={(e) =>
+                          setDraft({ ...draft, pageCount: e.target.value })
+                        }
+                        className="mono mt-1 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-3 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        ISBN
+                      </label>
+                      <input
+                        value={draft.isbn}
+                        onChange={(e) =>
+                          setDraft({ ...draft, isbn: e.target.value })
+                        }
+                        className="mono mt-1 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-3 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        SHELF STATUS
+                      </label>
+                      <select
+                        value={draft.status}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            status: e.target.value as BookStatus
+                          })
+                        }
+                        className="mt-1 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-sm"
+                      >
+                        <option value="reading">Reading</option>
+                        <option value="want_to_read">Want to Read</option>
+                        <option value="finished">Finished</option>
+                        <option value="paused">Paused</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        READING FORMAT
+                      </label>
+                      <select
+                        value={draft.format}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            format: e.target.value as BookFormat
+                          })
+                        }
+                        className="mt-1 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-sm"
+                      >
+                        <option value="physical">Physical Book</option>
+                        <option value="kindle">Kindle</option>
+                        <option value="both">Physical + Kindle</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        SUBTITLE
+                      </label>
+                      <input
+                        value={draft.subtitle}
+                        onChange={(e) =>
+                          setDraft({ ...draft, subtitle: e.target.value })
+                        }
+                        placeholder="Optional subtitle"
+                        className="mt-1 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-3 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        GENRES / CATEGORIES
+                      </label>
+                      <input
+                        value={draft.categories}
+                        onChange={(e) =>
+                          setDraft({ ...draft, categories: e.target.value })
+                        }
+                        placeholder="Fiction, Literary"
+                        className="mt-1 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-3 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="lbl block text-[var(--muted)]">
+                      Synopsis (auto-filled by AI / catalog)
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={draft.synopsis}
+                      onChange={(e) =>
+                        setDraft({ ...draft, synopsis: e.target.value })
+                      }
+                      className="serif stationery-input mt-1 w-full p-3 text-sm leading-relaxed"
+                    />
+                  </div>
+
+                  {/* Built-in iPad Reader Attachment Banner */}
+                  {pendingLocalEbook && (
+                    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--sage-soft)] px-4 py-3 text-xs text-[var(--sage)]">
+                      <span className="flex items-center gap-2 font-medium">
+                        <BookOpenText size={16} />
+                        Attach {pendingLocalEbook.name} to Mila&apos;s built-in
+                        iPad reader
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(draft.attachLocalEbook)}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            attachLocalEbook: e.target.checked
+                          })
+                        }
+                        className="accent-[var(--sage)]"
+                      />
+                    </label>
+                  )}
+
+                  {!pendingLocalEbook &&
+                    draft.ebookMatches &&
+                    draft.ebookMatches.length > 0 && (
+                      <div className="rounded-xl border border-[var(--hairline)] bg-[var(--sage-soft)] p-3.5">
+                        <span className="lbl flex items-center gap-1.5 text-[var(--sage)]">
+                          <BookOpenText size={14} />
+                          Readable file found for built-in iPad reader
+                        </span>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {draft.ebookMatches.map((m) => {
+                            const active =
+                              draft.selectedRemoteEbook?.downloadUrl ===
+                              m.downloadUrl;
+                            return (
+                              <button
+                                key={m.downloadUrl}
+                                type="button"
+                                onClick={() =>
+                                  setDraft({
+                                    ...draft,
+                                    selectedRemoteEbook: active ? null : m
+                                  })
+                                }
+                                className={`lbl rounded-full border px-3 py-1.5 text-[11px] transition-colors ${
+                                  active
+                                    ? "border-transparent bg-[var(--sage)] text-white"
+                                    : "border-[var(--sage)]/30 bg-[var(--sheet)] text-[var(--sage)]"
+                                }`}
+                              >
+                                {active ? "✓ " : "+ "}
+                                {m.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 border-t border-[var(--hairline)] pt-4">
+                <button
+                  type="button"
+                  onClick={resetAndClose}
+                  className="lbl box-btn h-10 px-4"
+                >
+                  CANCEL
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="lbl box-btn box-btn-solid h-10 px-5"
+                >
+                  <Check size={13} weight="bold" />
+                  {saving ? "CACHING COVER & SAVING..." : "ADD TO SHELF"}
+                </button>
+              </div>
+            </form>
+          ) : tab === "search" ? (
+            <div className="space-y-5">
+              <form onSubmit={handleSearch} className="flex gap-2">
+                <div className="relative flex-1">
+                  <MagnifyingGlass
+                    size={15}
+                    className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[var(--muted)]"
+                  />
+                  <input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Type a title, typo, or memory (e.g. 'novel toko buku tua tokyo' or 'pachinko')..."
+                    className="h-11 w-full border border-[var(--rule)] bg-[var(--surface)] pr-3 pl-9 text-sm"
+                    autoFocus
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={searching || !query.trim()}
+                  className="lbl box-btn box-btn-cobalt h-11 px-5"
+                >
+                  <Sparkle size={14} weight="fill" />
+                  {searching ? "FINDING..." : "FIND BOOK"}
+                </button>
+              </form>
+
+              {searchNote && (
+                <p className="text-xs text-[var(--muted)]">{searchNote}</p>
+              )}
+
+              {candidates.length === 0 && !searching ? (
+                <div className="border border-dashed border-[var(--hairline)] px-6 py-10 text-center">
+                  <p className="serif text-lg text-[var(--ink)]">
+                    Describe a book or type any partial title.
+                  </p>
+                  <p className="mt-1.5 text-xs text-[var(--muted)]">
+                    9router resolves vague or Indonesian/English queries, then
+                    Google Books and Open Library verify cover art, author,
+                    release year, and synopsis before adding.
+                  </p>
+                </div>
+              ) : (
+                <ul className="divide-y divide-[var(--hairline)] border border-[var(--hairline)] bg-[var(--surface)]">
+                  {candidates.map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:justify-between"
+                    >
+                      <div className="flex min-w-0 gap-4">
+                        <div className="h-24 w-16 shrink-0 overflow-hidden border border-[var(--hairline)] bg-[var(--paper)]">
+                          {item.coverUrl ? (
+                            <img
+                              src={item.coverUrl}
+                              alt={`Cover of ${item.title}`}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-full items-center justify-center p-1 text-center text-[9px] text-[var(--muted)]">
+                              NO COVER
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="serif text-lg leading-snug font-normal">
+                            {item.title}
+                          </h3>
+                          <p className="lbl mt-0.5 text-[var(--cobalt)]">
+                            {item.authors.join(", ")}
+                            {item.publishedYear ? ` / ${item.publishedYear}` : ""}
+                            {item.pageCount ? ` / ${item.pageCount}P` : ""}
+                          </p>
+                          <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[var(--muted)]">
+                            {item.synopsis}
+                          </p>
+                          {item.confidenceNote && (
+                            <p className="mt-1.5 text-[11px] italic text-[var(--cobalt)]">
+                              {item.confidenceNote}
+                            </p>
+                          )}
+                          {item.ebookMatches && item.ebookMatches.length > 0 && (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {item.ebookMatches.map((m) => (
+                                <span
+                                  key={m.downloadUrl}
+                                  className="lbl inline-flex items-center gap-1 rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10px] text-[var(--sage)]"
+                                >
+                                  <BookOpenText size={11} />
+                                  {m.label}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => selectCandidateForReview(item, "ai_search")}
+                        className="lbl box-btn box-btn-cobalt shrink-0 self-start sm:self-center"
+                      >
+                        SELECT
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : (
+            /* Upload tab: EPUB, PDF, Kindle Clippings, Cover Photo */
+            <div className="space-y-5">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".epub,.pdf,.txt,.csv,image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (f) handleFileUpload(f);
+                }}
+              />
+
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
+                className="flex w-full flex-col items-center justify-center gap-3 border border-dashed border-[var(--rule)] bg-[var(--surface)] px-6 py-10 text-center transition-colors hover:border-[var(--cobalt)]"
+              >
+                <UploadSimple size={24} className="text-[var(--cobalt)]" />
+                <div>
+                  <p className="serif text-xl text-[var(--ink)]">
+                    {uploading
+                      ? "Reading metadata & matching catalog..."
+                      : "Choose EPUB, PDF, Kindle Clippings, Goodreads / StoryGraph CSV, or cover photo"}
+                  </p>
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    EPUB and PDF files are parsed AND saved privately for
+                    Mila&apos;s built-in iPad reader; Goodreads and StoryGraph
+                    CSVs import books and reviews while skipping duplicates.
+                  </p>
+                </div>
+                <span className="lbl box-btn mt-1">BROWSE FILES</span>
+              </button>
+
+              {searchNote && (
+                <p className="text-xs text-[var(--muted)]">{searchNote}</p>
+              )}
+
+              {/* Goodreads / StoryGraph CSV Selection List */}
+              {csvBooks.length > 0 && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className="lbl text-[var(--cobalt)]">
+                      {csvPlatform === "storygraph"
+                        ? "STORYGRAPH EXPORT READY"
+                        : "GOODREADS EXPORT READY"}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={saving || selectedCsvKeys.size === 0}
+                      onClick={() => void handleImportSelectedCsv()}
+                      className="lbl box-btn box-btn-solid h-9 px-4"
+                    >
+                      {saving
+                        ? "IMPORTING..."
+                        : `IMPORT ${selectedCsvKeys.size} BOOKS`}
+                    </button>
+                  </div>
+
+                  <ul className="max-h-72 divide-y divide-[var(--hairline)] overflow-y-auto border border-[var(--hairline)] bg-[var(--surface)]">
+                    {csvBooks.map((cb, idx) => {
+                      const checked = selectedCsvKeys.has(idx);
+                      return (
+                        <li key={`${cb.title}-${idx}`} className="p-3.5">
+                          <label className="flex cursor-pointer items-start gap-3">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                const next = new Set(selectedCsvKeys);
+                                if (checked) next.delete(idx);
+                                else next.add(idx);
+                                setSelectedCsvKeys(next);
+                              }}
+                              className="mt-1 accent-[var(--cobalt)]"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="serif truncate text-base">
+                                  {cb.title}
+                                </span>
+                                <span className="lbl text-[9.5px] text-[var(--cobalt)]">
+                                  {cb.status.replace(/_/g, " ")}
+                                  {cb.rating ? ` · ${cb.rating}/5` : ""}
+                                </span>
+                              </div>
+                              <p className="lbl mt-0.5 text-[var(--muted)]">
+                                {cb.authors.join(", ")}
+                                {cb.pageCount ? ` / ${cb.pageCount}P` : ""}
+                                {cb.review ? " / HAS REVIEW" : ""}
+                              </p>
+                            </div>
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
+              {/* Kindle Clippings Selection List */}
+              {kindleBooks.length > 0 && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className="lbl text-[var(--cobalt)]">
+                      KINDLE HIGHLIGHTS READY TO IMPORT
+                    </span>
+                    <button
+                      type="button"
+                      disabled={saving || selectedKindleKeys.size === 0}
+                      onClick={handleImportSelectedKindle}
+                      className="lbl box-btn box-btn-solid h-9 px-4"
+                    >
+                      {saving
+                        ? "IMPORTING..."
+                        : `IMPORT ${selectedKindleKeys.size} BOOKS`}
+                    </button>
+                  </div>
+
+                  <ul className="divide-y divide-[var(--hairline)] border border-[var(--hairline)] bg-[var(--surface)]">
+                    {kindleBooks.map((kb, idx) => {
+                      const checked = selectedKindleKeys.has(idx);
+                      return (
+                        <li key={`${kb.title}-${idx}`} className="p-4">
+                          <label className="flex cursor-pointer items-start gap-3">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                const next = new Set(selectedKindleKeys);
+                                if (checked) next.delete(idx);
+                                else next.add(idx);
+                                setSelectedKindleKeys(next);
+                              }}
+                              className="mt-1 accent-[var(--cobalt)]"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="serif text-base">
+                                  {kb.title}
+                                </span>
+                                <span className="mono text-xs text-[var(--cobalt)]">
+                                  {kb.highlights.length} highlights
+                                </span>
+                              </div>
+                              <p className="lbl mt-0.5 text-[var(--muted)]">
+                                {kb.author}
+                              </p>
+                              <p className="serif mt-2 line-clamp-2 italic text-xs text-[var(--muted)]">
+                                &ldquo;{kb.highlights[0]?.text}&rdquo;
+                              </p>
+                            </div>
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
+              <div className="grid gap-3 pt-2 sm:grid-cols-3">
+                <div className="border border-[var(--hairline)] bg-[var(--surface)] p-3.5">
+                  <FileText size={16} className="text-[var(--cobalt)]" />
+                  <p className="lbl mt-2">EPUB & PDF</p>
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    Pulls embedded cover, page count, ISBN, and synopsis.
+                  </p>
+                </div>
+                <div className="border border-[var(--hairline)] bg-[var(--surface)] p-3.5">
+                  <FileText size={16} className="text-[var(--cobalt)]" />
+                  <p className="lbl mt-2">KINDLE CLIPPINGS</p>
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    Imports books and sends every highlight into quote cards.
+                  </p>
+                </div>
+                <div className="border border-[var(--hairline)] bg-[var(--surface)] p-3.5">
+                  <Camera size={16} className="text-[var(--cobalt)]" />
+                  <p className="lbl mt-2">COVER PHOTO</p>
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    9router vision identifies the edition from a phone photo.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

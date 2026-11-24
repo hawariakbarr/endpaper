@@ -1,0 +1,135 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { isAuthenticated } from "@/lib/auth";
+import { isValidIsoDate } from "@/lib/reading-metrics";
+import { restoreLibraryBackup } from "@/lib/storage";
+import type { LibraryBackupPayload } from "@/types/library";
+
+const backupBookSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1).max(300),
+  subtitle: z.string().max(300).optional(),
+  authors: z.array(z.string()).default(["Unknown Author"]),
+  synopsis: z.string().default(""),
+  publishedYear: z.number().int().optional(),
+  pageCount: z.number().int().nonnegative().optional(),
+  isbn: z.string().optional(),
+  language: z.string().optional(),
+  categories: z.array(z.string()).default([]),
+  coverUrl: z.string().optional(),
+  spineColor: z.string().default("#263B59"),
+  spineTextColor: z.string().default("#F4F2ED"),
+  status: z.enum(["reading", "finished", "want_to_read", "paused"]).default("want_to_read"),
+  format: z.enum(["physical", "kindle", "both"]).default("physical"),
+  isFavorite: z.boolean().default(false),
+  isPersonalJournal: z.boolean().default(false),
+  progressMode: z.enum(["pages", "percent"]).default("pages"),
+  currentPage: z.number().int().nonnegative().default(0),
+  percentComplete: z.number().int().min(0).max(100).default(0),
+  rating: z.number().int().min(1).max(5).optional(),
+  startedAt: z.string().optional(),
+  finishedAt: z.string().optional(),
+  ebookFormat: z.enum(["epub", "pdf"]).optional(),
+  ebookFileName: z.string().optional(),
+  ebookSizeBytes: z.number().int().nonnegative().optional(),
+  ebookBookmark: z.string().optional(),
+  ebookSourceLabel: z.string().optional(),
+  source: z
+    .enum([
+      "starter",
+      "ai_search",
+      "manual",
+      "epub",
+      "pdf",
+      "kindle_clippings",
+      "cover_photo",
+      "goodreads_csv",
+      "storygraph_csv"
+    ])
+    .default("manual"),
+  createdAt: z.string().optional(),
+  updatedAt: z.string().optional()
+});
+
+const backupJournalPageSchema = z.object({
+  id: z.string().min(1),
+  bookId: z.string().min(1),
+  pageNumber: z.number().int().positive().default(1),
+  entryDate: z.string().default(() => new Date().toISOString().slice(0, 10)),
+  title: z.string().default("Untitled Entry"),
+  paperStyle: z.enum(["plain", "dots", "ruled"]).default("ruled"),
+  bodyText: z.string().default(""),
+  inkStrokes: z.array(z.any()).default([]),
+  spatialNotes: z.array(z.any()).default([]),
+  quotes: z.array(z.any()).default([]),
+  mood: z.string().optional(),
+  createdAt: z.string().optional(),
+  updatedAt: z.string().optional()
+});
+
+const backupSessionSchema = z.object({
+  id: z.string().min(1),
+  bookId: z.string().min(1),
+  sessionDate: z
+    .string()
+    .refine((v) => isValidIsoDate(v.slice(0, 10)), "Invalid sessionDate"),
+  pagesDelta: z.number().int().min(0).default(0),
+  percentDelta: z.number().int().min(0).max(100).default(0),
+  durationSeconds: z.number().int().min(0).max(86400).optional(),
+  note: z.string().max(240).optional(),
+  createdAt: z.string().optional()
+});
+
+const backupSchema = z.object({
+  version: z.literal(1),
+  exportedAt: z.string(),
+  books: z.array(backupBookSchema).max(1000),
+  journalPages: z.array(backupJournalPageSchema).max(5000),
+  readingSessions: z.array(backupSessionSchema).max(10000),
+  settings: z
+    .object({
+      id: z.string(),
+      yearlyGoal: z.number().int().min(1).max(365),
+      birthdayLetterSeen: z.boolean(),
+      theme: z.enum(["paper", "night"]),
+      opdsUrl: z
+        .string()
+        .max(500)
+        .refine(
+          (v) => v === "" || /^https?:\/\/[^/\s]+/i.test(v),
+          "Invalid OPDS URL"
+        )
+        .optional(),
+      updatedAt: z.string()
+    })
+    .optional()
+});
+
+export async function POST(request: Request) {
+  if (!(await isAuthenticated())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  try {
+    const raw = await request.json();
+    const parsed = backupSchema.safeParse(raw);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error:
+            "Invalid backup file. Expected an Ex Libris, Mila v1 JSON export."
+        },
+        { status: 400 }
+      );
+    }
+
+    const result = await restoreLibraryBackup(
+      parsed.data as unknown as LibraryBackupPayload
+    );
+    return NextResponse.json(result);
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Backup restore failed" },
+      { status: 500 }
+    );
+  }
+}
