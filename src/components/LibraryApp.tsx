@@ -152,7 +152,8 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
     await fetch("/api/library", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ yearlyGoal })
+      body: JSON.stringify({ yearlyGoal }),
+      keepalive: true
     });
   };
 

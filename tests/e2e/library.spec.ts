@@ -691,8 +691,15 @@ Tea steam rises slower when the chapter is good.
     ).toBeVisible();
     await expect(page.getByTestId("member-card")).toBeVisible();
 
+    const goalSaved = page.waitForResponse(
+      (r) =>
+        r.url().includes("/api/library") &&
+        r.request().method() === "PATCH" &&
+        r.status() === 200
+    );
     await page.locator("#goal-input").fill("30");
     await page.getByRole("button", { name: "SET" }).click();
+    await goalSaved;
     await expect(page.getByText(/of 30 books finished/i)).toBeVisible();
 
     // Verify recent session logged under Sessions & Backup tab

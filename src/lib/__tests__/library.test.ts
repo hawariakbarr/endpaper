@@ -6,6 +6,18 @@ import {
   resetAiFallbackCache,
   resolveFuzzyBookQuery
 } from "@/lib/ai";
+import { POST as authPost } from "@/app/api/auth/route";
+import {
+  AUTH_MAX_FAILED_ATTEMPTS,
+  AUTH_MAX_TRACKED_KEYS,
+  AUTH_WINDOW_MS,
+  checkAuthRateLimit,
+  clearAuthFailures,
+  extractClientIp,
+  getAuthRateLimiterSize,
+  recordAuthFailure,
+  resetAuthRateLimiter
+} from "@/lib/auth-rate-limit";
 import { parseLibraryCsv } from "@/lib/csv-import";
 import { computeReadingRecord } from "@/lib/reading-metrics";
 import {
@@ -526,5 +538,141 @@ describe("Legal Ebook Discovery, OPDS Feeds & Ebook Storage Guards", () => {
     const ch2 = await outZip.file("OEBPS/ch2.xhtml")?.async("string");
     expect(ch2).not.toContain("onclick=");
     expect(ch2).toContain("script-src 'none'");
+  });
+});
+
+describe("Passcode Auth Brute-Force Rate Limiter", () => {
+  it("enforces exact sliding-window lockout, Retry-After math, IPv6 /64 grouping, strict x-client-ip trust, and O(1) LRU cap", () => {
+    resetAuthRateLimiter();
+    const t0 = 1_700_000_000_000;
+    const ip = "203.0.113.42";
+
+    // Attempts 1..5 spaced 10s apart
+    for (let i = 0; i < AUTH_MAX_FAILED_ATTEMPTS; i++) {
+      expect(checkAuthRateLimit(ip, t0 + i * 10_000).allowed).toBe(true);
+      recordAuthFailure(ip, t0 + i * 10_000);
+    }
+
+    // Attempt 6 at t0 + 50s -> oldest failure at t0 expires in 550s
+    const blocked = checkAuthRateLimit(ip, t0 + 50_000);
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.remaining).toBe(0);
+    expect(blocked.retryAfterSeconds).toBe(550);
+
+    // Partial sliding-window recovery: right after t0 expires, only 4 failures remain active -> allowed
+    const recovered = checkAuthRateLimit(ip, t0 + AUTH_WINDOW_MS + 1);
+    expect(recovered.allowed).toBe(true);
+    expect(recovered.remaining).toBe(1);
+
+    // Excess failures above threshold compute Retry-After from (length - limit), not index 0
+    recordAuthFailure(ip, t0 + AUTH_WINDOW_MS + 5_000);
+    recordAuthFailure(ip, t0 + AUTH_WINDOW_MS + 6_000); // 6 active failures; newest 5 start at t0 + 20_000
+    const excessBlocked = checkAuthRateLimit(ip, t0 + AUTH_WINDOW_MS + 10_000);
+    expect(excessBlocked.allowed).toBe(false);
+    expect(excessBlocked.retryAfterSeconds).toBe(10);
+
+    // Clean IP is never locked out by another IP's failures
+    expect(checkAuthRateLimit("198.51.100.7", t0 + 50_000).allowed).toBe(true);
+
+    // Successful auth clears failures immediately
+    clearAuthFailures(ip);
+    expect(
+      checkAuthRateLimit(ip, t0 + AUTH_WINDOW_MS + 11_000).remaining
+    ).toBe(AUTH_MAX_FAILED_ATTEMPTS);
+
+    // Strict x-client-ip trust: ignores spoofable x-forwarded-for, x-real-ip, cf-connecting-ip
+    expect(
+      extractClientIp(
+        new Request("https://milis-bookshelf.my.id/api/auth", {
+          headers: {
+            "x-client-ip": "182.10.137.167",
+            "x-forwarded-for": "1.2.3.4"
+          }
+        })
+      )
+    ).toBe("182.10.137.167");
+    expect(
+      extractClientIp(
+        new Request("https://milis-bookshelf.my.id/api/auth", {
+          headers: {
+            "cf-connecting-ip": "9.9.9.9",
+            "x-real-ip": "8.8.8.8",
+            "x-forwarded-for": "1.2.3.4"
+          }
+        })
+      )
+    ).toBe("local");
+
+    // IPv6 /64 prefix grouping and IPv4-mapped IPv6 unwrapping
+    const v6a = extractClientIp(
+      new Request("https://milis-bookshelf.my.id/api/auth", {
+        headers: { "x-client-ip": "2001:db8:abcd:1::1" }
+      })
+    );
+    const v6b = extractClientIp(
+      new Request("https://milis-bookshelf.my.id/api/auth", {
+        headers: { "x-client-ip": "2001:0db8:abcd:0001:ffff:ffff:ffff:ffff" }
+      })
+    );
+    expect(v6a).toBe("2001:0db8:abcd:0001::/64");
+    expect(v6b).toBe(v6a);
+    expect(
+      extractClientIp(
+        new Request("https://milis-bookshelf.my.id/api/auth", {
+          headers: { "x-client-ip": "::ffff:203.0.113.5" }
+        })
+      )
+    ).toBe("203.0.113.5");
+
+    // O(1) LRU eviction past AUTH_MAX_TRACKED_KEYS preserves recently updated keys
+    resetAuthRateLimiter();
+    recordAuthFailure("hot-ip", t0);
+    for (let i = 0; i < AUTH_MAX_TRACKED_KEYS - 2; i++) {
+      recordAuthFailure(`192.0.2.${i}`, t0 + 1);
+    }
+    // Touch hot-ip again so it moves to the most-recently-used tail
+    recordAuthFailure("hot-ip", t0 + 2);
+    const start = performance.now();
+    for (let i = 0; i < 50; i++) {
+      recordAuthFailure(`198.51.100.${i}`, t0 + 3 + i);
+    }
+    expect(performance.now() - start).toBeLessThan(200);
+    expect(getAuthRateLimiterSize()).toBe(AUTH_MAX_TRACKED_KEYS);
+    // hot-ip survived eviction with 2 failures intact
+    expect(checkAuthRateLimit("hot-ip", t0 + 100).remaining).toBe(
+      AUTH_MAX_FAILED_ATTEMPTS - 2
+    );
+    resetAuthRateLimiter();
+  });
+
+  it("blocks concurrent POST /api/auth brute-force requests with HTTP 429 and ignores 400 malformed payloads", async () => {
+    resetAuthRateLimiter();
+    const mkReq = (body: string, ip: string) =>
+      new Request("https://milis-bookshelf.my.id/api/auth", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-client-ip": ip,
+          "x-forwarded-proto": "https"
+        },
+        body
+      });
+
+    // Malformed JSON (400) does not burn lockout quota
+    const badJsonRes = await authPost(mkReq("{broken", "203.0.113.99"));
+    expect(badJsonRes.status).toBe(400);
+
+    // 8 parallel wrong passcodes from one IP: exactly 5 get 401 and 3 get 429 (no TOCTOU bypass)
+    const parallel = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        authPost(mkReq(JSON.stringify({ passcode: "wrong-guess" }), "203.0.113.99"))
+      )
+    );
+    const statuses = parallel.map((r) => r.status).sort((a, b) => a - b);
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 429, 429, 429]);
+    const lockedRes = parallel.find((r) => r.status === 429)!;
+    expect(Number(lockedRes.headers.get("retry-after"))).toBeGreaterThan(0);
+
+    resetAuthRateLimiter();
   });
 });
