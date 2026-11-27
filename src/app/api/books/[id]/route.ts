@@ -2,12 +2,18 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { isAuthenticated } from "@/lib/auth";
 import { cacheCoverAsset } from "@/lib/book-lookup";
+import { BOOK_GENRES } from "@/lib/categorization";
 import {
   deleteBook,
   getLibrarySnapshot,
   recordReadingSession,
   updateBook
 } from "@/lib/storage";
+import type { BookGenre } from "@/types/library";
+
+const bookGenreEnum = z.enum(
+  BOOK_GENRES as unknown as [BookGenre, ...BookGenre[]]
+);
 
 const patchBookSchema = z.object({
   title: z.string().min(1).max(240).optional(),
@@ -18,6 +24,8 @@ const patchBookSchema = z.object({
   pageCount: z.number().int().min(1).max(10000).optional(),
   isbn: z.string().max(32).optional(),
   categories: z.array(z.string().max(80)).optional(),
+  genre: bookGenreEnum.optional(),
+  collectionIds: z.array(z.string().min(1).max(120)).max(50).optional(),
   coverUrl: z.string().optional(),
   spineColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   status: z.enum(["reading", "finished", "want_to_read", "paused"]).optional(),

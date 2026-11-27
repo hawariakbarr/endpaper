@@ -15,10 +15,17 @@ import {
 import { BIRTHDAY_CONFIG } from "@/config/birthday";
 import type {
   Book,
+  Collection,
   JournalPage,
   LibrarySnapshot,
+  ShelfScope,
   ShelfTabId
 } from "@/types/library";
+import {
+  computeCategoryCounts,
+  filterBooksForShelfView,
+  getBookCollectionIds
+} from "@/lib/categorization";
 import { Bookshelf3D } from "@/components/Bookshelf3D";
 import { IndexCatalogView } from "@/components/IndexCatalogView";
 import { BookDetailSheet } from "@/components/BookDetailSheet";
@@ -34,7 +41,9 @@ interface LibraryAppProps {
 export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
   const [snapshot, setSnapshot] = useState<LibrarySnapshot>(initialSnapshot);
   const [viewMode, setViewMode] = useState<"shelf" | "index">("shelf");
+  const [shelfScope, setShelfScope] = useState<ShelfScope>({ kind: "all" });
   const [activeTab, setActiveTab] = useState<ShelfTabId>("all");
+  const [switcherOpen, setSwitcherOpen] = useState(false);
   const [jumpTargetBookId, setJumpTargetBookId] = useState<string | null>(null);
 
   const [openBookState, setOpenBookState] = useState<{
@@ -73,25 +82,123 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
     }
   }, []);
 
-  const tabCounts = useMemo<Record<ShelfTabId, number>>(() => {
-    const b = snapshot.books;
-    return {
-      all: b.length,
-      reading: b.filter((x) => x.status === "reading").length,
-      finished: b.filter((x) => x.status === "finished").length,
-      want_to_read: b.filter((x) => x.status === "want_to_read").length,
-      paused: b.filter((x) => x.status === "paused").length,
-      favorites: b.filter((x) => x.isFavorite).length
-    };
-  }, [snapshot.books]);
+  const handleSelectScope = useCallback((nextScope: ShelfScope) => {
+    setShelfScope(nextScope);
+    // Reset status tab to All when switching Collection/Genre so users never hit accidental empty shelves
+    setActiveTab("all");
+  }, []);
 
-  const filteredBooksForShelf = useMemo(() => {
-    if (activeTab === "all") return snapshot.books;
-    if (activeTab === "favorites") {
-      return snapshot.books.filter((b) => b.isFavorite);
+  const shelfView = useMemo(
+    () => filterBooksForShelfView(snapshot.books, shelfScope, activeTab),
+    [snapshot.books, shelfScope, activeTab]
+  );
+
+  const tabCounts = shelfView.tabCounts;
+  const filteredBooksForShelf = shelfView.books;
+
+  const { collectionCounts, genreCounts } = useMemo(
+    () => computeCategoryCounts(snapshot.books, snapshot.collections),
+    [snapshot.books, snapshot.collections]
+  );
+
+  const handleCreateCollection = useCallback(
+    async (input: { name: string; color?: string }): Promise<Collection> => {
+      const res = await fetch("/api/collections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.collection) {
+        throw new Error(
+          (data as { error?: string }).error || "Could not create collection."
+        );
+      }
+      const created = data.collection as Collection;
+      setSnapshot((prev) => ({
+        ...prev,
+        collections: [...prev.collections, created]
+      }));
+      return created;
+    },
+    []
+  );
+
+  const handleUpdateCollection = useCallback(
+    async (
+      id: string,
+      patch: {
+        name?: string;
+        color?: string;
+        description?: string | null;
+        bookIds?: string[];
+      }
+    ) => {
+      const res = await fetch(`/api/collections/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.collection) {
+        throw new Error(
+          (data as { error?: string }).error || "Could not update collection."
+        );
+      }
+      const updated = data.collection as Collection;
+      const updatedBookIds = Array.isArray(data.updatedBookIds)
+        ? new Set(data.updatedBookIds as string[])
+        : null;
+
+      setSnapshot((prev) => ({
+        ...prev,
+        collections: prev.collections.map((c) => (c.id === id ? updated : c)),
+        books:
+          patch.bookIds !== undefined && updatedBookIds
+            ? prev.books.map((b) => {
+                const cur = getBookCollectionIds(b);
+                const has = cur.includes(id);
+                const wants = updatedBookIds.has(b.id);
+                if (has === wants) return b;
+                return {
+                  ...b,
+                  collectionIds: wants
+                    ? [...cur, id]
+                    : cur.filter((cid) => cid !== id)
+                };
+              })
+            : prev.books
+      }));
+    },
+    []
+  );
+
+  const handleDeleteCollection = useCallback(async (id: string) => {
+    const res = await fetch(`/api/collections/${encodeURIComponent(id)}`, {
+      method: "DELETE"
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(
+        (data as { error?: string }).error || "Could not delete collection."
+      );
     }
-    return snapshot.books.filter((b) => b.status === activeTab);
-  }, [snapshot.books, activeTab]);
+    setSnapshot((prev) => ({
+      ...prev,
+      collections: prev.collections.filter((c) => c.id !== id),
+      books: prev.books.map((b) => {
+        const cur = getBookCollectionIds(b);
+        return cur.includes(id)
+          ? { ...b, collectionIds: cur.filter((cid) => cid !== id) }
+          : b;
+      })
+    }));
+    setShelfScope((prev) =>
+      prev.kind === "collection" && prev.collectionId === id
+        ? { kind: "all" }
+        : prev
+    );
+  }, []);
 
   const activeBook = useMemo(
     () =>
@@ -159,26 +266,47 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
 
   const handleUpdateOpdsUrl = async (opdsUrl: string) => {
     const clean = opdsUrl.trim() || undefined;
+    const previousOpdsUrl = snapshot.settings.opdsUrl;
     setSnapshot((prev) => ({
       ...prev,
       settings: { ...prev.settings, opdsUrl: clean }
     }));
-    const res = await fetch("/api/library", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ opdsUrl: opdsUrl.trim() })
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(
-        (data as { error?: string }).error || "Could not save OPDS URL."
-      );
+    try {
+      const res = await fetch("/api/library", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ opdsUrl: opdsUrl.trim() })
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setSnapshot((prev) => ({
+          ...prev,
+          settings: { ...prev.settings, opdsUrl: previousOpdsUrl }
+        }));
+        throw new Error(
+          (data as { error?: string }).error || "Could not save OPDS URL."
+        );
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        settings?: LibrarySnapshot["settings"];
+      };
+      if (data.settings) {
+        setSnapshot((prev) => ({ ...prev, settings: data.settings! }));
+      }
+    } catch (err) {
+      setSnapshot((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, opdsUrl: previousOpdsUrl }
+      }));
+      throw err;
     }
   };
 
   const handleJumpToShelfBook = (book: Book) => {
     setViewMode("shelf");
+    setShelfScope({ kind: "all" });
     setActiveTab("all");
+    setSwitcherOpen(false);
     setJumpTargetBookId(book.id);
   };
 
@@ -187,7 +315,8 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
     showAddModal ||
     showQuickJump ||
     showReadingLog ||
-    showBirthdayLetter;
+    showBirthdayLetter ||
+    switcherOpen;
 
   return (
     <div
@@ -256,7 +385,9 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
             className="brand-mark"
             onClick={() => {
               setViewMode("shelf");
+              setShelfScope({ kind: "all" });
               setActiveTab("all");
+              setSwitcherOpen(false);
             }}
           >
             <span className="brand-title">{BIRTHDAY_CONFIG.libraryTitle}</span>
@@ -314,6 +445,15 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
       {viewMode === "shelf" ? (
         <Bookshelf3D
           books={filteredBooksForShelf}
+          totalBooksCount={snapshot.books.length}
+          collections={snapshot.collections}
+          collectionCounts={collectionCounts}
+          genreCounts={genreCounts}
+          activeScope={shelfScope}
+          switcherOpen={switcherOpen}
+          onSwitcherOpenChange={setSwitcherOpen}
+          onSelectScope={handleSelectScope}
+          onCreateCollection={handleCreateCollection}
           activeTab={activeTab}
           tabCounts={tabCounts}
           jumpTargetBookId={jumpTargetBookId}
@@ -326,9 +466,15 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
       ) : (
         <IndexCatalogView
           books={snapshot.books}
+          collections={snapshot.collections}
           journalPages={snapshot.journalPages}
+          shelfScope={shelfScope}
           activeTab={activeTab}
+          onSelectScope={handleSelectScope}
           onSelectTab={setActiveTab}
+          onCreateCollection={handleCreateCollection}
+          onUpdateCollection={handleUpdateCollection}
+          onDeleteCollection={handleDeleteCollection}
           onOpenBook={(book) => setOpenBookState({ bookId: book.id })}
           onJumpToShelf={handleJumpToShelfBook}
           onOpenAddModal={() => setShowAddModal(true)}
@@ -449,12 +595,17 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
       <AddBookModal
         open={showAddModal}
         aiConfigured={snapshot.aiConfigured}
+        collections={snapshot.collections}
+        opdsUrl={snapshot.settings.opdsUrl}
+        onUpdateOpdsUrl={handleUpdateOpdsUrl}
+        onCreateCollection={handleCreateCollection}
         onClose={() => setShowAddModal(false)}
         onBookCreated={(book) => {
           setSnapshot((prev) => ({
             ...prev,
             books: [...prev.books, book]
           }));
+          setShelfScope({ kind: "all" });
           setActiveTab("all");
           setJumpTargetBookId(book.id);
         }}
@@ -464,6 +615,7 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
       <QuickJumpModal
         open={showQuickJump}
         books={snapshot.books}
+        collections={snapshot.collections}
         journalPages={snapshot.journalPages}
         onClose={() => setShowQuickJump(false)}
         onJumpToShelf={handleJumpToShelfBook}
@@ -487,11 +639,13 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
 
       <BookDetailSheet
         book={activeBook}
+        collections={snapshot.collections}
         pages={activeBookPages}
         initialPageId={openBookState?.pageId}
         aiConfigured={snapshot.aiConfigured}
         theme={snapshot.settings.theme}
         onClose={() => setOpenBookState(null)}
+        onCreateCollection={handleCreateCollection}
         onBookUpdated={(updated) => {
           setSnapshot((prev) => ({
             ...prev,

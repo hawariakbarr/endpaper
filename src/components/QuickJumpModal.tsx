@@ -9,11 +9,13 @@ import {
   Quotes,
   X
 } from "@phosphor-icons/react";
-import type { Book, JournalPage } from "@/types/library";
+import type { Book, Collection, JournalPage } from "@/types/library";
+import { getBookCollectionIds, normalizeBookGenre } from "@/lib/categorization";
 
 interface QuickJumpModalProps {
   open: boolean;
   books: Book[];
+  collections: Collection[];
   journalPages: JournalPage[];
   onClose: () => void;
   onJumpToShelf: (book: Book) => void;
@@ -31,6 +33,7 @@ interface SearchHit {
 export function QuickJumpModal({
   open,
   books,
+  collections,
   journalPages,
   onClose,
   onJumpToShelf,
@@ -60,6 +63,11 @@ export function QuickJumpModal({
     [books]
   );
 
+  const collectionNameMap = useMemo(
+    () => new Map(collections.map((c) => [c.id, c.name])),
+    [collections]
+  );
+
   const hits = useMemo<SearchHit[]>(() => {
     const q = query.trim().toLowerCase();
     if (!q) {
@@ -74,16 +82,27 @@ export function QuickJumpModal({
     const results: SearchHit[] = [];
 
     for (const book of books) {
+      const genre = normalizeBookGenre(book) || "";
+      const colNames = getBookCollectionIds(book)
+        .map((cid) => collectionNameMap.get(cid) || "")
+        .filter(Boolean);
       if (
         book.title.toLowerCase().includes(q) ||
         book.authors.join(" ").toLowerCase().includes(q) ||
-        book.categories.join(" ").toLowerCase().includes(q)
+        book.categories.join(" ").toLowerCase().includes(q) ||
+        genre.toLowerCase().includes(q) ||
+        colNames.join(" ").toLowerCase().includes(q)
       ) {
+        const metaParts = [
+          book.authors.join(", "),
+          genre || book.status.replace(/_/g, " "),
+          ...colNames.slice(0, 2)
+        ].filter(Boolean);
         results.push({
           key: `book-${book.id}`,
           book,
           kind: "book",
-          snippet: `${book.authors.join(", ")} · ${book.status.replace(/_/g, " ")}`
+          snippet: metaParts.join(" · ")
         });
       }
     }
@@ -131,7 +150,7 @@ export function QuickJumpModal({
     }
 
     return results.slice(0, 12);
-  }, [books, journalPages, bookMap, query]);
+  }, [books, journalPages, bookMap, collectionNameMap, query]);
 
   if (!open) return null;
 

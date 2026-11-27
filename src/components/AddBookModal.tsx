@@ -4,9 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import {
   BookOpenText,
   Camera,
+  CaretDown,
   Check,
   FileText,
   MagnifyingGlass,
+  PlugsConnected,
   Sparkle,
   UploadSimple,
   X
@@ -14,18 +16,32 @@ import {
 import type {
   Book,
   BookFormat,
+  BookGenre,
   BookSearchCandidate,
   BookStatus,
+  Collection,
   CsvImportedBook,
   EbookMatch,
   KindleImportBook
 } from "@/types/library";
+import {
+  BOOK_GENRES,
+  inferGenreFromRawSubjects
+} from "@/lib/categorization";
+import { CollectionChecklist } from "@/components/CollectionChecklist";
 import { ARCHIVAL_SPINE_SWATCHES, deterministicSpineColor } from "@/lib/spine";
 import { extractClosestArchivalSwatch } from "@/lib/color-extract";
 
 interface AddBookModalProps {
   open: boolean;
   aiConfigured: boolean;
+  collections: Collection[];
+  opdsUrl?: string;
+  onUpdateOpdsUrl: (opdsUrl: string) => Promise<void>;
+  onCreateCollection: (input: {
+    name: string;
+    color?: string;
+  }) => Promise<Collection>;
   onClose: () => void;
   onBookCreated: (book: Book) => void;
   onKindleImported: () => Promise<void>;
@@ -36,6 +52,10 @@ type IntakeTab = "search" | "upload" | "manual";
 export function AddBookModal({
   open,
   aiConfigured,
+  collections,
+  opdsUrl,
+  onUpdateOpdsUrl,
+  onCreateCollection,
   onClose,
   onBookCreated,
   onKindleImported
@@ -47,6 +67,16 @@ export function AddBookModal({
   const [searchNote, setSearchNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Collapsible Personal OPDS helper right inside Search tab
+  const [opdsPanelOpen, setOpdsPanelOpen] = useState(false);
+  const [opdsDraft, setOpdsDraft] = useState(opdsUrl || "");
+  const [savingOpds, setSavingOpds] = useState(false);
+  const [opdsNotice, setOpdsNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOpdsDraft(opdsUrl || "");
+  }, [opdsUrl]);
+
   // Selected candidate review before adding to shelf
   const [draft, setDraft] = useState<{
     title: string;
@@ -57,6 +87,8 @@ export function AddBookModal({
     pageCount: string;
     isbn: string;
     categories: string;
+    genre: BookGenre;
+    collectionIds: string[];
     coverUrl: string;
     spineColor: string;
     status: BookStatus;
@@ -121,6 +153,12 @@ export function AddBookModal({
     }
     const auto = deterministicSpineColor(`${c.title}-${c.authors.join(",")}`);
     const firstMatch = c.ebookMatches?.[0] ?? null;
+    const mappedGenre =
+      c.genre ||
+      inferGenreFromRawSubjects(c.categories, {
+        title: c.title,
+        authors: c.authors
+      });
     setDraft({
       title: c.title,
       subtitle: c.subtitle || "",
@@ -130,6 +168,8 @@ export function AddBookModal({
       pageCount: c.pageCount ? String(c.pageCount) : "",
       isbn: c.isbn || "",
       categories: c.categories.join(", "),
+      genre: mappedGenre,
+      collectionIds: [],
       coverUrl: c.coverUrl || "",
       spineColor: auto.spineColor,
       status: "want_to_read",
@@ -290,6 +330,8 @@ export function AddBookModal({
           pageCount: draft.pageCount ? Number(draft.pageCount) : undefined,
           isbn: draft.isbn.trim() || undefined,
           categories,
+          genre: draft.genre,
+          collectionIds: draft.collectionIds,
           coverUrl: draft.coverUrl.trim() || undefined,
           spineColor: draft.spineColor,
           status: draft.status,
@@ -483,6 +525,8 @@ export function AddBookModal({
                       pageCount: "",
                       isbn: "",
                       categories: "",
+                      genre: "Literary Fiction",
+                      collectionIds: [],
                       coverUrl: "",
                       spineColor: ARCHIVAL_SPINE_SWATCHES[1].hex,
                       status: "want_to_read",
@@ -708,7 +752,7 @@ export function AddBookModal({
                             status: e.target.value as BookStatus
                           })
                         }
-                        className="mt-1 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-sm"
+                        className="mt-1 h-11 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-sm sm:h-9"
                       >
                         <option value="reading">Reading</option>
                         <option value="want_to_read">Want to Read</option>
@@ -728,7 +772,7 @@ export function AddBookModal({
                             format: e.target.value as BookFormat
                           })
                         }
-                        className="mt-1 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-sm"
+                        className="mt-1 h-11 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-sm sm:h-9"
                       >
                         <option value="physical">Physical Book</option>
                         <option value="kindle">Kindle</option>
@@ -752,18 +796,52 @@ export function AddBookModal({
                       />
                     </div>
                     <div>
-                      <label className="lbl block text-[var(--muted)]">
-                        GENRES / CATEGORIES
+                      <label
+                        htmlFor="add-book-genre-select"
+                        className="lbl block text-[var(--muted)]"
+                      >
+                        GENRE
                       </label>
-                      <input
-                        value={draft.categories}
+                      <select
+                        id="add-book-genre-select"
+                        data-testid="add-book-genre-select"
+                        value={draft.genre}
                         onChange={(e) =>
-                          setDraft({ ...draft, categories: e.target.value })
+                          setDraft({
+                            ...draft,
+                            genre: e.target.value as BookGenre
+                          })
                         }
-                        placeholder="Fiction, Literary"
-                        className="mt-1 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-3 text-sm"
-                      />
+                        className="mt-1 h-11 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-sm sm:h-9"
+                      >
+                        {BOOK_GENRES.map((g) => (
+                          <option key={g} value={g}>
+                            {g}
+                          </option>
+                        ))}
+                      </select>
                     </div>
+                  </div>
+
+                  <div className="border-t border-[var(--hairline)] pt-3">
+                    <CollectionChecklist
+                      collections={collections}
+                      selectedIds={draft.collectionIds}
+                      onToggle={(cid) =>
+                        setDraft((prev) => {
+                          if (!prev) return prev;
+                          const exists = prev.collectionIds.includes(cid);
+                          return {
+                            ...prev,
+                            collectionIds: exists
+                              ? prev.collectionIds.filter((id) => id !== cid)
+                              : [...prev.collectionIds, cid]
+                          };
+                        })
+                      }
+                      onCreateCollection={onCreateCollection}
+                      compact
+                    />
                   </div>
 
                   <div>
@@ -889,6 +967,130 @@ export function AddBookModal({
                 </button>
               </form>
 
+              {/* Collapsible Personal OPDS Connection Helper */}
+              <div
+                data-testid="add-book-opds-panel"
+                className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)]"
+              >
+                <button
+                  type="button"
+                  data-testid="add-book-opds-toggle"
+                  aria-expanded={opdsPanelOpen}
+                  onClick={() => {
+                    setOpdsPanelOpen((v) => !v);
+                    setOpdsNotice(null);
+                  }}
+                  className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left"
+                >
+                  <span className="flex min-w-0 items-center gap-2 text-xs text-[var(--ink)]">
+                    <PlugsConnected
+                      size={14}
+                      className={
+                        opdsUrl
+                          ? "shrink-0 text-[var(--sage)]"
+                          : "shrink-0 text-[var(--muted)]"
+                      }
+                    />
+                    <span className="truncate">
+                      {opdsUrl
+                        ? `Personal OPDS connected (${(() => {
+                            try {
+                              return new URL(opdsUrl).host;
+                            } catch {
+                              return opdsUrl;
+                            }
+                          })()})`
+                        : "Connect Personal OPDS (Calibre-Web, Kavita, Komga)"}
+                    </span>
+                  </span>
+                  <CaretDown
+                    size={12}
+                    weight="bold"
+                    className={`shrink-0 text-[var(--muted)] transition-transform ${
+                      opdsPanelOpen ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+
+                {opdsPanelOpen && (
+                  <div
+                    data-testid="add-book-opds-form"
+                    className="space-y-2.5 border-t border-[var(--hairline)] px-3.5 py-3"
+                  >
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <input
+                        type="url"
+                        aria-label="Personal OPDS feed URL"
+                        value={opdsDraft}
+                        onChange={(e) => setOpdsDraft(e.target.value)}
+                        placeholder="https://books.example.com/opds"
+                        className="mono h-9 min-w-0 flex-1 rounded-lg border border-[var(--rule)] bg-[var(--sheet)] px-2.5 text-xs text-[var(--ink)]"
+                      />
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={savingOpds}
+                          data-testid="add-book-opds-save"
+                          onClick={async () => {
+                            setSavingOpds(true);
+                            setOpdsNotice(null);
+                            try {
+                              await onUpdateOpdsUrl(opdsDraft);
+                              setOpdsNotice(
+                                opdsDraft.trim()
+                                  ? "Personal OPDS saved. Searches now include your library."
+                                  : "Personal OPDS disconnected."
+                              );
+                            } catch (err) {
+                              setOpdsNotice(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Could not save OPDS URL."
+                              );
+                            } finally {
+                              setSavingOpds(false);
+                            }
+                          }}
+                          className="lbl box-btn box-btn-solid h-9 px-3.5"
+                        >
+                          {savingOpds ? "Saving..." : "Save"}
+                        </button>
+                        {opdsUrl && (
+                          <button
+                            type="button"
+                            disabled={savingOpds}
+                            onClick={async () => {
+                              setSavingOpds(true);
+                              setOpdsNotice(null);
+                              try {
+                                setOpdsDraft("");
+                                await onUpdateOpdsUrl("");
+                                setOpdsNotice("Personal OPDS disconnected.");
+                              } finally {
+                                setSavingOpds(false);
+                              }
+                            }}
+                            className="lbl box-btn h-9 px-3"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-[var(--muted)]">
+                      Calibre-Web: <span className="mono">/opds</span> ·
+                      Kavita: <span className="mono">/api/opds/&#123;key&#125;</span>{" "}
+                      · Komga: <span className="mono">/opds/v1.2/catalog</span>
+                    </p>
+                    {opdsNotice && (
+                      <p className="text-xs text-[var(--cobalt)]">
+                        {opdsNotice}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {searchNote && (
                 <p className="text-xs text-[var(--muted)]">{searchNote}</p>
               )}
@@ -899,9 +1101,9 @@ export function AddBookModal({
                     Describe a book or type any partial title.
                   </p>
                   <p className="mt-1.5 text-xs text-[var(--muted)]">
-                    9router resolves vague or Indonesian/English queries, then
-                    Google Books and Open Library verify cover art, author,
-                    release year, and synopsis before adding.
+                    Searches Google Books, Open Library, Project Gutenberg,
+                    Standard Ebooks, DOAB open access, and your Personal OPDS
+                    server in parallel.
                   </p>
                 </div>
               ) : (
@@ -1063,6 +1265,9 @@ export function AddBookModal({
                                 {cb.authors.join(", ")}
                                 {cb.pageCount ? ` / ${cb.pageCount}P` : ""}
                                 {cb.review ? " / HAS REVIEW" : ""}
+                                {cb.shelfNames && cb.shelfNames.length > 0
+                                  ? ` / Collections: ${cb.shelfNames.join(", ")}`
+                                  : ""}
                               </p>
                             </div>
                           </label>

@@ -16,7 +16,9 @@ const LEGAL_EBOOK_HOSTS = new Set([
   "www.standardebooks.org",
   "archive.org",
   "openlibrary.org",
-  "books.google.com"
+  "books.google.com",
+  "directory.doabooks.org",
+  "library.oapen.org"
 ]);
 
 function getSupabaseAdmin(): SupabaseClient | null {
@@ -35,7 +37,10 @@ function safeBookSlug(bookId: string): string {
 }
 
 export function isBlockedMetadataHost(rawHost: string): boolean {
-  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, "");
+  const host = rawHost
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
   if (
     host === "169.254.169.254" ||
     host.startsWith("169.254.") ||
@@ -154,7 +159,7 @@ export async function fetchApprovedRemoteBuffer(
     for (let hop = 0; hop < 5; hop++) {
       if (!isApprovedRemoteEbookUrl(currentUrl, opts.configuredOpdsUrl)) {
         throw new Error(
-          "Only approved open-access hosts (Project Gutenberg, Standard Ebooks, Internet Archive) or your configured Personal OPDS server are allowed."
+          "Only approved open-access hosts (Project Gutenberg, Standard Ebooks, Internet Archive, DOAB / OAPEN) or your configured Personal OPDS server are allowed."
         );
       }
       res = await fetch(currentUrl, {

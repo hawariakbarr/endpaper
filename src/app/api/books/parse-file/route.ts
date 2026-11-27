@@ -173,7 +173,10 @@ export async function POST(request: Request) {
         publishedYear: parsed.publishedYear || catalogBest?.publishedYear,
         pageCount: parsed.pageCount || catalogBest?.pageCount,
         isbn: parsed.isbn || catalogBest?.isbn,
-        categories: catalogBest?.categories || [],
+        categories:
+          parsed.categories && parsed.categories.length > 0
+            ? parsed.categories
+            : catalogBest?.categories || [],
         coverUrl: parsed.coverDataUrl || catalogBest?.coverUrl,
         source: "ai_resolved",
         confidenceNote: `Parsed from ${parsed.format.toUpperCase()} metadata${parsed.coverDataUrl ? " + embedded cover" : ""} · ready for built-in reader`

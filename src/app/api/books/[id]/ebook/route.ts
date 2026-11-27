@@ -210,7 +210,7 @@ export async function POST(
         return NextResponse.json(
           {
             error:
-              "Only approved open-access hosts (Project Gutenberg, Standard Ebooks, Internet Archive) or your configured Personal OPDS server are allowed."
+              "Only approved open-access hosts (Project Gutenberg, Standard Ebooks, Internet Archive, DOAB / OAPEN) or your configured Personal OPDS server are allowed."
           },
           { status: 403 }
         );

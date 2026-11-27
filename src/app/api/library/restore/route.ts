@@ -1,9 +1,31 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { isAuthenticated } from "@/lib/auth";
+import { BOOK_GENRES } from "@/lib/categorization";
 import { isValidIsoDate } from "@/lib/reading-metrics";
 import { restoreLibraryBackup } from "@/lib/storage";
-import type { LibraryBackupPayload } from "@/types/library";
+import type { BookGenre, LibraryBackupPayload } from "@/types/library";
+
+const bookGenreEnum = z.enum(
+  BOOK_GENRES as unknown as [BookGenre, ...BookGenre[]]
+);
+
+const backupCollectionSchema = z.object({
+  id: z.string().min(1).max(120),
+  name: z.string().trim().min(1).max(60),
+  color: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .nullish()
+    .transform((v) => v ?? undefined),
+  description: z
+    .string()
+    .max(160)
+    .nullish()
+    .transform((v) => v ?? undefined),
+  createdAt: z.string().optional(),
+  updatedAt: z.string().optional()
+});
 
 const backupBookSchema = z.object({
   id: z.string().min(1),
@@ -16,6 +38,14 @@ const backupBookSchema = z.object({
   isbn: z.string().optional(),
   language: z.string().optional(),
   categories: z.array(z.string()).default([]),
+  genre: bookGenreEnum
+    .nullish()
+    .transform((v) => v ?? undefined),
+  collectionIds: z
+    .array(z.string().min(1).max(120))
+    .max(50)
+    .nullish()
+    .transform((v) => v ?? undefined),
   coverUrl: z.string().optional(),
   spineColor: z.string().default("#263B59"),
   spineTextColor: z.string().default("#F4F2ED"),
@@ -81,28 +111,30 @@ const backupSessionSchema = z.object({
 });
 
 const backupSchema = z.object({
-  version: z.literal(1),
+  version: z.union([z.literal(1), z.literal(2)]),
   exportedAt: z.string(),
   books: z.array(backupBookSchema).max(1000),
+  collections: z.array(backupCollectionSchema).max(200).optional(),
   journalPages: z.array(backupJournalPageSchema).max(5000),
   readingSessions: z.array(backupSessionSchema).max(10000),
-  settings: z
-    .object({
-      id: z.string(),
-      yearlyGoal: z.number().int().min(1).max(365),
-      birthdayLetterSeen: z.boolean(),
-      theme: z.enum(["paper", "night"]),
-      opdsUrl: z
-        .string()
-        .max(500)
-        .refine(
-          (v) => v === "" || /^https?:\/\/[^/\s]+/i.test(v),
-          "Invalid OPDS URL"
-        )
-        .optional(),
-      updatedAt: z.string()
-    })
-    .optional()
+  settings:
+    z
+      .object({
+        id: z.string(),
+        yearlyGoal: z.number().int().min(1).max(365),
+        birthdayLetterSeen: z.boolean(),
+        theme: z.enum(["paper", "night"]),
+        opdsUrl: z
+          .string()
+          .max(500)
+          .refine(
+            (v) => v === "" || /^https?:\/\/[^/\s]+/i.test(v),
+            "Invalid OPDS URL"
+          )
+          .optional(),
+        updatedAt: z.string()
+      })
+      .optional()
 });
 
 export async function POST(request: Request) {
@@ -116,7 +148,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            "Invalid backup file. Expected an Ex Libris, Mila v1 JSON export."
+            "Invalid backup file. Expected an Ex Libris, Mila v1 or v2 JSON export."
         },
         { status: 400 }
       );

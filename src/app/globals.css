@@ -302,16 +302,17 @@
   white-space: nowrap;
 }
 
-/* Soft Pill Shelf Filter Tabs */
+/* Soft Pill Shelf Filter Tabs + Quiet Shelf Switcher */
 .tabs-nav {
   position: fixed;
   left: 50%;
   top: max(calc(env(safe-area-inset-top, 0px) + 84px), calc(50% - var(--H) / 2 - 86px));
   transform: translateX(-50%);
   z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 4px;
   max-width: calc(100vw - 24px);
-  overflow-x: auto;
-  scrollbar-width: none;
   padding: 4px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--sheet) 92%, transparent);
@@ -319,7 +320,21 @@
   box-shadow: var(--shadow-float);
 }
 
-.tabs-nav::-webkit-scrollbar {
+.tabs-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--rule);
+  flex-shrink: 0;
+}
+
+.tabs-scroll {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabs-scroll::-webkit-scrollbar {
   display: none;
 }
 

@@ -1,4 +1,5 @@
 import type { BookFormat, BookStatus, CsvImportedBook } from "@/types/library";
+import { extractCustomCsvShelves } from "@/lib/categorization";
 import { isValidIsoDate } from "@/lib/reading-metrics";
 
 /**
@@ -173,6 +174,7 @@ export function parseLibraryCsv(rawText: string): {
         : ["Unknown Author"];
       const lastDateRead = get(row, "last date read");
       const datesRead = get(row, "dates read");
+      const shelfNames = extractCustomCsvShelves(get(row, "tags"));
       books.push({
         title,
         authors,
@@ -184,6 +186,7 @@ export function parseLibraryCsv(rawText: string): {
           ? parseIsoDate(lastDateRead)
           : parseIsoDate(datesRead, true),
         review: stripHtml(get(row, "review")),
+        ...(shelfNames.length > 0 ? { shelfNames } : {}),
         sourcePlatform: "storygraph"
       });
     } else {
@@ -199,6 +202,7 @@ export function parseLibraryCsv(rawText: string): {
           : [])
       ];
       const pagesRaw = Number(get(row, "number of pages"));
+      const shelfNames = extractCustomCsvShelves(get(row, "bookshelves"));
       books.push({
         title,
         authors: authors.length ? authors : ["Unknown Author"],
@@ -215,6 +219,7 @@ export function parseLibraryCsv(rawText: string): {
         rating: clampRating(get(row, "my rating")),
         finishedAt: parseIsoDate(get(row, "date read")),
         review: stripHtml(get(row, "my review")),
+        ...(shelfNames.length > 0 ? { shelfNames } : {}),
         sourcePlatform: "goodreads"
       });
     }

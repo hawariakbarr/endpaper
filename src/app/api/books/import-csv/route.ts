@@ -17,6 +17,7 @@ const csvImportSchema = z.object({
         rating: z.number().int().min(1).max(5).optional(),
         finishedAt: z.string().optional(),
         review: z.string().max(20000).optional(),
+        shelfNames: z.array(z.string().min(1).max(60)).max(12).optional(),
         sourcePlatform: z.enum(["goodreads", "storygraph"])
       })
     )
@@ -41,7 +42,8 @@ export async function POST(request: Request) {
     const result = await importCsvBooks(parsed.data.books);
     return NextResponse.json({
       importedCount: result.importedBooks.length,
-      skippedCount: result.skippedCount
+      skippedCount: result.skippedCount,
+      createdCollections: result.createdCollections.length
     });
   } catch (err) {
     return NextResponse.json(

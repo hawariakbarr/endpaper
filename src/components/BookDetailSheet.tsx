@@ -19,16 +19,24 @@ import {
 import type {
   Book,
   BookFormat,
+  BookGenre,
   BookQuote,
   BookStatus,
+  Collection,
   JournalPage,
   ProgressMode
 } from "@/types/library";
+import {
+  BOOK_GENRES,
+  getBookCollectionIds,
+  normalizeBookGenre
+} from "@/lib/categorization";
 import { ARCHIVAL_SPINE_SWATCHES } from "@/lib/spine";
 import { INK_BLOBS, computeInkBlobRadius } from "@/lib/shelf-math";
 import { formatLocalIsoDate } from "@/lib/reading-metrics";
 import { deleteCachedEbook } from "@/lib/ebook-cache";
 import { BookCoverGraphic } from "@/components/BookArtwork";
+import { CollectionChecklist } from "@/components/CollectionChecklist";
 import { HybridJournalCanvas } from "@/components/HybridJournalCanvas";
 import type { ReaderProgressUpdate } from "@/components/EbookReaderPane";
 
@@ -46,11 +54,16 @@ const EbookReaderPane = dynamic(
 
 interface BookDetailSheetProps {
   book: Book | null;
+  collections: Collection[];
   pages: JournalPage[];
   initialPageId?: string;
   aiConfigured: boolean;
   theme: "paper" | "night";
   onClose: () => void;
+  onCreateCollection: (input: {
+    name: string;
+    color?: string;
+  }) => Promise<Collection>;
   onBookUpdated: (book: Book) => void;
   onBookDeleted: (bookId: string) => void;
   onPageSaved: (page: JournalPage) => void;
@@ -79,11 +92,13 @@ function formatClock(totalSeconds: number): string {
 
 export function BookDetailSheet({
   book,
+  collections,
   pages,
   initialPageId,
   aiConfigured,
   theme,
   onClose,
+  onCreateCollection,
   onBookUpdated,
   onBookDeleted,
   onPageSaved,
@@ -1205,7 +1220,7 @@ export function BookDetailSheet({
                     book.publishedYear,
                     book.pageCount ? `${book.pageCount} PAGES` : null,
                     book.isbn ? `ISBN ${book.isbn}` : null,
-                    book.categories[0]?.toUpperCase()
+                    normalizeBookGenre(book)?.toUpperCase()
                   ]
                     .filter(Boolean)
                     .join(" / ")}
@@ -1240,7 +1255,7 @@ export function BookDetailSheet({
                               : {})
                           })
                         }
-                        className="mt-1.5 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-sm"
+                        className="mt-1.5 h-11 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-sm sm:h-9"
                       >
                         <option value="reading">Reading</option>
                         <option value="finished">Finished</option>
@@ -1264,13 +1279,38 @@ export function BookDetailSheet({
                                 : book.progressMode
                           })
                         }
-                        className="mt-1.5 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-sm"
+                        className="mt-1.5 h-11 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-sm sm:h-9"
                       >
                         <option value="physical">Physical Book</option>
                         <option value="kindle">Kindle</option>
                         <option value="both">Physical + Kindle</option>
                       </select>
                     </div>
+                  </div>
+
+                  {/* Curated Genre selector */}
+                  <div>
+                    <label
+                      htmlFor="book-detail-genre-select"
+                      className="lbl block text-[var(--muted)]"
+                    >
+                      GENRE
+                    </label>
+                    <select
+                      id="book-detail-genre-select"
+                      data-testid="book-detail-genre-select"
+                      value={normalizeBookGenre(book) || "Other"}
+                      onChange={(e) =>
+                        void patchBook({ genre: e.target.value as BookGenre })
+                      }
+                      className="mt-1.5 h-11 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-sm sm:h-9"
+                    >
+                      {BOOK_GENRES.map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   {/* Rating stars */}
@@ -1342,6 +1382,25 @@ export function BookDetailSheet({
                   </div>
                 </div>
               )}
+
+              {/* Collections assignment (also allows opting Personal Journal into a Collection) */}
+              <div
+                data-testid="book-detail-collections"
+                className="border-t border-[var(--hairline)] pt-5"
+              >
+                <CollectionChecklist
+                  collections={collections}
+                  selectedIds={getBookCollectionIds(book)}
+                  onToggle={(collectionId) => {
+                    const current = getBookCollectionIds(book);
+                    const next = current.includes(collectionId)
+                      ? current.filter((id) => id !== collectionId)
+                      : [...current, collectionId];
+                    void patchBook({ collectionIds: next });
+                  }}
+                  onCreateCollection={onCreateCollection}
+                />
+              </div>
 
               {/* Spine Color Customization */}
               <div className="border-t border-[var(--hairline)] pt-5">

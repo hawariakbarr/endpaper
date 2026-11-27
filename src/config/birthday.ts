@@ -1,4 +1,9 @@
-import type { Book, JournalPage, ReadingSession } from "@/types/library";
+import type {
+  Book,
+  Collection,
+  JournalPage,
+  ReadingSession
+} from "@/types/library";
 
 export interface BirthdayConfig {
   libraryTitle: string;
@@ -35,6 +40,25 @@ export const BIRTHDAY_CONFIG: BirthdayConfig = {
 
 const SEED_TS = "2026-11-24T00:00:00.000Z";
 
+export const STARTER_COLLECTIONS: Collection[] = [
+  {
+    id: "col-cozy-tokyo",
+    name: "Cozy Tokyo",
+    color: "#B85D3B",
+    description: "Quiet cafes, secondhand bookshops, and Tokyo nights.",
+    createdAt: SEED_TS,
+    updatedAt: SEED_TS
+  },
+  {
+    id: "col-historical-memory",
+    name: "Historical & Memory",
+    color: "#263B59",
+    description: "Generational sagas and stories shaped by history.",
+    createdAt: SEED_TS,
+    updatedAt: SEED_TS
+  }
+];
+
 export const STARTER_BOOKS: Book[] = [
   {
     id: "milas-journal",
@@ -47,6 +71,7 @@ export const STARTER_BOOKS: Book[] = [
     pageCount: 240,
     language: "id",
     categories: ["Personal Journal"],
+    collectionIds: [],
     coverUrl: undefined,
     spineColor: "#1F3FB0",
     spineTextColor: "#F4F2ED",
@@ -73,6 +98,8 @@ export const STARTER_BOOKS: Book[] = [
     isbn: "9781529029581",
     language: "en",
     categories: ["Fiction", "Japanese Literature"],
+    genre: "Japanese and Asian Lit",
+    collectionIds: ["col-cozy-tokyo"],
     coverUrl: "https://covers.openlibrary.org/b/isbn/9781529029581-L.jpg",
     spineColor: "#8A4B38",
     spineTextColor: "#F4F2ED",
@@ -101,6 +128,8 @@ export const STARTER_BOOKS: Book[] = [
     isbn: "9781455563920",
     language: "en",
     categories: ["Historical Fiction", "Literary"],
+    genre: "Historical",
+    collectionIds: ["col-historical-memory"],
     coverUrl: "https://covers.openlibrary.org/b/isbn/9781455563920-L.jpg",
     spineColor: "#263B59",
     spineTextColor: "#F4F2ED",
@@ -130,6 +159,8 @@ export const STARTER_BOOKS: Book[] = [
     isbn: "9780063278677",
     language: "en",
     categories: ["Fiction", "Books About Books"],
+    genre: "Japanese and Asian Lit",
+    collectionIds: ["col-cozy-tokyo"],
     coverUrl: "https://covers.openlibrary.org/b/isbn/9780063278677-L.jpg",
     spineColor: "#3D5A47",
     spineTextColor: "#F4F2ED",
@@ -159,6 +190,8 @@ export const STARTER_BOOKS: Book[] = [
     isbn: "9780375704024",
     language: "en",
     categories: ["Literary Fiction", "Classics"],
+    genre: "Literary Fiction",
+    collectionIds: ["col-cozy-tokyo"],
     coverUrl: "https://covers.openlibrary.org/b/isbn/9780375704024-L.jpg",
     spineColor: "#9E2A2B",
     spineTextColor: "#F4F2ED",
@@ -185,6 +218,8 @@ export const STARTER_BOOKS: Book[] = [
     isbn: "9786024246945",
     language: "id",
     categories: ["Indonesian Literature", "Historical Fiction"],
+    genre: "Japanese and Asian Lit",
+    collectionIds: ["col-historical-memory"],
     coverUrl: "https://covers.openlibrary.org/b/isbn/9786024246945-L.jpg",
     spineColor: "#254E5A",
     spineTextColor: "#F4F2ED",

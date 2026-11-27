@@ -10,6 +10,7 @@ export interface ParsedEbookMetadata {
   pageCount?: number;
   isbn?: string;
   language?: string;
+  categories?: string[];
   coverDataUrl?: string;
   format: "epub" | "pdf";
 }
@@ -99,6 +100,7 @@ export async function parseEpubMetadata(
     const yearMatch = dateRaw?.match(/\b(1\d{3}|20\d{2})\b/);
     const publishedYear = yearMatch ? Number(yearMatch[1]) : undefined;
     const language = extractXmlTag(opfXml, "language")?.slice(0, 2);
+    const subjects = extractXmlTags(opfXml, "subject").slice(0, 5);
     const identifiers = extractXmlTags(opfXml, "identifier");
     const isbnRaw = identifiers
       .map((id) => id.replace(/[^0-9Xx]/g, ""))
@@ -167,6 +169,7 @@ export async function parseEpubMetadata(
       pageCount: estimatedPages,
       isbn: isbnRaw,
       language,
+      ...(subjects.length > 0 ? { categories: subjects } : {}),
       coverDataUrl,
       format: "epub"
     };
@@ -191,6 +194,14 @@ export async function parsePdfMetadata(
     const title = doc.getTitle()?.trim() || fallbackTitle;
     const authorRaw = doc.getAuthor()?.trim();
     const subject = doc.getSubject()?.trim() || "";
+    const keywordsRaw = doc.getKeywords()?.trim() || "";
+    const pdfCategories = keywordsRaw
+      ? keywordsRaw
+          .split(/[,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 5)
+      : [];
     const pageCount = doc.getPageCount() || undefined;
     const created = doc.getCreationDate();
     const publishedYear = created ? created.getFullYear() : undefined;
@@ -209,6 +220,7 @@ export async function parsePdfMetadata(
           ? publishedYear
           : undefined,
       pageCount,
+      ...(pdfCategories.length > 0 ? { categories: pdfCategories } : {}),
       format: "pdf"
     };
   } catch {

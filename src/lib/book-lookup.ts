@@ -7,7 +7,8 @@ import { resolveFuzzyBookQuery } from "@/lib/ai";
 import {
   attachEbookMatchesToCandidates,
   buildInternetArchiveMatch,
-  discoverLegalEbooks
+  discoverLegalEbooks,
+  promoteUnmatchedLegalMatches
 } from "@/lib/ebook-discovery";
 
 interface GoogleBooksVolume {
@@ -439,10 +440,11 @@ export async function searchBooksHybrid(
     );
   }
 
-  const merged = attachEbookMatchesToCandidates(
+  const attached = attachEbookMatchesToCandidates(
     deduplicateCandidates([...aiCandidates, ...directCatalog]).slice(0, 10),
     legalEbooks
   );
+  const merged = promoteUnmatchedLegalMatches(attached, legalEbooks, 12);
 
   const elapsedMs = Date.now() - t0;
   const aiNote =

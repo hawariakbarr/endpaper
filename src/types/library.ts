@@ -1,5 +1,35 @@
 export type BookStatus = "reading" | "finished" | "want_to_read" | "paused";
 
+export type BookGenre =
+  | "Literary Fiction"
+  | "Japanese and Asian Lit"
+  | "Fantasy"
+  | "Romance"
+  | "Mystery and Thriller"
+  | "Sci-Fi"
+  | "Historical"
+  | "Manga and Comics"
+  | "Essays"
+  | "Self-Growth"
+  | "Poetry"
+  | "Non-Fiction"
+  | "Children and YA"
+  | "Other";
+
+export interface Collection {
+  id: string;
+  name: string;
+  color?: string;
+  description?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ShelfScope =
+  | { kind: "all" }
+  | { kind: "collection"; collectionId: string }
+  | { kind: "genre"; genre: BookGenre };
+
 export type ShelfTabId =
   | "all"
   | "reading"
@@ -16,11 +46,21 @@ export type EbookFormat = "epub" | "pdf";
 
 export interface EbookMatch {
   format: EbookFormat;
-  source: "gutendex" | "standard_ebooks" | "internet_archive" | "personal_opds";
+  source:
+    | "gutendex"
+    | "standard_ebooks"
+    | "internet_archive"
+    | "personal_opds"
+    | "doab";
   label: string;
   downloadUrl: string;
   title?: string;
   authors?: string[];
+  synopsis?: string;
+  publishedYear?: number;
+  isbn?: string;
+  categories?: string[];
+  coverUrl?: string;
 }
 
 export type PaperStyle = "plain" | "dots" | "ruled";
@@ -104,6 +144,8 @@ export interface Book {
   isbn?: string;
   language?: string;
   categories: string[];
+  genre?: BookGenre;
+  collectionIds?: string[];
   coverUrl?: string;
   spineColor: string;
   spineTextColor: string;
@@ -149,13 +191,15 @@ export interface CsvImportedBook {
   rating?: number;
   finishedAt?: string;
   review?: string;
+  shelfNames?: string[];
   sourcePlatform: "goodreads" | "storygraph";
 }
 
 export interface LibraryBackupPayload {
-  version: 1;
+  version: 1 | 2;
   exportedAt: string;
   books: Book[];
+  collections?: Collection[];
   journalPages: JournalPage[];
   readingSessions: ReadingSession[];
   settings: LibrarySettings;
@@ -172,6 +216,7 @@ export interface LibrarySettings {
 
 export interface LibrarySnapshot {
   books: Book[];
+  collections: Collection[];
   journalPages: JournalPage[];
   readingSessions: ReadingSession[];
   settings: LibrarySettings;
@@ -189,8 +234,16 @@ export interface BookSearchCandidate {
   pageCount?: number;
   isbn?: string;
   categories: string[];
+  genre?: BookGenre;
   coverUrl?: string;
-  source: "google_books" | "open_library" | "ai_resolved";
+  source:
+    | "google_books"
+    | "open_library"
+    | "ai_resolved"
+    | "personal_opds"
+    | "doab"
+    | "gutendex"
+    | "standard_ebooks";
   confidenceNote?: string;
   ebookMatches?: EbookMatch[];
 }

@@ -3,7 +3,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { isAuthenticated } from "@/lib/auth";
 import { cacheCoverAsset } from "@/lib/book-lookup";
+import { BOOK_GENRES } from "@/lib/categorization";
 import { createBook } from "@/lib/storage";
+import type { BookGenre } from "@/types/library";
+
+const bookGenreEnum = z.enum(
+  BOOK_GENRES as unknown as [BookGenre, ...BookGenre[]]
+);
 
 const createBookSchema = z.object({
   title: z.string().min(1).max(240),
@@ -15,6 +21,8 @@ const createBookSchema = z.object({
   isbn: z.string().max(32).optional(),
   language: z.string().max(16).optional(),
   categories: z.array(z.string().max(80)).default([]),
+  genre: bookGenreEnum.optional(),
+  collectionIds: z.array(z.string().min(1).max(120)).max(50).optional(),
   coverUrl: z.string().optional(),
   spineColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   status: z

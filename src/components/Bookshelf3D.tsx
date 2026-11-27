@@ -2,7 +2,14 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, BookOpenText, Plus } from "@phosphor-icons/react";
-import type { Book, ShelfTabId } from "@/types/library";
+import type {
+  Book,
+  BookGenre,
+  Collection,
+  ShelfScope,
+  ShelfTabId
+} from "@/types/library";
+import { normalizeBookGenre } from "@/lib/categorization";
 import {
   bookIndexFromScroll,
   computeBookDimensions,
@@ -14,10 +21,23 @@ import {
   type BookBoxDimensions
 } from "@/lib/shelf-math";
 import { BookCoverGraphic, BookSpineGraphic } from "@/components/BookArtwork";
+import { ShelfSwitcher } from "@/components/ShelfSwitcher";
 import { spineThicknessScale } from "@/lib/spine";
 
 interface Bookshelf3DProps {
   books: Book[];
+  totalBooksCount: number;
+  collections: Collection[];
+  collectionCounts: Record<string, number>;
+  genreCounts: Array<{ genre: BookGenre; count: number }>;
+  activeScope: ShelfScope;
+  switcherOpen: boolean;
+  onSwitcherOpenChange: (open: boolean) => void;
+  onSelectScope: (scope: ShelfScope) => void;
+  onCreateCollection: (input: {
+    name: string;
+    color?: string;
+  }) => Promise<Collection>;
   activeTab: ShelfTabId;
   tabCounts: Record<ShelfTabId, number>;
   jumpTargetBookId: string | null;
@@ -39,6 +59,15 @@ const SHELF_TABS: Array<{ id: ShelfTabId; label: string }> = [
 
 export function Bookshelf3D({
   books,
+  totalBooksCount,
+  collections,
+  collectionCounts,
+  genreCounts,
+  activeScope,
+  switcherOpen,
+  onSwitcherOpenChange,
+  onSelectScope,
+  onCreateCollection,
   activeTab,
   tabCounts,
   jumpTargetBookId,
@@ -101,7 +130,14 @@ export function Bookshelf3D({
     wheelSnapTimer: null as number | null
   });
 
-  // Reset shelf scroll when tab/book list shape changes
+  const scopeKey =
+    activeScope.kind === "collection"
+      ? `col:${activeScope.collectionId}`
+      : activeScope.kind === "genre"
+        ? `genre:${activeScope.genre}`
+        : "all";
+
+  // Reset shelf scroll when tab/scope/book list shape changes
   useEffect(() => {
     const startPos = cyclic ? initialIndex + count : initialIndex;
     animState.current.s = startPos;
@@ -109,7 +145,7 @@ export function Bookshelf3D({
     animState.current.activeIdx = initialIndex;
     animState.current.lifts = new Float32Array(Math.max(1, totalSlots));
     setFocusedIndex(initialIndex);
-  }, [activeTab, count, cyclic, initialIndex, totalSlots]);
+  }, [activeTab, scopeKey, count, cyclic, initialIndex, totalSlots]);
 
   // Handle quick-search jump to a specific book id
   useEffect(() => {
@@ -465,31 +501,45 @@ export function Bookshelf3D({
     <>
       <div className="h-probe" ref={probeRef} aria-hidden="true" />
 
-      {/* Shelf Filter Tabs */}
+      {/* Shelf Switcher + Status Filter Tabs */}
       <nav className="tabs-nav" aria-label="Book shelves">
-        <div className="tabs">
-          <div className="tab-ind" ref={tabIndRef} aria-hidden="true" />
-          {SHELF_TABS.map((tab) => {
-            const isActive = tab.id === activeTab;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                className={`lbl tab-btn ${isActive ? "is-active" : ""}`}
-                aria-current={isActive ? "page" : undefined}
-                ref={(el) => {
-                  if (el) tabBtnRefs.current.set(tab.id, el);
-                  else tabBtnRefs.current.delete(tab.id);
-                }}
-                onClick={() => onSelectTab(tab.id)}
-              >
-                <span>{tab.label}</span>
-                <span className="mono text-[9px] opacity-65">
-                  {tabCounts[tab.id]}
-                </span>
-              </button>
-            );
-          })}
+        <ShelfSwitcher
+          totalBooksCount={totalBooksCount}
+          collections={collections}
+          collectionCounts={collectionCounts}
+          genreCounts={genreCounts}
+          activeScope={activeScope}
+          open={switcherOpen}
+          onOpenChange={onSwitcherOpenChange}
+          onSelectScope={onSelectScope}
+          onCreateCollection={onCreateCollection}
+        />
+        <div className="tabs-divider" aria-hidden="true" />
+        <div className="tabs-scroll">
+          <div className="tabs">
+            <div className="tab-ind" ref={tabIndRef} aria-hidden="true" />
+            {SHELF_TABS.map((tab) => {
+              const isActive = tab.id === activeTab;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  className={`lbl tab-btn ${isActive ? "is-active" : ""}`}
+                  aria-current={isActive ? "page" : undefined}
+                  ref={(el) => {
+                    if (el) tabBtnRefs.current.set(tab.id, el);
+                    else tabBtnRefs.current.delete(tab.id);
+                  }}
+                  onClick={() => onSelectTab(tab.id)}
+                >
+                  <span>{tab.label}</span>
+                  <span className="mono text-[9px] opacity-65">
+                    {tabCounts[tab.id]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </nav>
 
@@ -504,8 +554,9 @@ export function Bookshelf3D({
             Nothing resting on this shelf yet.
           </h2>
           <p className="serif mt-2 max-w-md text-base text-[var(--muted)]">
-            Add a book by title, upload an EPUB or Kindle clippings file, or
-            return to all shelves.
+            {activeScope.kind !== "all"
+              ? "Assign books to this Collection or Genre from Index or Book Detail, add a new book, or return to All Books."
+              : "Add a book by title, upload an EPUB or Kindle clippings file, or return to all shelves."}
           </p>
           <div className="mt-6 flex items-center gap-3">
             <button
@@ -519,7 +570,10 @@ export function Bookshelf3D({
             <button
               type="button"
               className="lbl box-btn h-9 px-4"
-              onClick={() => onSelectTab("all")}
+              onClick={() => {
+                onSelectScope({ kind: "all" });
+                onSelectTab("all");
+              }}
             >
               VIEW ALL
             </button>
@@ -549,7 +603,7 @@ export function Bookshelf3D({
             <div className="shelf-stage" ref={stageRef}>
               {slots.map(({ v, book }) => (
                 <div
-                  key={`${activeTab}-${v}-${book.id}`}
+                  key={`${scopeKey}-${activeTab}-${v}-${book.id}`}
                   className="book-3d"
                   data-slot={v}
                   data-book-id={book.id}
@@ -647,6 +701,12 @@ export function Bookshelf3D({
                 </span>
                 <div className="lbl shelf-cap-meta">
                   <span>{formatProgressLabel(focusedBook)}</span>
+                  {!focusedBook.isPersonalJournal && normalizeBookGenre(focusedBook) && (
+                    <>
+                      <span aria-hidden="true">/</span>
+                      <span>{normalizeBookGenre(focusedBook)}</span>
+                    </>
+                  )}
                   {focusedBook.publishedYear && (
                     <>
                       <span aria-hidden="true">/</span>

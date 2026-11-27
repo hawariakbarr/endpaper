@@ -221,8 +221,13 @@ export function ReadingLogModal({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Restore failed");
       await onBackupRestored();
+      const colMsg =
+        typeof data.restoredCollections === "number" &&
+        data.restoredCollections > 0
+          ? `, ${data.restoredCollections} collection(s)`
+          : "";
       setBackupNotice(
-        `Restored ${data.restoredBooks} book(s), ${data.restoredPages} journal page(s), and ${data.restoredSessions} reading session(s). Existing items were kept untouched.`
+        `Restored ${data.restoredBooks} book(s)${colMsg}, ${data.restoredPages} journal page(s), and ${data.restoredSessions} reading session(s). Existing items were kept untouched.`
       );
     } catch (err) {
       setBackupNotice(

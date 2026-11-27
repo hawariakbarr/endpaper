@@ -34,7 +34,7 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true
       },
-      testMatch: /cross-device\.spec\.ts$/
+      testMatch: /(cross-device|categorization-and-discovery)\.spec\.ts$/
     },
     {
       name: "iphone-webkit",
@@ -45,7 +45,7 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true
       },
-      testMatch: /cross-device\.spec\.ts$/
+      testMatch: /(cross-device|categorization-and-discovery)\.spec\.ts$/
     },
     {
       name: "ipad-portrait-webkit",
@@ -56,7 +56,7 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true
       },
-      testMatch: /cross-device\.spec\.ts$/
+      testMatch: /(cross-device|categorization-and-discovery)\.spec\.ts$/
     },
     {
       name: "ipad-landscape-webkit",
@@ -67,7 +67,7 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true
       },
-      testMatch: /cross-device\.spec\.ts$/
+      testMatch: /(cross-device|categorization-and-discovery)\.spec\.ts$/
     }
   ],
   webServer: {

@@ -10,9 +10,10 @@ export async function GET() {
 
   const snapshot = await getLibrarySnapshot();
   const payload: LibraryBackupPayload = {
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     books: snapshot.books,
+    collections: snapshot.collections,
     journalPages: snapshot.journalPages,
     readingSessions: snapshot.readingSessions,
     settings: snapshot.settings
