@@ -38,9 +38,9 @@ export function PasscodeGate({ showDevHint }: PasscodeGateProps) {
   };
 
   return (
-    <main className="relative flex min-h-screen items-center justify-center bg-[var(--paper)] px-5">
+    <main className="relative flex min-h-[100dvh] items-center justify-center bg-[var(--paper)] px-5 py-6">
       <div className="grain" aria-hidden="true" />
-      <div className="stationery-card relative z-10 w-full max-w-md p-8 sm:p-11">
+      <div className="stationery-card relative z-10 w-full max-w-md p-6 sm:p-11">
         <div className="flex flex-col items-center text-center">
           <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--cobalt-soft)] text-[var(--cobalt)]">
             <LockKey size={20} />
@@ -52,8 +52,8 @@ export function PasscodeGate({ showDevHint }: PasscodeGateProps) {
             {BIRTHDAY_CONFIG.libraryTitle}
           </h1>
           <p className="serif mt-3 text-base text-[var(--muted)]">
-            Private bookshelf, iPad reader, and personal journal. Enter your
-            passcode to unlock.
+            Private bookshelf, built-in ebook reader, and personal journal.
+            Enter your passcode to unlock.
           </p>
         </div>
 

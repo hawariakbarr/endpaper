@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BookOpenText,
   Camera,
@@ -87,6 +87,16 @@ export function AddBookModal({
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const manualCoverRef = useRef<HTMLInputElement>(null);
+  const resetAndCloseRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") resetAndCloseRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
 
   if (!open) return null;
 
@@ -99,6 +109,7 @@ export function AddBookModal({
     setCsvBooks([]);
     onClose();
   };
+  resetAndCloseRef.current = resetAndClose;
 
   const selectCandidateForReview = (
     c: BookSearchCandidate,
@@ -418,14 +429,14 @@ export function AddBookModal({
         if (e.target === e.currentTarget) resetAndClose();
       }}
     >
-      <div className="stationery-card flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden">
+      <div className="stationery-card flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[var(--hairline)] px-6 py-4">
-          <div>
+        <div className="flex items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3.5 sm:px-6 sm:py-4">
+          <div className="min-w-0">
             <span className="lbl text-[var(--cobalt)]">Catalog Intake</span>
             <h2
               id="add-book-heading"
-              className="serif mt-1 text-2xl font-normal tracking-[-0.02em]"
+              className="serif mt-1 text-xl font-normal tracking-[-0.02em] sm:text-2xl"
             >
               Add a book to Mila&apos;s shelf
             </h2>
@@ -433,7 +444,7 @@ export function AddBookModal({
           <button
             type="button"
             onClick={resetAndClose}
-            className="lbl box-btn"
+            className="lbl box-btn shrink-0"
             aria-label="Close add book dialog"
           >
             <X size={13} weight="bold" />
@@ -443,12 +454,16 @@ export function AddBookModal({
 
         {/* Mode selector tabs */}
         {!draft && (
-          <div className="flex border-b border-[var(--hairline)] px-6 pt-3">
+          <div className="flex overflow-x-auto border-b border-[var(--hairline)] px-3 pt-2.5 sm:px-6 sm:pt-3">
             {(
               [
-                { id: "search", label: "AI & Title Search" },
-                { id: "upload", label: "Upload File / Kindle / Cover" },
-                { id: "manual", label: "Manual Entry" }
+                { id: "search", shortLabel: "Search", label: "AI & Title Search" },
+                {
+                  id: "upload",
+                  shortLabel: "Upload File",
+                  label: "Upload File / Kindle / Cover"
+                },
+                { id: "manual", shortLabel: "Manual", label: "Manual Entry" }
               ] as const
             ).map((t) => (
               <button
@@ -476,20 +491,21 @@ export function AddBookModal({
                     });
                   }
                 }}
-                className={`lbl -mb-px border-b-2 px-3 py-2.5 transition-colors ${
+                className={`lbl -mb-px shrink-0 border-b-2 px-3 py-2.5 transition-colors ${
                   tab === t.id
                     ? "border-[var(--cobalt)] text-[var(--cobalt)]"
                     : "border-transparent text-[var(--muted)] hover:text-[var(--ink)]"
                 }`}
               >
-                {t.label}
+                <span className="sm:hidden">{t.shortLabel}</span>
+                <span className="hidden sm:inline">{t.label}</span>
               </button>
             ))}
           </div>
         )}
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
           {error && (
             <div
               role="alert"
@@ -638,7 +654,7 @@ export function AddBookModal({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div>
                       <label className="lbl block text-[var(--muted)]">
                         YEAR
@@ -764,13 +780,13 @@ export function AddBookModal({
                     />
                   </div>
 
-                  {/* Built-in iPad Reader Attachment Banner */}
+                  {/* Built-in Reader Attachment Banner */}
                   {pendingLocalEbook && (
                     <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--sage-soft)] px-4 py-3 text-xs text-[var(--sage)]">
                       <span className="flex items-center gap-2 font-medium">
                         <BookOpenText size={16} />
                         Attach {pendingLocalEbook.name} to Mila&apos;s built-in
-                        iPad reader
+                        reader
                       </span>
                       <input
                         type="checkbox"
@@ -792,7 +808,7 @@ export function AddBookModal({
                       <div className="rounded-xl border border-[var(--hairline)] bg-[var(--sage-soft)] p-3.5">
                         <span className="lbl flex items-center gap-1.5 text-[var(--sage)]">
                           <BookOpenText size={14} />
-                          Readable file found for built-in iPad reader
+                          Readable file found for built-in reader
                         </span>
                         <div className="mt-2 flex flex-wrap gap-2">
                           {draft.ebookMatches.map((m) => {
@@ -826,7 +842,7 @@ export function AddBookModal({
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-3 border-t border-[var(--hairline)] pt-4">
+              <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[var(--hairline)] pt-4">
                 <button
                   type="button"
                   onClick={resetAndClose}
@@ -846,7 +862,10 @@ export function AddBookModal({
             </form>
           ) : tab === "search" ? (
             <div className="space-y-5">
-              <form onSubmit={handleSearch} className="flex gap-2">
+              <form
+                onSubmit={handleSearch}
+                className="flex flex-col gap-2 sm:flex-row"
+              >
                 <div className="relative flex-1">
                   <MagnifyingGlass
                     size={15}
@@ -981,7 +1000,7 @@ export function AddBookModal({
                   </p>
                   <p className="mt-1 text-xs text-[var(--muted)]">
                     EPUB and PDF files are parsed AND saved privately for
-                    Mila&apos;s built-in iPad reader; Goodreads and StoryGraph
+                    Mila&apos;s built-in reader; Goodreads and StoryGraph
                     CSVs import books and reviews while skipping duplicates.
                   </p>
                 </div>
@@ -995,7 +1014,7 @@ export function AddBookModal({
               {/* Goodreads / StoryGraph CSV Selection List */}
               {csvBooks.length > 0 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="lbl text-[var(--cobalt)]">
                       {csvPlatform === "storygraph"
                         ? "STORYGRAPH EXPORT READY"
@@ -1057,7 +1076,7 @@ export function AddBookModal({
               {/* Kindle Clippings Selection List */}
               {kindleBooks.length > 0 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="lbl text-[var(--cobalt)]">
                       KINDLE HIGHLIGHTS READY TO IMPORT
                     </span>

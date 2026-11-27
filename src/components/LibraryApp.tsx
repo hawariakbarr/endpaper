@@ -193,13 +193,13 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
     <div
       className={
         viewMode === "shelf"
-          ? "relative h-screen w-screen overflow-hidden bg-[var(--paper)]"
-          : "relative min-h-screen w-full bg-[var(--paper)]"
+          ? "relative h-[100dvh] w-full overflow-hidden bg-[var(--paper)]"
+          : "relative min-h-[100dvh] w-full bg-[var(--paper)]"
       }
     >
       {/* Editorial Top Bar */}
-      <header className="topbar">
-        <div className="topbar-left">
+      <header className="topbar" data-testid="app-topbar">
+        <div className="topbar-left hidden md:flex">
           <button
             type="button"
             onClick={() =>
@@ -250,7 +250,7 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
           </button>
         </div>
 
-        <div className="topbar-center">
+        <div className="topbar-center min-w-0">
           <button
             type="button"
             className="brand-mark"
@@ -268,18 +268,18 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
           <button
             type="button"
             onClick={() => setShowQuickJump(true)}
-            className="lbl box-btn"
+            className="lbl box-btn h-9 w-9 px-0 md:w-auto md:px-3.5"
             aria-label="Quick search library and journal notes"
             title="Search (Ctrl/Cmd + K)"
           >
-            <MagnifyingGlass size={14} />
-            <span className="hidden sm:inline">Search</span>
+            <MagnifyingGlass size={15} />
+            <span className="hidden md:inline">Search</span>
           </button>
 
           <button
             type="button"
             onClick={() => setShowAddModal(true)}
-            className="lbl box-btn box-btn-solid"
+            className="lbl box-btn box-btn-solid hidden md:inline-flex"
             aria-label="Add book"
           >
             <Plus size={14} weight="bold" />
@@ -335,8 +335,8 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
         />
       )}
 
-      {/* Quiet Editorial Footer Colophon */}
-      <footer className="footer-bar">
+      {/* Quiet Editorial Footer Colophon (Tablet & Desktop) */}
+      <footer className="footer-bar hidden md:flex" data-testid="desktop-footer">
         <span className="lbl hidden text-[11px] text-[var(--muted)] md:inline">
           {BIRTHDAY_CONFIG.colophon}
         </span>
@@ -361,6 +361,81 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
           </span>
         </div>
       </footer>
+
+      {/* Phone Bottom Navigation Dock (<768px) */}
+      <nav
+        className="mobile-dock md:hidden"
+        aria-label="Mobile navigation"
+        data-testid="mobile-dock"
+      >
+        <button
+          type="button"
+          onClick={() =>
+            setViewMode((v) => (v === "shelf" ? "index" : "shelf"))
+          }
+          className={`mobile-dock-btn ${viewMode === "index" ? "is-active" : ""}`}
+          aria-label={
+            viewMode === "shelf"
+              ? "Switch to catalog index view"
+              : "Return to 3D bookshelf"
+          }
+        >
+          {viewMode === "shelf" ? <ListBullets size={17} /> : <Books size={17} />}
+          <span>{viewMode === "shelf" ? "Index" : "Shelf"}</span>
+        </button>
+
+        {personalJournalBook ? (
+          <button
+            type="button"
+            onClick={() => setOpenBookState({ bookId: personalJournalBook.id })}
+            className="mobile-dock-btn"
+            aria-label="Open Mila's journal"
+          >
+            <Notebook size={17} />
+            <span>Journal</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setShowQuickJump(true)}
+            className="mobile-dock-btn"
+            aria-label="Quick search"
+          >
+            <MagnifyingGlass size={17} />
+            <span>Search</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setShowAddModal(true)}
+          className="mobile-dock-btn mobile-dock-btn-primary"
+          aria-label="Add book"
+        >
+          <Plus size={18} weight="bold" />
+          <span>Add</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setShowReadingLog(true)}
+          className="mobile-dock-btn"
+          aria-label="Open reading ledger"
+        >
+          <CalendarBlank size={17} />
+          <span>Ledger</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setShowBirthdayLetter(true)}
+          className="mobile-dock-btn"
+          aria-label="Open birthday note"
+        >
+          <EnvelopeSimple size={17} />
+          <span>Note</span>
+        </button>
+      </nav>
 
       {/* Paper grain overlay */}
       <div className="grain" aria-hidden="true" />

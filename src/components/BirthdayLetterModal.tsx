@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { X } from "@phosphor-icons/react";
 import { BIRTHDAY_CONFIG } from "@/config/birthday";
 
@@ -12,6 +13,18 @@ export function BirthdayLetterModal({
   open,
   onClose
 }: BirthdayLetterModalProps) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCloseRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
   if (!open) return null;
 
   return (
@@ -22,27 +35,28 @@ export function BirthdayLetterModal({
       aria-labelledby="birthday-letter-heading"
       className="fixed inset-0 z-[80] flex items-center justify-center bg-black/25 p-4 backdrop-blur-xs sm:p-8"
     >
-      <div className="stationery-card relative max-h-[92vh] w-full max-w-xl overflow-y-auto p-6 sm:p-9">
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close birthday letter"
-          className="lbl box-btn absolute top-5 right-5"
-        >
-          <X size={13} weight="bold" />
-          Close
-        </button>
-
-        <div className="mb-5 flex flex-col gap-1.5 border-b border-[var(--hairline)] pb-4">
-          <span className="lbl text-[var(--cobalt)]">
-            {BIRTHDAY_CONFIG.editionDate}
-          </span>
-          <h2
-            id="birthday-letter-heading"
-            className="serif text-3xl font-normal tracking-[-0.02em] text-[var(--ink)] sm:text-4xl"
+      <div className="stationery-card relative max-h-[92dvh] w-full max-w-xl overflow-y-auto p-5 sm:p-9">
+        <div className="mb-5 flex items-start justify-between gap-3 border-b border-[var(--hairline)] pb-4">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <span className="lbl text-[var(--cobalt)]">
+              {BIRTHDAY_CONFIG.editionDate}
+            </span>
+            <h2
+              id="birthday-letter-heading"
+              className="serif text-2xl font-normal tracking-[-0.02em] text-[var(--ink)] sm:text-4xl"
+            >
+              {BIRTHDAY_CONFIG.letterGreeting}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close birthday letter"
+            className="lbl box-btn shrink-0"
           >
-            {BIRTHDAY_CONFIG.letterGreeting}
-          </h2>
+            <X size={13} weight="bold" />
+            Close
+          </button>
         </div>
 
         <div className="serif space-y-3 text-[16px] leading-[1.6] text-[var(--ink)]">

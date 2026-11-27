@@ -163,6 +163,7 @@
 
   .box-btn-cobalt:hover:not(:disabled) {
     background: var(--cobalt);
+    border-color: transparent;
     color: #ffffff;
   }
 
@@ -174,6 +175,7 @@
 
   .box-btn-sage:hover:not(:disabled) {
     background: var(--sage);
+    border-color: transparent;
     color: #ffffff;
   }
 
@@ -185,7 +187,10 @@
   }
 
   .box-btn-solid:hover:not(:disabled) {
-    filter: brightness(0.94);
+    background: var(--cobalt);
+    border-color: transparent;
+    color: #ffffff;
+    filter: brightness(0.92);
   }
 
   .box-btn:disabled {
@@ -226,7 +231,7 @@
 /* Floating Pill Top Bar */
 .topbar {
   position: fixed;
-  top: 14px;
+  top: max(14px, env(safe-area-inset-top));
   left: 20px;
   right: 20px;
   height: 60px;
@@ -247,9 +252,13 @@
 .topbar-center,
 .topbar-right {
   pointer-events: auto;
-  display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.topbar-center,
+.topbar-right {
+  display: flex;
 }
 
 .topbar-left {
@@ -297,7 +306,7 @@
 .tabs-nav {
   position: fixed;
   left: 50%;
-  top: calc(50% - var(--H) / 2 - 86px);
+  top: max(calc(env(safe-area-inset-top, 0px) + 84px), calc(50% - var(--H) / 2 - 86px));
   transform: translateX(-50%);
   z-index: 25;
   max-width: calc(100vw - 24px);
@@ -364,15 +373,13 @@
   color: var(--sheet);
 }
 
-/* 3D Shelf Stage */
+/* 3D Shelf Stage (single-matrix face projection works identically across Chromium & Safari WebKit) */
 .shelf-stage-wrap {
   position: fixed;
   left: 0;
   width: 100%;
   top: calc(50% - var(--H) / 2 - 42px);
   height: calc(var(--H) + 84px);
-  perspective: 2200px;
-  perspective-origin: 50% 50%;
   touch-action: pan-y;
   z-index: 15;
   user-select: none;
@@ -385,7 +392,6 @@
   top: 50%;
   width: 0;
   height: 0;
-  transform-style: preserve-3d;
 }
 
 .book-3d {
@@ -394,8 +400,6 @@
   top: 0;
   width: 0;
   height: 0;
-  transform-style: preserve-3d;
-  will-change: transform;
   cursor: pointer;
 }
 
@@ -421,13 +425,11 @@
 .book-spine-face {
   width: var(--ws);
   left: calc(var(--ws) / -2);
-  transform: translateZ(calc(var(--d) / 2));
 }
 
 .book-cover-face {
   width: var(--d);
   left: calc(var(--d) / -2);
-  transform: rotateY(90deg) translateZ(calc(var(--ws) / 2));
   box-shadow: 0 28px 54px -22px rgba(28, 22, 16, calc(var(--open, 0) * 0.44));
 }
 
@@ -437,7 +439,6 @@
   top: calc((var(--H) - 8px) / -2);
   width: calc(var(--ws) - 4px);
   left: calc((var(--ws) - 4px) / -2);
-  transform: rotateY(180deg) translateZ(calc(var(--d) / 2 - 2px));
   background: repeating-linear-gradient(
     90deg,
     #ebe6db 0px,
@@ -446,6 +447,7 @@
     #dcd6c8 3px
   );
   backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
 /* Open ring floating button beside focused cover */
@@ -550,13 +552,12 @@
   transform: translateX(3px);
 }
 
-/* Footer */
+/* Footer (tablet & desktop) */
 .footer-bar {
   position: fixed;
   left: 28px;
   right: 28px;
-  bottom: 18px;
-  display: flex;
+  bottom: max(18px, env(safe-area-inset-bottom));
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -566,6 +567,68 @@
 
 .footer-bar > * {
   pointer-events: auto;
+}
+
+/* Mobile Bottom Pill Navigation Dock (<768px) */
+.mobile-dock {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: max(10px, env(safe-area-inset-bottom));
+  z-index: 30;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sheet) 92%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-float);
+}
+
+.mobile-dock-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 46px;
+  padding: 4px 2px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  transition: background-color 180ms var(--ease), color 180ms var(--ease);
+}
+
+.mobile-dock-btn:hover,
+.mobile-dock-btn.is-active {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.mobile-dock-btn-primary {
+  background: var(--cobalt);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(184, 93, 59, 0.28);
+}
+
+.mobile-dock-btn-primary:hover {
+  background: var(--cobalt);
+  color: #ffffff;
+  filter: brightness(0.94);
+}
+
+@media (min-width: 768px) {
+  .mobile-dock {
+    display: none;
+  }
 }
 
 /* Paper styles for the dual-layer notebook page */
@@ -613,28 +676,44 @@
 
 @media (max-width: 767px) {
   :root {
-    --H: min(56vw, 37svh);
+    --H: min(50vw, 31dvh);
+  }
+
+  /* Prevent iOS Safari automatic viewport zoom when focusing form controls */
+  input:not([type="checkbox"]):not([type="radio"]),
+  textarea,
+  select {
+    font-size: 16px;
   }
 
   .topbar {
-    top: 10px;
+    top: max(10px, env(safe-area-inset-top));
     left: 12px;
     right: 12px;
-    height: 54px;
-    padding: 0 10px;
+    height: 52px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .brand-mark {
+    align-items: flex-start;
+    text-align: left;
   }
 
   .brand-title {
-    font-size: 18px;
+    font-size: 17px;
   }
 
   .brand-sub {
-    font-size: 9px;
+    font-size: 8.5px;
     letter-spacing: 0.04em;
   }
 
   .tabs-nav {
-    top: calc(50% - var(--H) / 2 - 70px);
+    top: max(calc(env(safe-area-inset-top, 0px) + 70px), calc(50% - var(--H) / 2 - 66px));
   }
 
   .tab-btn {
@@ -642,22 +721,71 @@
     font-size: 11px;
   }
 
+  .shelf-arrow {
+    top: calc(50% + var(--H) / 2 + 24px);
+    width: 40px;
+    height: 40px;
+  }
+
   .shelf-arrow-prev {
-    left: 8px;
+    left: 10px;
   }
 
   .shelf-arrow-next {
-    right: 8px;
+    right: 10px;
   }
 
   .shelf-caption {
+    top: calc(50% + var(--H) / 2 + 22px);
     padding: 0 56px;
+    gap: 5px;
   }
 
-  .footer-bar {
-    left: 14px;
-    right: 14px;
-    bottom: 14px;
+  .shelf-cap-title {
+    font-size: clamp(20px, 5.2vw, 28px);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+}
+
+@media (max-height: 520px) {
+  :root {
+    --H: min(26dvh, 120px);
+  }
+
+  .tabs-nav {
+    top: calc(max(14px, env(safe-area-inset-top, 0px)) + 68px);
+  }
+
+  .shelf-stage-wrap {
+    top: calc(50% - var(--H) / 2 - 26px);
+    height: calc(var(--H) + 52px);
+  }
+
+  .shelf-caption {
+    top: calc(50% + var(--H) / 2 + 12px);
+    gap: 3px;
+  }
+
+  .shelf-cap-title {
+    font-size: 17px;
+    -webkit-line-clamp: 1;
+  }
+
+  .shelf-arrow {
+    top: calc(50% + var(--H) / 2 + 10px);
+  }
+}
+
+@media (max-width: 767px) and (max-height: 520px) {
+  :root {
+    --H: min(22dvh, 102px);
+  }
+
+  .tabs-nav {
+    top: calc(max(10px, env(safe-area-inset-top, 0px)) + 58px);
   }
 }
 

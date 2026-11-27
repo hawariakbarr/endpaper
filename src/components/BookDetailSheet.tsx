@@ -38,7 +38,7 @@ const EbookReaderPane = dynamic(
     ssr: false,
     loading: () => (
       <div className="flex h-full items-center justify-center p-12 text-sm text-[var(--muted)]">
-        Loading iPad reader...
+        Loading built-in reader...
       </div>
     )
   }
@@ -222,7 +222,7 @@ export function BookDetailSheet({
     };
     rafId = requestAnimationFrame(animateInk);
     return () => cancelAnimationFrame(rafId);
-  }, [book, activeView]);
+  }, [book, activeView, coverReady]);
 
   // Tick live reading timer every 500ms while running
   useEffect(() => {
@@ -681,24 +681,27 @@ export function BookDetailSheet({
       data-modal="true"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="book-detail-title"
-      className="fixed inset-0 z-[70] flex flex-col overflow-hidden bg-[var(--sheet)]"
+      aria-label={book.title}
+      className="fixed inset-0 z-[70] flex h-[100dvh] flex-col overflow-hidden bg-[var(--sheet)]"
     >
       {/* Warm Tactile Stationery Sheet Top Bar */}
       {!(focusMode && activeView === "read") && (
-        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--hairline)] bg-[var(--sheet)] px-4 py-3 sm:px-7">
-          <div className="flex items-center gap-3">
+        <header
+          data-testid="book-detail-header"
+          className="flex shrink-0 items-center justify-between gap-1.5 border-b border-[var(--hairline)] bg-[var(--sheet)] px-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 sm:gap-3 sm:px-7 sm:pt-[max(0.75rem,env(safe-area-inset-top))] sm:pb-3"
+        >
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={handleCloseSheet}
-              className="lbl box-btn"
+              className="lbl box-btn h-8 shrink-0 px-2.5 sm:h-9 sm:px-3.5"
               aria-label="Close book sheet"
             >
               <X size={13} weight="bold" />
               Shelf
             </button>
 
-            <div className="hidden min-w-0 sm:block">
+            <div className="hidden min-w-0 md:block">
               <h2
                 id="book-detail-title"
                 className="serif truncate text-lg leading-none font-normal text-[var(--ink)]"
@@ -711,8 +714,8 @@ export function BookDetailSheet({
             </div>
           </div>
 
-          {/* Segmented Pill Toggle: Read (iPad EPUB/PDF) / Journal / Book & Progress */}
-          <div className="flex items-center gap-1 rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-1">
+          {/* Segmented Pill Toggle: Read / Journal / Book & Progress */}
+          <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5 sm:gap-1 sm:p-1">
             {!book.isPersonalJournal && (
               <button
                 type="button"
@@ -720,7 +723,7 @@ export function BookDetailSheet({
                   flushPendingSave();
                   setActiveView("read");
                 }}
-                className={`lbl flex h-8 items-center gap-1.5 rounded-full px-3.5 transition-colors ${
+                className={`lbl flex h-8 items-center gap-1 rounded-full px-2.5 transition-colors sm:gap-1.5 sm:px-3.5 ${
                   activeView === "read"
                     ? "bg-[var(--sage)] text-white"
                     : "text-[var(--muted)] hover:text-[var(--ink)]"
@@ -730,7 +733,7 @@ export function BookDetailSheet({
                 Read
                 {book.ebookFormat && (
                   <span
-                    className={`rounded-full px-1.5 py-0.5 text-[9px] uppercase ${
+                    className={`hidden rounded-full px-1.5 py-0.5 text-[9px] uppercase sm:inline ${
                       activeView === "read"
                         ? "bg-white/20 text-white"
                         : "bg-[var(--sage-soft)] text-[var(--sage)]"
@@ -747,14 +750,14 @@ export function BookDetailSheet({
                 setFocusMode(false);
                 setActiveView("journal");
               }}
-              className={`lbl flex h-8 items-center gap-1.5 rounded-full px-3.5 transition-colors ${
+              className={`lbl flex h-8 items-center gap-1 rounded-full px-2 transition-colors sm:gap-1.5 sm:px-3.5 ${
                 activeView === "journal"
                   ? "bg-[var(--cobalt)] text-white"
                   : "text-[var(--muted)] hover:text-[var(--ink)]"
               }`}
             >
               <Notebook size={14} />
-              Journal ({Math.max(1, sortedPages.length)})
+              <span>Journal ({Math.max(1, sortedPages.length)})</span>
             </button>
             <button
               type="button"
@@ -763,21 +766,27 @@ export function BookDetailSheet({
                 setFocusMode(false);
                 setActiveView("overview");
               }}
-              className={`lbl flex h-8 items-center gap-1.5 rounded-full px-3.5 transition-colors ${
+              aria-label={book.isPersonalJournal ? "Binding" : "Book & Progress"}
+              className={`lbl flex h-8 items-center gap-1 rounded-full px-2.5 transition-colors sm:gap-1.5 sm:px-3.5 ${
                 activeView === "overview"
                   ? "bg-[var(--ink)] text-[var(--sheet)]"
                   : "text-[var(--muted)] hover:text-[var(--ink)]"
               }`}
             >
               <BookOpenText size={14} />
-              {book.isPersonalJournal ? "Binding" : "Book & Progress"}
+              <span className="sm:hidden">
+                {book.isPersonalJournal ? "Binding" : "Info"}
+              </span>
+              <span className="hidden sm:inline">
+                {book.isPersonalJournal ? "Binding" : "Book & Progress"}
+              </span>
             </button>
           </div>
 
           {/* Save status + quick favorite */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-2">
             {(activeView === "journal" || (activeView === "read" && splitView)) && (
-              <span className="mono text-[11px] text-[var(--muted)]">
+              <span className="mono hidden text-[11px] text-[var(--muted)] sm:inline">
                 {saveStatus === "saving"
                   ? "Saving..."
                   : saveStatus === "dirty"
@@ -792,7 +801,7 @@ export function BookDetailSheet({
                 aria-label={
                   book.isFavorite ? "Remove from favorites" : "Add to favorites"
                 }
-                className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
+                className={`flex h-8 w-8 items-center justify-center rounded-full border transition-colors sm:h-9 sm:w-9 ${
                   book.isFavorite
                     ? "border-transparent bg-[var(--cobalt-soft)] text-[var(--cobalt)]"
                     : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]"
@@ -901,7 +910,7 @@ export function BookDetailSheet({
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <div className="flex overflow-hidden rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5">
                     <button
                       type="button"

@@ -57,6 +57,7 @@ export function Bookshelf3D({
   const bookRefs = useRef<Array<HTMLDivElement | null>>([]);
   const spineRefs = useRef<Array<HTMLDivElement | null>>([]);
   const coverRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const pagesEdgeRefs = useRef<Array<HTMLDivElement | null>>([]);
 
   const count = books.length;
   const cyclic = count >= 7;
@@ -356,16 +357,44 @@ export function Bookshelf3D({
         }
 
         el.style.visibility = "visible";
-        el.style.transform = pose.transform;
         el.style.zIndex = String(pose.zIndex);
         el.dataset.active = Math.abs(r) < 0.5 ? "true" : "false";
 
+        const book = booksRef.current[v % count];
+        const slotWs =
+          st.dims.ws * spineThicknessScale(book?.pageCount);
+        const halfD = (st.dims.d / 2).toFixed(2);
+        const halfWs = (slotWs / 2).toFixed(2);
+        const backZ = Math.max(1, st.dims.d / 2 - 2).toFixed(2);
+
+        // Project each face with one combined 4x4 3D matrix (no preserve-3d nesting),
+        // keeping Chromium and Safari WebKit 100% visually identical with zero flattening.
         const sp = spineRefs.current[v];
         const cv = coverRefs.current[v];
-        if (sp) sp.style.setProperty("--shade", pose.spineShade.toFixed(3));
+        const pg = pagesEdgeRefs.current[v];
+        if (sp) {
+          sp.style.setProperty("--shade", pose.spineShade.toFixed(3));
+          const showSpine = pose.rotY > -88.5;
+          sp.style.visibility = showSpine ? "visible" : "hidden";
+          if (showSpine) {
+            sp.style.transform = `perspective(2200px) ${pose.transform} translateZ(${halfD}px)`;
+          }
+        }
         if (cv) {
           cv.style.setProperty("--shade", pose.coverShade.toFixed(3));
           cv.style.setProperty("--open", pose.o.toFixed(3));
+          const showCover = pose.rotY < -1;
+          cv.style.visibility = showCover ? "visible" : "hidden";
+          if (showCover) {
+            cv.style.transform = `perspective(2200px) ${pose.transform} rotateY(90deg) translateZ(${halfWs}px)`;
+          }
+        }
+        if (pg) {
+          const showPages = pose.rotY < -90.5;
+          pg.style.visibility = showPages ? "visible" : "hidden";
+          if (showPages) {
+            pg.style.transform = `perspective(2200px) ${pose.transform} rotateY(180deg) translateZ(${backZ}px)`;
+          }
         }
       }
 
@@ -373,7 +402,7 @@ export function Bookshelf3D({
       const ring = openRingRef.current;
       if (ring) {
         const scale = computeOpenRingScale(st.T, st.s, pausedRef.current);
-        const left = st.W / 2 - 0.5 * st.dims.d - 8;
+        const left = Math.max(28, st.W / 2 - 0.5 * st.dims.d - 8);
         const top = st.shelfCy + 0.36 * st.dims.H;
         ring.style.left = `${left.toFixed(1)}px`;
         ring.style.top = `${top.toFixed(1)}px`;
@@ -574,7 +603,13 @@ export function Bookshelf3D({
                   >
                     <BookCoverGraphic book={book} />
                   </div>
-                  <div className="book-pages-edge" aria-hidden="true" />
+                  <div
+                    className="book-pages-edge"
+                    aria-hidden="true"
+                    ref={(el) => {
+                      pagesEdgeRefs.current[v] = el;
+                    }}
+                  />
                 </div>
               ))}
             </div>

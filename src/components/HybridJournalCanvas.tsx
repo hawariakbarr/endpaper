@@ -456,16 +456,22 @@ export function HybridJournalCanvas({
       const cur = pageRef.current;
       commitPage({
         ...cur,
-        spatialNotes: cur.spatialNotes.map((n) =>
-          n.id === dragNote.id
-            ? {
-                ...n,
-                xPct: Math.max(1, Math.min(96 - n.widthPct, dragNote.origXPct + dxPct)),
-                yPct: Math.max(1, Math.min(90, dragNote.origYPct + dyPct)),
-                updatedAt: new Date().toISOString()
-              }
-            : n
-        )
+        spatialNotes: cur.spatialNotes.map((n) => {
+          if (n.id !== dragNote.id) return n;
+          const effectiveWidthPct = Math.max(
+            n.widthPct,
+            (148 / Math.max(200, rect.width)) * 100
+          );
+          return {
+            ...n,
+            xPct: Math.max(
+              1,
+              Math.min(Math.max(1, 98 - effectiveWidthPct), dragNote.origXPct + dxPct)
+            ),
+            yPct: Math.max(1, Math.min(90, dragNote.origYPct + dyPct)),
+            updatedAt: new Date().toISOString()
+          };
+        })
       });
     };
     const onUp = () => setDragNote(null);
@@ -601,6 +607,7 @@ export function HybridJournalCanvas({
         <div className="flex flex-wrap items-center gap-1" role="toolbar" aria-label="Writing mode">
           <button
             type="button"
+            aria-pressed={tool === "type"}
             onClick={() => setActiveTool("type")}
             className={`lbl flex h-8 items-center gap-1.5 rounded-full border px-3 transition-colors ${
               tool === "type"
@@ -613,6 +620,7 @@ export function HybridJournalCanvas({
           </button>
           <button
             type="button"
+            aria-pressed={tool === "pen-text"}
             onClick={() => setActiveTool("pen-text")}
             className={`lbl flex h-8 items-center gap-1.5 rounded-full border px-3 transition-colors ${
               tool === "pen-text"
@@ -626,6 +634,7 @@ export function HybridJournalCanvas({
           </button>
           <button
             type="button"
+            aria-pressed={tool === "pen-ink"}
             onClick={() => setActiveTool("pen-ink")}
             className={`lbl flex h-8 items-center gap-1.5 rounded-full border px-3 transition-colors ${
               tool === "pen-ink"
@@ -643,7 +652,7 @@ export function HybridJournalCanvas({
         <div className="flex flex-wrap items-center gap-2">
           {tool !== "type" && (
             <>
-              <div className="flex items-center gap-1 border-r border-[var(--hairline)] pr-2">
+              <div className="flex items-center gap-0.5 border-r border-[var(--hairline)] pr-2">
                 {INK_COLORS.map((c) => (
                   <button
                     key={c.hex}
@@ -651,18 +660,22 @@ export function HybridJournalCanvas({
                     aria-label={c.label}
                     title={c.label}
                     onClick={() => setInkColor(c.hex)}
-                    className={`h-5 w-5 rounded-full border ${
-                      inkColor === c.hex
-                        ? "scale-110 border-[var(--ink)] ring-1 ring-[var(--ink)]"
-                        : "border-transparent opacity-80"
-                    }`}
-                    style={{ backgroundColor: c.hex }}
-                  />
+                    className="flex h-9 w-9 items-center justify-center rounded-full"
+                  >
+                    <span
+                      className={`h-5 w-5 rounded-full border ${
+                        inkColor === c.hex
+                          ? "scale-110 border-[var(--ink)] ring-1 ring-[var(--ink)]"
+                          : "border-transparent opacity-80"
+                      }`}
+                      style={{ backgroundColor: c.hex }}
+                    />
+                  </button>
                 ))}
               </div>
 
               {tool === "pen-text" && (
-                <label className="lbl flex cursor-pointer items-center gap-1.5 text-[10.5px] text-[var(--muted)]">
+                <label className="lbl flex h-9 cursor-pointer items-center gap-1.5 text-[10.5px] text-[var(--muted)]">
                   <input
                     type="checkbox"
                     checked={autoConvert}
@@ -675,15 +688,16 @@ export function HybridJournalCanvas({
 
               <button
                 type="button"
+                aria-pressed={palmRejection}
                 onClick={() => setPalmRejection((v) => !v)}
-                className={`lbl flex h-7 items-center gap-1 rounded-full border px-2.5 text-[10.5px] ${
+                className={`lbl flex h-9 items-center gap-1 rounded-full border px-3 text-[10.5px] sm:h-8 ${
                   palmRejection
                     ? "border-transparent bg-[var(--cobalt-soft)] text-[var(--cobalt)]"
                     : "border-[var(--hairline)] bg-[var(--sheet)] text-[var(--muted)]"
                 }`}
-                title="When active, finger touches scroll the page and only Apple Pencil / stylus draws"
+                title="When active, finger touches scroll the page and only stylus draws"
               >
-                <HandPalm size={12} />
+                <HandPalm size={13} />
                 Palm
               </button>
             </>
@@ -694,21 +708,21 @@ export function HybridJournalCanvas({
               type="button"
               disabled={undoStack.length === 0}
               onClick={handleUndo}
-              className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--hairline)] bg-[var(--sheet)] disabled:opacity-35"
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--hairline)] bg-[var(--sheet)] disabled:opacity-35 sm:h-8 sm:w-8"
               aria-label="Undo canvas action"
               title="Undo"
             >
-              <ArrowCounterClockwise size={13} />
+              <ArrowCounterClockwise size={14} />
             </button>
             <button
               type="button"
               disabled={redoStack.length === 0}
               onClick={handleRedo}
-              className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--hairline)] bg-[var(--sheet)] disabled:opacity-35"
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--hairline)] bg-[var(--sheet)] disabled:opacity-35 sm:h-8 sm:w-8"
               aria-label="Redo canvas action"
               title="Redo"
             >
-              <ArrowClockwise size={13} />
+              <ArrowClockwise size={14} />
             </button>
             <button
               type="button"
@@ -723,11 +737,11 @@ export function HybridJournalCanvas({
                   )
                 });
               }}
-              className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--hairline)] bg-[var(--sheet)] text-[var(--muted)] hover:text-[var(--danger)] disabled:opacity-35"
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--hairline)] bg-[var(--sheet)] text-[var(--muted)] hover:text-[var(--danger)] disabled:opacity-35 sm:h-8 sm:w-8"
               aria-label="Clear freehand ink"
               title="Clear freehand ink"
             >
-              <Eraser size={13} />
+              <Eraser size={14} />
             </button>
           </div>
 
@@ -736,8 +750,9 @@ export function HybridJournalCanvas({
               <button
                 key={style}
                 type="button"
+                aria-pressed={page.paperStyle === style}
                 onClick={() => onChangePage({ ...page, paperStyle: style })}
-                className={`lbl h-7 rounded-full border px-2.5 text-[10.5px] capitalize ${
+                className={`lbl h-8 rounded-full border px-2.5 text-[10.5px] capitalize ${
                   page.paperStyle === style
                     ? "border-transparent bg-[var(--ink)] text-[var(--sheet)]"
                     : "border-[var(--hairline)] bg-[var(--sheet)] text-[var(--muted)]"
@@ -752,7 +767,7 @@ export function HybridJournalCanvas({
 
       {/* Floating zero-CLS status pill for pen-to-text conversion (never shifts notebook sheet Y coordinate) */}
       {(pendingStrokeIds.length > 0 || converting || ocrMessage) && (
-        <div className="fixed bottom-5 left-1/2 z-[75] flex max-w-[92vw] -translate-x-1/2 flex-wrap items-center justify-between gap-3 rounded-full border border-[var(--cobalt)]/30 bg-[var(--sheet)] px-5 py-2.5 text-xs shadow-lg">
+        <div className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-1/2 z-[75] flex max-w-[92vw] -translate-x-1/2 flex-wrap items-center justify-between gap-3 rounded-full border border-[var(--cobalt)]/30 bg-[var(--sheet)] px-5 py-2.5 text-xs shadow-lg">
           <span className="text-[var(--ink)]">
             {converting
               ? "Reading your handwriting via 9router vision..."
@@ -856,7 +871,9 @@ export function HybridJournalCanvas({
           className={`absolute inset-0 z-20 h-full w-full ${
             tool === "type"
               ? "pointer-events-none"
-              : "pointer-events-auto cursor-crosshair touch-none"
+              : palmRejection
+                ? "pointer-events-auto cursor-crosshair touch-pan-y"
+                : "pointer-events-auto cursor-crosshair touch-none"
           }`}
           aria-label="Freehand pen drawing layer"
         >
@@ -885,15 +902,15 @@ export function HybridJournalCanvas({
               <div
                 key={note.id}
                 style={{
-                  left: `${note.xPct}%`,
+                  left: `clamp(2%, ${note.xPct}%, calc(100% - 148px))`,
                   top: `${note.yPct}%`,
                   width: `${note.widthPct}%`,
                   borderColor: note.color
                 }}
-                className="pointer-events-auto group absolute border-l-2 bg-[var(--surface)]/88 px-2.5 py-1.5 backdrop-blur-[1px]"
+                className="pointer-events-auto group absolute min-w-[140px] max-w-[92%] border-l-2 bg-[var(--surface)]/88 px-2.5 py-1.5 backdrop-blur-[1px]"
               >
                 {/* Compact note controls */}
-                <div className="mb-1 flex items-center justify-between gap-1 opacity-75 transition-opacity group-hover:opacity-100">
+                <div className="mb-1 flex items-center justify-between gap-1 opacity-85 transition-opacity group-hover:opacity-100">
                   <button
                     type="button"
                     aria-label="Move handwritten note"
@@ -908,9 +925,9 @@ export function HybridJournalCanvas({
                         origYPct: note.yPct
                       });
                     }}
-                    className="cursor-grab text-[var(--muted)] hover:text-[var(--ink)]"
+                    className="-m-1 cursor-grab touch-none p-1.5 text-[var(--muted)] hover:text-[var(--ink)]"
                   >
-                    <DotsSixVertical size={12} />
+                    <DotsSixVertical size={13} />
                   </button>
                   <div className="flex items-center gap-1">
                     {note.sourceStrokeIds.length > 0 && (
@@ -1051,7 +1068,7 @@ export function HybridJournalCanvas({
                 value={newQuoteLoc}
                 onChange={(e) => setNewQuoteLoc(e.target.value)}
                 placeholder="Page 84 or Kindle Loc. 1420"
-                className="mono h-8 w-56 border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 text-xs"
+                className="mono h-9 min-w-0 flex-1 border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 text-xs sm:h-8 sm:w-56 sm:flex-none"
               />
               <div className="flex gap-2">
                 <button
@@ -1106,10 +1123,10 @@ export function HybridJournalCanvas({
                         quotes: page.quotes.filter((item) => item.id !== q.id)
                       })
                     }
-                    className="text-[var(--muted)] opacity-0 transition-opacity hover:text-[var(--danger)] group-hover:opacity-100"
+                    className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--muted)] opacity-80 transition-opacity hover:text-[var(--danger)] sm:opacity-0 sm:group-hover:opacity-100"
                     aria-label="Delete quote"
                   >
-                    <Trash size={13} />
+                    <Trash size={14} />
                   </button>
                 </div>
               </li>

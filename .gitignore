@@ -5,6 +5,7 @@ out/
 .env.local
 .env.*.local
 .data/
+.scratch/
 decisions.tsv
 public/pdf.worker.min.mjs
 public/pdfjs/

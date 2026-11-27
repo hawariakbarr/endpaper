@@ -12,12 +12,64 @@ export default defineConfig({
   reporter: [["list"]],
   use: {
     baseURL: "http://127.0.0.1:3015",
-    channel: "msedge",
     headless: true,
-    viewport: { width: 1280, height: 800 },
     trace: "retain-on-failure",
     screenshot: "only-on-failure"
   },
+  projects: [
+    {
+      name: "desktop-chromium",
+      use: {
+        browserName: "chromium",
+        viewport: { width: 1280, height: 800 }
+      },
+      testMatch: /.*\.spec\.ts$/
+    },
+    {
+      name: "samsung-s23-chromium",
+      use: {
+        browserName: "chromium",
+        viewport: { width: 360, height: 780 },
+        deviceScaleFactor: 3,
+        isMobile: true,
+        hasTouch: true
+      },
+      testMatch: /cross-device\.spec\.ts$/
+    },
+    {
+      name: "iphone-webkit",
+      use: {
+        browserName: "webkit",
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 3,
+        isMobile: true,
+        hasTouch: true
+      },
+      testMatch: /cross-device\.spec\.ts$/
+    },
+    {
+      name: "ipad-portrait-webkit",
+      use: {
+        browserName: "webkit",
+        viewport: { width: 768, height: 1024 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true
+      },
+      testMatch: /cross-device\.spec\.ts$/
+    },
+    {
+      name: "ipad-landscape-webkit",
+      use: {
+        browserName: "webkit",
+        viewport: { width: 1024, height: 768 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true
+      },
+      testMatch: /cross-device\.spec\.ts$/
+    }
+  ],
   webServer: {
     command: "npm run start -- -p 3015",
     url: "http://127.0.0.1:3015/api/auth",

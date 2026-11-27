@@ -84,8 +84,8 @@ export function IndexCatalogView({
   }, [books, activeTab, formatFilter, query, pagesByBook]);
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-5xl px-5 pt-28 pb-24 sm:px-8">
-      <div className="stationery-card flex flex-col gap-5 p-6 sm:p-7">
+    <main className="mx-auto min-h-[100dvh] w-full max-w-5xl px-4 pt-[calc(5rem+env(safe-area-inset-top))] pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:px-8 sm:pt-[calc(7rem+env(safe-area-inset-top))] sm:pb-24">
+      <div className="stationery-card flex flex-col gap-5 p-4 sm:p-7">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="lbl text-[var(--cobalt)]">Catalog Index</p>
@@ -234,7 +234,7 @@ export function IndexCatalogView({
                         </span>
                       )}
                     </div>
-                    <p className="lbl mt-1 text-[var(--muted)]">
+                    <p className="lbl mt-1 whitespace-normal text-[var(--muted)]">
                       {book.authors.join(", ")}
                       {book.publishedYear ? ` / ${book.publishedYear}` : ""}
                     </p>
@@ -261,7 +261,7 @@ export function IndexCatalogView({
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => onJumpToShelf(book)}

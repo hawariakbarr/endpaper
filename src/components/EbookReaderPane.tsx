@@ -12,6 +12,7 @@ import {
   MagnifyingGlassMinus,
   MagnifyingGlassPlus,
   Quotes,
+  SlidersHorizontal,
   Timer,
   Trash,
   UploadSimple,
@@ -20,6 +21,17 @@ import {
 import type { Book } from "@/types/library";
 import { deleteCachedEbook, loadEbookWithCache } from "@/lib/ebook-cache";
 import { sanitizeEpubBuffer } from "@/lib/epub-sanitize";
+import {
+  PDF_ZOOM_DEFAULT,
+  PDF_ZOOM_MAX,
+  PDF_ZOOM_MIN,
+  PDF_ZOOM_STEP,
+  clampPdfZoomMultiplier,
+  computePdfFitScale,
+  computePinchScrollOffsets,
+  computeSafePdfRenderDpr,
+  isHorizontalSwipePageTurn
+} from "@/lib/pdf-zoom";
 
 type ReaderTheme = "paper" | "sepia" | "night";
 
@@ -156,7 +168,9 @@ export function EbookReaderPane({
 }: EbookReaderPaneProps) {
   const [readerTheme, setReaderTheme] = useState<ReaderTheme>(defaultTheme);
   const [fontSizePct, setFontSizePct] = useState(110);
-  const [pdfZoom, setPdfZoom] = useState(1.15);
+  const [pdfZoomMultiplier, setPdfZoomMultiplier] = useState(PDF_ZOOM_DEFAULT);
+  const [pdfContainerWidth, setPdfContainerWidth] = useState(0);
+  const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -180,11 +194,45 @@ export function EbookReaderPane({
   const [autoTimerEnabled, setAutoTimerEnabled] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const readerSurfaceRef = useRef<HTMLDivElement>(null);
   const epubContainerRef = useRef<HTMLDivElement>(null);
+  const pdfScrollContainerRef = useRef<HTMLDivElement>(null);
+  const pdfPinchWrapperRef = useRef<HTMLDivElement>(null);
   const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
   const pdfTextContainerRef = useRef<HTMLParagraphElement>(null);
-  const touchStartXRef = useRef<number | null>(null);
-  const epubTouchStartXRef = useRef<number | null>(null);
+  const quoteToastTimerRef = useRef<number | null>(null);
+  const pdfZoomMultiplierRef = useRef(pdfZoomMultiplier);
+  pdfZoomMultiplierRef.current = pdfZoomMultiplier;
+  const pdfPinchRef = useRef<{
+    startDist: number;
+    startMultiplier: number;
+    focalX: number;
+    focalY: number;
+    prevScrollLeft: number;
+    prevScrollTop: number;
+    prevOffsetX: number;
+    prevOffsetY: number;
+    latestRatio: number;
+  } | null>(null);
+  const pdfSwipeRef = useRef<{
+    startX: number;
+    startY: number;
+    maxTouches: number;
+  } | null>(null);
+  const pendingPinchScrollRef = useRef<{
+    prevScrollLeft: number;
+    prevScrollTop: number;
+    focalViewportX: number;
+    focalViewportY: number;
+    scaleRatio: number;
+    prevOffsetX: number;
+    prevOffsetY: number;
+  } | null>(null);
+  const epubTouchRef = useRef<{
+    startX: number;
+    startY: number;
+    maxTouches: number;
+  } | null>(null);
   const progressTimerRef = useRef<number | null>(null);
   const pendingProgressRef = useRef<ReaderProgressUpdate | null>(null);
   const lastSyncedBookmarkRef = useRef<string | undefined>(book.ebookBookmark);
@@ -258,6 +306,10 @@ export function EbookReaderPane({
     window.addEventListener("pagehide", onPageHide);
     return () => {
       window.removeEventListener("pagehide", onPageHide);
+      if (quoteToastTimerRef.current !== null) {
+        window.clearTimeout(quoteToastTimerRef.current);
+        quoteToastTimerRef.current = null;
+      }
       flushPendingProgress();
     };
   }, [flushPendingProgress]);
@@ -327,6 +379,23 @@ export function EbookReaderPane({
     };
   }, [book.ebookFormat, splitView, focusMode]);
 
+  // Observe non-scrolling reader surface width for dynamic Fit-to-Width (avoids classic scrollbar oscillation)
+  useEffect(() => {
+    if (book.ebookFormat !== "pdf") return;
+    const el = readerSurfaceRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      const next = Math.floor(el.clientWidth);
+      if (next >= 120) {
+        setPdfContainerWidth((prev) => (Math.abs(prev - next) >= 2 ? next : prev));
+      }
+    };
+    updateWidth();
+    const observer = new ResizeObserver(() => updateWidth());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [book.ebookFormat, splitView, focusMode]);
+
   // Load attached EPUB or PDF binary (from IndexedDB cache or authenticated server route)
   useEffect(() => {
     setProgressPct(book.percentComplete || 0);
@@ -334,6 +403,12 @@ export function EbookReaderPane({
     setPdfPageText("");
     setSelectedPassage(null);
     setTocOpen(false);
+    setMobileSettingsOpen(false);
+    setPdfZoomMultiplier(PDF_ZOOM_DEFAULT);
+    pendingPinchScrollRef.current = null;
+    if (pdfPinchWrapperRef.current) {
+      pdfPinchWrapperRef.current.style.transform = "";
+    }
     setTocItems([]);
     setPdfNumPages(0);
 
@@ -488,18 +563,41 @@ export function EbookReaderPane({
             }
           });
 
-          // Support horizontal swipe inside EPUB iframe on iPad Safari
+          // Support single-finger horizontal swipe inside EPUB iframe across mobile browsers
           rendition.on("touchstart", (e: TouchEvent) => {
-            epubTouchStartXRef.current = e.touches[0]?.clientX ?? null;
+            if (e.touches.length !== 1) {
+              if (epubTouchRef.current) {
+                epubTouchRef.current.maxTouches = Math.max(
+                  epubTouchRef.current.maxTouches,
+                  e.touches.length
+                );
+              }
+              return;
+            }
+            epubTouchRef.current = {
+              startX: e.touches[0].clientX,
+              startY: e.touches[0].clientY,
+              maxTouches: 1
+            };
           });
           rendition.on("touchend", (e: TouchEvent) => {
-            const startX = epubTouchStartXRef.current;
-            const endX = e.changedTouches[0]?.clientX ?? null;
-            epubTouchStartXRef.current = null;
-            if (startX === null || endX === null) return;
-            const dx = endX - startX;
-            if (dx > 64) void rendition.prev();
-            else if (dx < -64) void rendition.next();
+            const touch = epubTouchRef.current;
+            const changed = e.changedTouches[0];
+            epubTouchRef.current = null;
+            if (!touch || !changed) return;
+            const iframeWin = (e.target as Node | null)?.ownerDocument?.defaultView;
+            const sel = iframeWin?.getSelection?.();
+            if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+              return;
+            }
+            const turn = isHorizontalSwipePageTurn({
+              dx: changed.clientX - touch.startX,
+              dy: changed.clientY - touch.startY,
+              touchCount: touch.maxTouches,
+              zoomMultiplier: 1
+            });
+            if (turn === "prev") void rendition.prev();
+            else if (turn === "next") void rendition.next();
           });
 
           const startTarget =
@@ -612,17 +710,34 @@ export function EbookReaderPane({
         const page = await doc.getPage(pdfPage);
         if (cancelled || !pdfCanvasRef.current) return;
 
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const viewport = page.getViewport({ scale: pdfZoom });
+        const baseViewport = page.getViewport({ scale: 1 });
+        const containerW =
+          readerSurfaceRef.current?.clientWidth ||
+          pdfContainerWidth ||
+          window.innerWidth;
+        const horizontalPad = containerW < 640 ? 20 : 32;
+        const fitScale = computePdfFitScale(
+          containerW,
+          baseViewport.width,
+          horizontalPad
+        );
+        const effectiveScale = fitScale * pdfZoomMultiplier;
+        const viewport = page.getViewport({ scale: effectiveScale });
+        const dpr = computeSafePdfRenderDpr(
+          viewport.width,
+          viewport.height,
+          window.devicePixelRatio || 1
+        );
         const canvas = pdfCanvasRef.current;
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
 
-        canvas.width = Math.floor(viewport.width * dpr);
-        canvas.height = Math.floor(viewport.height * dpr);
-        canvas.style.width = `${Math.floor(viewport.width)}px`;
-        canvas.style.height = "auto";
-        canvas.style.aspectRatio = `${viewport.width} / ${viewport.height}`;
+        const cssWidth = Math.max(1, Math.floor(viewport.width));
+        const cssHeight = Math.max(1, Math.floor(viewport.height));
+        canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
+        canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
+        canvas.style.width = `${cssWidth}px`;
+        canvas.style.height = `${cssHeight}px`;
 
         const renderContext = {
           canvasContext: ctx,
@@ -637,6 +752,31 @@ export function EbookReaderPane({
           pdfRenderTaskRef.current = null;
         }
         if (cancelled) return;
+
+        if (pdfPinchWrapperRef.current) {
+          pdfPinchWrapperRef.current.style.transform = "";
+        }
+        if (pendingPinchScrollRef.current && pdfScrollContainerRef.current) {
+          const pending = pendingPinchScrollRef.current;
+          pendingPinchScrollRef.current = null;
+          const scrollerEl = pdfScrollContainerRef.current;
+          const scrollerRect = scrollerEl.getBoundingClientRect();
+          const canvasRect = canvas.getBoundingClientRect();
+          const nextOffsetX =
+            canvasRect.left - scrollerRect.left + scrollerEl.scrollLeft;
+          const nextOffsetY =
+            canvasRect.top - scrollerRect.top + scrollerEl.scrollTop;
+          const targetScroll = computePinchScrollOffsets({
+            ...pending,
+            nextOffsetX,
+            nextOffsetY
+          });
+          scrollerEl.scrollTo({
+            left: targetScroll.scrollLeft,
+            top: targetScroll.scrollTop,
+            behavior: "auto"
+          });
+        }
 
         const textContent = await page.getTextContent();
         if (cancelled) return;
@@ -681,7 +821,14 @@ export function EbookReaderPane({
         // ignore
       }
     };
-  }, [book.ebookFormat, pdfPage, pdfZoom, pdfNumPages, emitProgressDebounced]);
+  }, [
+    book.ebookFormat,
+    pdfPage,
+    pdfZoomMultiplier,
+    pdfContainerWidth,
+    pdfNumPages,
+    emitProgressDebounced
+  ]);
 
   // Listen to iOS Safari selectionchange inside PDF selectable text box
   useEffect(() => {
@@ -718,6 +865,7 @@ export function EbookReaderPane({
 
   const handlePrevPage = useCallback(() => {
     setSelectedPassage(null);
+    pendingPinchScrollRef.current = null;
     if (book.ebookFormat === "epub") {
       void epubRenditionRef.current?.prev?.();
     } else if (book.ebookFormat === "pdf") {
@@ -727,6 +875,7 @@ export function EbookReaderPane({
 
   const handleNextPage = useCallback(() => {
     setSelectedPassage(null);
+    pendingPinchScrollRef.current = null;
     if (book.ebookFormat === "epub") {
       void epubRenditionRef.current?.next?.();
     } else if (book.ebookFormat === "pdf") {
@@ -752,6 +901,145 @@ export function EbookReaderPane({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, [book.ebookFormat, handlePrevPage, handleNextPage]);
+
+  // Native two-finger pinch-to-zoom & single-finger swipe navigation on PDF scroll container
+  useEffect(() => {
+    if (book.ebookFormat !== "pdf") return;
+    const scroller = pdfScrollContainerRef.current;
+    if (!scroller) return;
+
+    const getTouchDist = (t0: Touch, t1: Touch) =>
+      Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        pdfSwipeRef.current = null;
+        const rect = scroller.getBoundingClientRect();
+        const canvasRect = pdfCanvasRef.current?.getBoundingClientRect();
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        pdfPinchRef.current = {
+          startDist: Math.max(10, getTouchDist(t0, t1)),
+          startMultiplier: pdfZoomMultiplierRef.current,
+          focalX: (t0.clientX + t1.clientX) / 2 - rect.left,
+          focalY: (t0.clientY + t1.clientY) / 2 - rect.top,
+          prevScrollLeft: scroller.scrollLeft,
+          prevScrollTop: scroller.scrollTop,
+          prevOffsetX: canvasRect
+            ? canvasRect.left - rect.left + scroller.scrollLeft
+            : 0,
+          prevOffsetY: canvasRect
+            ? canvasRect.top - rect.top + scroller.scrollTop
+            : 0,
+          latestRatio: 1
+        };
+        return;
+      }
+
+      if (e.touches.length > 2 && pdfSwipeRef.current) {
+        pdfSwipeRef.current.maxTouches = Math.max(
+          pdfSwipeRef.current.maxTouches,
+          e.touches.length
+        );
+        return;
+      }
+
+      if (
+        e.touches.length === 1 &&
+        !(e.target as HTMLElement | null)?.closest("details")
+      ) {
+        pdfSwipeRef.current = {
+          startX: e.touches[0].clientX,
+          startY: e.touches[0].clientY,
+          maxTouches: 1
+        };
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pdfPinchRef.current) {
+        e.preventDefault();
+        const pinch = pdfPinchRef.current;
+        const dist = getTouchDist(e.touches[0], e.touches[1]);
+        const nextMult = clampPdfZoomMultiplier(
+          pinch.startMultiplier * (dist / pinch.startDist)
+        );
+        const clampedRatio = nextMult / pinch.startMultiplier;
+        pinch.latestRatio = clampedRatio;
+        if (pdfPinchWrapperRef.current) {
+          const originX = Math.max(
+            0,
+            pinch.prevScrollLeft + pinch.focalX - pinch.prevOffsetX
+          );
+          const originY = Math.max(
+            0,
+            pinch.prevScrollTop + pinch.focalY - pinch.prevOffsetY
+          );
+          pdfPinchWrapperRef.current.style.transformOrigin = `${originX.toFixed(1)}px ${originY.toFixed(1)}px`;
+          pdfPinchWrapperRef.current.style.transform = `scale(${clampedRatio.toFixed(4)})`;
+        }
+      }
+    };
+
+    const finishTouch = (e: TouchEvent) => {
+      if (pdfPinchRef.current && e.touches.length < 2) {
+        const pinch = pdfPinchRef.current;
+        pdfPinchRef.current = null;
+        const finalMult = clampPdfZoomMultiplier(
+          pinch.startMultiplier * pinch.latestRatio
+        );
+        if (Math.abs(finalMult - pinch.startMultiplier) >= 0.02) {
+          pendingPinchScrollRef.current = {
+            prevScrollLeft: pinch.prevScrollLeft,
+            prevScrollTop: pinch.prevScrollTop,
+            focalViewportX: pinch.focalX,
+            focalViewportY: pinch.focalY,
+            scaleRatio: finalMult / pinch.startMultiplier,
+            prevOffsetX: pinch.prevOffsetX,
+            prevOffsetY: pinch.prevOffsetY
+          };
+          setPdfZoomMultiplier(finalMult);
+        } else if (pdfPinchWrapperRef.current) {
+          pdfPinchWrapperRef.current.style.transform = "";
+        }
+        return;
+      }
+
+      if (pdfSwipeRef.current && e.touches.length === 0) {
+        const swipe = pdfSwipeRef.current;
+        pdfSwipeRef.current = null;
+        const changed = e.changedTouches[0];
+        if (!changed) return;
+        const turn = isHorizontalSwipePageTurn({
+          dx: changed.clientX - swipe.startX,
+          dy: changed.clientY - swipe.startY,
+          touchCount: swipe.maxTouches,
+          zoomMultiplier: pdfZoomMultiplierRef.current
+        });
+        if (turn === "prev") handlePrevPage();
+        else if (turn === "next") handleNextPage();
+      }
+    };
+
+    const onTouchCancel = () => {
+      pdfPinchRef.current = null;
+      pdfSwipeRef.current = null;
+      if (pdfPinchWrapperRef.current) {
+        pdfPinchWrapperRef.current.style.transform = "";
+      }
+    };
+
+    scroller.addEventListener("touchstart", onTouchStart, { passive: true });
+    scroller.addEventListener("touchmove", onTouchMove, { passive: false });
+    scroller.addEventListener("touchend", finishTouch, { passive: true });
+    scroller.addEventListener("touchcancel", onTouchCancel, { passive: true });
+    return () => {
+      scroller.removeEventListener("touchstart", onTouchStart);
+      scroller.removeEventListener("touchmove", onTouchMove);
+      scroller.removeEventListener("touchend", finishTouch);
+      scroller.removeEventListener("touchcancel", onTouchCancel);
+    };
   }, [book.ebookFormat, handlePrevPage, handleNextPage]);
 
   const handleUploadEbook = async (file: File) => {
@@ -828,7 +1116,13 @@ export function EbookReaderPane({
     }
     setSelectedPassage(null);
     setQuoteToast("Saved passage to Mila's Quotes.");
-    window.setTimeout(() => setQuoteToast(null), 2600);
+    if (quoteToastTimerRef.current !== null) {
+      window.clearTimeout(quoteToastTimerRef.current);
+    }
+    quoteToastTimerRef.current = window.setTimeout(() => {
+      quoteToastTimerRef.current = null;
+      setQuoteToast(null);
+    }, 2600);
   };
 
   const handlePdfTextSelection = () => {
@@ -863,18 +1157,18 @@ export function EbookReaderPane({
       />
 
       {!book.ebookFormat ? (
-        /* Warm Tactile Empty State: Attach EPUB or PDF for iPad reading */
+        /* Warm Tactile Empty State: Attach EPUB or PDF for built-in reading */
         <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center px-4 py-12">
-          <div className="stationery-card flex w-full flex-col items-center p-8 text-center sm:p-10">
+          <div className="stationery-card flex w-full flex-col items-center p-6 text-center sm:p-10">
             <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--sage-soft)] text-[var(--sage)]">
               <BookOpenText size={26} />
             </div>
             <h3 className="serif mt-5 text-2xl font-normal text-[var(--ink)]">
-              Read {book.title} right on iPad
+              Read {book.title} in your built-in reader
             </h3>
             <p className="mt-2 max-w-md text-sm leading-relaxed text-[var(--muted)]">
               Attach your own EPUB or PDF file (up to 50 MB). It stays private
-              in your library, caches offline in iPad Safari, syncs your page
+              in your library, caches offline in your browser, syncs your page
               bookmark automatically, and saves highlights straight into
               Mila&apos;s Quotes.
             </p>
@@ -900,187 +1194,324 @@ export function EbookReaderPane({
           </div>
         </div>
       ) : (
-        /* Active iPad EPUB / PDF Reader */
+        /* Active Built-in EPUB / PDF Reader */
         <div className="flex h-full min-h-0 flex-col">
-          {/* Reader Control Toolbar */}
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--sheet)] px-4 py-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              {book.ebookFormat === "epub" && tocItems.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setTocOpen((v) => !v)}
-                  className="lbl box-btn h-9 px-3"
-                  aria-label="Toggle table of contents"
-                >
-                  <List size={14} />
-                  Chapters
-                </button>
-              )}
+          {/* Reader Control Toolbar (compact single row on phones; full inline bar on >=768px) */}
+          <div
+            data-testid="reader-toolbar"
+            className={`relative shrink-0 border-b border-[var(--hairline)] bg-[var(--sheet)] px-3 sm:px-4 ${
+              focusMode
+                ? "pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 sm:pt-[max(0.625rem,env(safe-area-inset-top))] sm:pb-2.5"
+                : "py-2 sm:py-2.5"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                {book.ebookFormat === "epub" && tocItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTocOpen((v) => !v)}
+                    className="lbl box-btn h-9 shrink-0 px-2.5 sm:px-3"
+                    aria-label="Toggle table of contents"
+                    aria-expanded={tocOpen}
+                  >
+                    <List size={14} />
+                    <span>Chapters</span>
+                  </button>
+                )}
 
-              <span className="lbl rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10.5px] text-[var(--sage)]">
-                {book.ebookFormat.toUpperCase()}
-                {book.ebookSizeBytes ? ` · ${formatFileSize(book.ebookSizeBytes)}` : ""}
-                {fromCache ? " · Offline ready" : ""}
-              </span>
-
-              {chapterLabel && (
-                <span className="hidden max-w-[200px] truncate text-xs text-[var(--muted)] md:inline">
-                  {chapterLabel}
+                <span className="lbl hidden rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10.5px] text-[var(--sage)] md:inline-flex">
+                  {book.ebookFormat.toUpperCase()}
+                  {book.ebookSizeBytes
+                    ? ` · ${formatFileSize(book.ebookSizeBytes)}`
+                    : ""}
+                  {fromCache ? " · Offline ready" : ""}
                 </span>
-              )}
-            </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {/* Typography / Zoom controls */}
-              {book.ebookFormat === "epub" ? (
-                <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-1">
-                  <button
-                    type="button"
-                    onClick={() => setFontSizePct((s) => Math.max(85, s - 10))}
-                    className="h-8 px-2.5 text-xs text-[var(--ink)]"
-                    aria-label="Decrease font size"
-                  >
-                    A-
-                  </button>
-                  <span className="mono px-1 text-[10px] text-[var(--muted)]">
-                    {fontSizePct}%
+                {chapterLabel && (
+                  <span className="hidden max-w-[200px] truncate text-xs text-[var(--muted)] lg:inline">
+                    {chapterLabel}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setFontSizePct((s) => Math.min(155, s + 10))}
-                    className="h-8 px-2.5 text-xs text-[var(--ink)]"
-                    aria-label="Increase font size"
-                  >
-                    A+
-                  </button>
-                </div>
-              ) : (
-                <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPdfZoom((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))
-                    }
-                    className="flex h-8 w-8 items-center justify-center text-[var(--ink)]"
-                    aria-label="Zoom out PDF"
-                  >
-                    <MagnifyingGlassMinus size={14} />
-                  </button>
-                  <span className="mono px-1 text-[10px] text-[var(--muted)]">
-                    {Math.round(pdfZoom * 100)}%
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPdfZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))
-                    }
-                    className="flex h-8 w-8 items-center justify-center text-[var(--ink)]"
-                    aria-label="Zoom in PDF"
-                  >
-                    <MagnifyingGlassPlus size={14} />
-                  </button>
-                </div>
-              )}
-
-              {/* Reader Theme Pills: Paper / Sepia / Night */}
-              <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5">
-                {(["paper", "sepia", "night"] as ReaderTheme[]).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setReaderTheme(t)}
-                    className={`lbl h-7 rounded-full px-2.5 text-[10.5px] transition-colors ${
-                      readerTheme === t
-                        ? "bg-[var(--ink)] text-[var(--sheet)]"
-                        : "text-[var(--muted)] hover:text-[var(--ink)]"
-                    }`}
-                  >
-                    {READER_THEMES[t].label}
-                  </button>
-                ))}
+                )}
               </div>
 
-              {/* Auto-start Reading Timer toggle */}
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !autoTimerEnabled;
-                  setAutoTimerEnabled(next);
-                  if (next && !timerRunning) onStartTimer();
-                }}
-                className={`lbl h-8 rounded-full border px-3 text-[10.5px] transition-colors ${
-                  autoTimerEnabled || timerRunning
-                    ? "border-transparent bg-[var(--cobalt-soft)] text-[var(--cobalt)]"
-                    : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)]"
-                }`}
-                title="Automatically track reading time while reading"
-              >
-                <span className="inline-flex items-center gap-1">
-                  <Timer size={12} />
-                  {timerRunning ? "Timer on" : "Auto-timer"}
-                </span>
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {/* Typography / Zoom controls */}
+                {book.ebookFormat === "epub" ? (
+                  <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-1">
+                    <button
+                      type="button"
+                      onClick={() => setFontSizePct((s) => Math.max(85, s - 10))}
+                      className="h-9 px-2.5 text-xs text-[var(--ink)] sm:h-8"
+                      aria-label="Decrease font size"
+                    >
+                      A-
+                    </button>
+                    <span className="mono px-1 text-[10px] text-[var(--muted)]">
+                      {fontSizePct}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFontSizePct((s) => Math.min(155, s + 10))}
+                      className="h-9 px-2.5 text-xs text-[var(--ink)] sm:h-8"
+                      aria-label="Increase font size"
+                    >
+                      A+
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-1">
+                    <button
+                      type="button"
+                      disabled={pdfZoomMultiplier <= PDF_ZOOM_MIN}
+                      onClick={() => {
+                        pendingPinchScrollRef.current = null;
+                        setPdfZoomMultiplier((z) =>
+                          clampPdfZoomMultiplier(z - PDF_ZOOM_STEP)
+                        );
+                      }}
+                      className="flex h-9 w-9 items-center justify-center text-[var(--ink)] disabled:opacity-35 sm:h-8 sm:w-8"
+                      aria-label="Zoom out PDF"
+                    >
+                      <MagnifyingGlassMinus size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        pendingPinchScrollRef.current = null;
+                        setPdfZoomMultiplier(PDF_ZOOM_DEFAULT);
+                      }}
+                      className="mono flex h-9 items-center gap-1 px-1.5 text-[10.5px] text-[var(--ink)] hover:text-[var(--cobalt)] sm:h-8"
+                      aria-label="Reset PDF zoom to fit width"
+                      title="Reset zoom to Fit Width"
+                    >
+                      <span>{Math.round(pdfZoomMultiplier * 100)}%</span>
+                      {Math.abs(pdfZoomMultiplier - PDF_ZOOM_DEFAULT) > 0.02 && (
+                        <span className="lbl rounded-full bg-[var(--cobalt-soft)] px-1.5 py-0.5 text-[9px] text-[var(--cobalt)]">
+                          Fit
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pdfZoomMultiplier >= PDF_ZOOM_MAX}
+                      onClick={() => {
+                        pendingPinchScrollRef.current = null;
+                        setPdfZoomMultiplier((z) =>
+                          clampPdfZoomMultiplier(z + PDF_ZOOM_STEP)
+                        );
+                      }}
+                      className="flex h-9 w-9 items-center justify-center text-[var(--ink)] disabled:opacity-35 sm:h-8 sm:w-8"
+                      aria-label="Zoom in PDF"
+                    >
+                      <MagnifyingGlassPlus size={15} />
+                    </button>
+                  </div>
+                )}
 
-              {/* iPad Landscape Split-View toggle */}
-              <button
-                type="button"
-                onClick={onToggleSplitView}
-                className={`lbl hidden h-8 items-center gap-1.5 rounded-full border px-3 text-[10.5px] transition-colors lg:inline-flex ${
-                  splitView
-                    ? "border-transparent bg-[var(--sage)] text-white"
-                    : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)]"
-                }`}
-                aria-label="Toggle split view with journal"
-                title="Read side-by-side with Mila's Apple Pencil journal"
-              >
-                <Columns size={13} />
-                Split Journal
-              </button>
+                {/* Desktop & Tablet Inline Controls (>=768px) */}
+                <div className="hidden items-center gap-1.5 md:flex">
+                  <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5">
+                    {(["paper", "sepia", "night"] as ReaderTheme[]).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        aria-pressed={readerTheme === t}
+                        onClick={() => setReaderTheme(t)}
+                        className={`lbl h-7 rounded-full px-2.5 text-[10.5px] transition-colors ${
+                          readerTheme === t
+                            ? "bg-[var(--ink)] text-[var(--sheet)]"
+                            : "text-[var(--muted)] hover:text-[var(--ink)]"
+                        }`}
+                      >
+                        {READER_THEMES[t].label}
+                      </button>
+                    ))}
+                  </div>
 
-              {/* Full-screen focus toggle */}
-              <button
-                type="button"
-                onClick={onToggleFocusMode}
-                className="lbl box-btn h-8 px-2.5"
-                aria-label={
-                  focusMode ? "Exit focus reading mode" : "Enter focus reading mode"
-                }
-                title={focusMode ? "Exit focus mode" : "Focus reading mode"}
-              >
-                {focusMode ? <ArrowsIn size={13} /> : <ArrowsOut size={13} />}
-              </button>
+                  <button
+                    type="button"
+                    aria-pressed={autoTimerEnabled || timerRunning}
+                    onClick={() => {
+                      const next = !autoTimerEnabled;
+                      setAutoTimerEnabled(next);
+                      if (next && !timerRunning) onStartTimer();
+                    }}
+                    className={`lbl h-8 rounded-full border px-3 text-[10.5px] transition-colors ${
+                      autoTimerEnabled || timerRunning
+                        ? "border-transparent bg-[var(--cobalt-soft)] text-[var(--cobalt)]"
+                        : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)]"
+                    }`}
+                    title="Automatically track reading time while reading"
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <Timer size={12} />
+                      {timerRunning ? "Timer on" : "Auto-timer"}
+                    </span>
+                  </button>
 
-              {/* Replace / Remove ebook */}
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="lbl box-btn h-8 px-2.5"
-                title="Replace attached EPUB or PDF"
-                aria-label="Replace attached ebook"
-              >
-                <UploadSimple size={13} />
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleRemoveEbook()}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--hairline)] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
-                title="Remove attached ebook file"
-                aria-label="Remove attached ebook"
-              >
-                <Trash size={13} />
-              </button>
+                  <button
+                    type="button"
+                    aria-pressed={splitView}
+                    onClick={onToggleSplitView}
+                    className={`lbl hidden h-8 items-center gap-1.5 rounded-full border px-3 text-[10.5px] transition-colors lg:inline-flex ${
+                      splitView
+                        ? "border-transparent bg-[var(--sage)] text-white"
+                        : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)]"
+                    }`}
+                    aria-label="Toggle split view with journal"
+                    title="Read side-by-side with your journal"
+                  >
+                    <Columns size={13} />
+                    Split Journal
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="lbl box-btn h-8 px-2.5"
+                    title="Replace attached EPUB or PDF"
+                    aria-label="Replace attached ebook"
+                  >
+                    <UploadSimple size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleRemoveEbook()}
+                    className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--hairline)] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                    title="Remove attached ebook file"
+                    aria-label="Remove attached ebook"
+                  >
+                    <Trash size={13} />
+                  </button>
+                </div>
+
+                {/* Mobile Collapsible Reader Settings Toggle (<768px) */}
+                <button
+                  type="button"
+                  data-testid="reader-settings-toggle"
+                  onClick={() => setMobileSettingsOpen((v) => !v)}
+                  aria-label="Reader settings"
+                  aria-expanded={mobileSettingsOpen}
+                  className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors md:hidden ${
+                    mobileSettingsOpen
+                      ? "border-transparent bg-[var(--ink)] text-[var(--sheet)]"
+                      : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)]"
+                  }`}
+                >
+                  <SlidersHorizontal size={15} />
+                </button>
+
+                {/* Full-screen focus toggle */}
+                <button
+                  type="button"
+                  onClick={onToggleFocusMode}
+                  className="lbl box-btn h-9 w-9 px-0 sm:h-8 sm:w-auto sm:px-2.5"
+                  aria-label={
+                    focusMode
+                      ? "Exit focus reading mode"
+                      : "Enter focus reading mode"
+                  }
+                  title={focusMode ? "Exit focus mode" : "Focus reading mode"}
+                >
+                  {focusMode ? <ArrowsIn size={14} /> : <ArrowsOut size={14} />}
+                </button>
+              </div>
             </div>
+
+            {/* Mobile Collapsible Settings Panel (<768px) */}
+            {mobileSettingsOpen && (
+              <div
+                data-testid="reader-settings-panel"
+                className="mt-2.5 flex flex-col gap-2.5 border-t border-[var(--hairline)] pt-2.5 md:hidden"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="lbl rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10px] text-[var(--sage)]">
+                    {book.ebookFormat.toUpperCase()}
+                    {book.ebookSizeBytes
+                      ? ` · ${formatFileSize(book.ebookSizeBytes)}`
+                      : ""}
+                    {fromCache ? " · Offline ready" : ""}
+                  </span>
+
+                  <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5">
+                    {(["paper", "sepia", "night"] as ReaderTheme[]).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setReaderTheme(t)}
+                        className={`lbl h-8 rounded-full px-2.5 text-[10.5px] transition-colors ${
+                          readerTheme === t
+                            ? "bg-[var(--ink)] text-[var(--sheet)]"
+                            : "text-[var(--muted)] hover:text-[var(--ink)]"
+                        }`}
+                      >
+                        {READER_THEMES[t].label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !autoTimerEnabled;
+                      setAutoTimerEnabled(next);
+                      if (next && !timerRunning) onStartTimer();
+                    }}
+                    className={`lbl h-9 rounded-full border px-3 text-[10.5px] transition-colors ${
+                      autoTimerEnabled || timerRunning
+                        ? "border-transparent bg-[var(--cobalt-soft)] text-[var(--cobalt)]"
+                        : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)]"
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <Timer size={12} />
+                      {timerRunning ? "Timer on" : "Auto-timer"}
+                    </span>
+                  </button>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileSettingsOpen(false);
+                        fileInputRef.current?.click();
+                      }}
+                      className="lbl box-btn h-9 px-3 text-[10.5px]"
+                      aria-label="Replace attached ebook"
+                    >
+                      <UploadSimple size={13} />
+                      Replace
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileSettingsOpen(false);
+                        void handleRemoveEbook();
+                      }}
+                      className="lbl flex h-9 items-center gap-1 rounded-full border border-[var(--hairline)] px-3 text-[10.5px] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                      aria-label="Remove attached ebook"
+                    >
+                      <Trash size={13} />
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Floating Highlight-to-Quote Action Banner */}
           {(selectedPassage || quoteToast) && (
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--cobalt-soft)] px-4 py-2 text-xs">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--cobalt-soft)] px-3 py-2 text-xs sm:px-4">
               {selectedPassage ? (
                 <>
-                  <p className="serif line-clamp-1 flex-1 italic text-[var(--ink)]">
+                  <p className="serif line-clamp-1 min-w-0 flex-1 italic text-[var(--ink)]">
                     &ldquo;{selectedPassage.text}&rdquo;
                   </p>
-                  <div className="flex items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2">
                     <button
                       type="button"
                       onClick={handleSaveSelectedQuote}
@@ -1092,7 +1523,7 @@ export function EbookReaderPane({
                     <button
                       type="button"
                       onClick={() => setSelectedPassage(null)}
-                      className="text-[var(--muted)] hover:text-[var(--ink)]"
+                      className="flex h-8 w-8 items-center justify-center text-[var(--muted)] hover:text-[var(--ink)]"
                       aria-label="Dismiss passage selection"
                     >
                       <X size={14} />
@@ -1109,43 +1540,23 @@ export function EbookReaderPane({
 
           {/* Reader Viewport */}
           <div
+            ref={readerSurfaceRef}
             data-testid="reader-surface"
             className="relative flex min-h-0 flex-1 overflow-hidden"
             style={{
               backgroundColor: activePalette.bg,
-              color: activePalette.fg,
-              touchAction: "pan-y pinch-zoom"
-            }}
-            onTouchStart={(e) => {
-              if (
-                book.ebookFormat !== "pdf" ||
-                pdfZoom > 1.2 ||
-                (e.target as HTMLElement | null)?.closest("details")
-              ) {
-                touchStartXRef.current = null;
-                return;
-              }
-              touchStartXRef.current = e.touches[0]?.clientX ?? null;
-            }}
-            onTouchEnd={(e) => {
-              const startX = touchStartXRef.current;
-              const endX = e.changedTouches[0]?.clientX ?? null;
-              touchStartXRef.current = null;
-              if (startX === null || endX === null) return;
-              const dx = endX - startX;
-              if (dx > 72) handlePrevPage();
-              else if (dx < -72) handleNextPage();
+              color: activePalette.fg
             }}
           >
             {/* EPUB Chapter TOC Slide-over Drawer */}
             {tocOpen && tocItems.length > 0 && (
-              <aside className="absolute top-0 bottom-0 left-0 z-20 w-72 overflow-y-auto border-r border-[var(--hairline)] bg-[var(--sheet)] p-4 shadow-lg">
+              <aside className="absolute top-0 bottom-0 left-0 z-20 w-[min(18rem,85vw)] overflow-y-auto border-r border-[var(--hairline)] bg-[var(--sheet)] p-4 shadow-lg">
                 <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-2.5">
                   <span className="lbl text-[var(--cobalt)]">Chapters</span>
                   <button
                     type="button"
                     onClick={() => setTocOpen(false)}
-                    className="text-[var(--muted)] hover:text-[var(--ink)]"
+                    className="flex h-8 w-8 items-center justify-center text-[var(--muted)] hover:text-[var(--ink)]"
                     aria-label="Close chapters"
                   >
                     <X size={14} />
@@ -1198,34 +1609,50 @@ export function EbookReaderPane({
                 className="h-full w-full"
               />
             ) : (
-              <div className="flex h-full w-full flex-col items-center overflow-auto px-4 py-6">
-                <canvas
-                  ref={pdfCanvasRef}
-                  data-testid="pdf-canvas"
-                  className="max-w-full rounded-lg shadow-md"
-                />
-                {pdfPageText && (
-                  <details className="mt-5 w-full max-w-2xl rounded-xl border border-[var(--hairline)] bg-[var(--sheet)] p-3.5 text-left text-[var(--ink)]">
-                    <summary className="lbl cursor-pointer text-[var(--muted)]">
-                      Selectable page text (highlight to save quote)
-                    </summary>
-                    <p
-                      ref={pdfTextContainerRef}
-                      data-testid="pdf-selectable-text"
-                      onMouseUp={handlePdfTextSelection}
-                      onTouchEnd={handlePdfTextSelection}
-                      className="serif mt-2.5 select-text text-sm leading-relaxed"
-                    >
-                      {pdfPageText}
-                    </p>
-                  </details>
-                )}
+              <div
+                ref={pdfScrollContainerRef}
+                data-testid="pdf-scroll-container"
+                className="h-full w-full overflow-auto [container-type:inline-size]"
+                style={{
+                  touchAction:
+                    pdfZoomMultiplier > 1.02 ? "pan-x pan-y" : "pan-y"
+                }}
+              >
+                <div className="flex min-h-full w-fit min-w-full flex-col items-center px-2.5 py-4 sm:px-4 sm:py-6">
+                  <div
+                    ref={pdfPinchWrapperRef}
+                    className="will-change-transform"
+                  >
+                    <canvas
+                      ref={pdfCanvasRef}
+                      data-testid="pdf-canvas"
+                      data-zoom-multiplier={pdfZoomMultiplier.toFixed(2)}
+                      className="block shrink-0 rounded-lg shadow-md"
+                    />
+                  </div>
+                  {pdfPageText && (
+                    <details className="mt-5 w-[min(42rem,calc(100cqw-1.5rem))] rounded-xl border border-[var(--hairline)] bg-[var(--sheet)] p-3.5 text-left text-[var(--ink)]">
+                      <summary className="lbl cursor-pointer text-[var(--muted)]">
+                        Selectable page text (highlight to save quote)
+                      </summary>
+                      <p
+                        ref={pdfTextContainerRef}
+                        data-testid="pdf-selectable-text"
+                        onMouseUp={handlePdfTextSelection}
+                        onTouchEnd={handlePdfTextSelection}
+                        className="serif mt-2.5 select-text text-sm leading-relaxed"
+                      >
+                        {pdfPageText}
+                      </p>
+                    </details>
+                  )}
+                </div>
               </div>
             )}
           </div>
 
-          {/* Bottom iPad Touch Navigation & Progress Bar */}
-          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--hairline)] bg-[var(--sheet)] px-4 py-2.5">
+          {/* Bottom Touch Navigation & Progress Bar */}
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--hairline)] bg-[var(--sheet)] px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:gap-3 sm:px-4">
             <button
               type="button"
               onClick={handlePrevPage}
@@ -1234,15 +1661,15 @@ export function EbookReaderPane({
                 (book.ebookFormat === "pdf" &&
                   (pdfNumPages === 0 || pdfPage <= 1))
               }
-              className="lbl box-btn h-11 min-w-[92px] px-4"
+              className="lbl box-btn h-11 min-w-[78px] px-3 sm:min-w-[92px] sm:px-4"
               aria-label="Previous page"
             >
               <CaretLeft size={15} weight="bold" />
               Prev
             </button>
 
-            <div className="flex flex-1 flex-col items-center gap-1">
-              <div className="mono text-xs text-[var(--muted)]">
+            <div className="flex min-w-0 flex-1 flex-col items-center gap-1">
+              <div className="mono truncate text-xs text-[var(--muted)]">
                 {book.ebookFormat === "pdf"
                   ? pdfNumPages > 0
                     ? `Page ${pdfPage} / ${pdfNumPages} · ${progressPct}%`
@@ -1265,7 +1692,7 @@ export function EbookReaderPane({
                 (book.ebookFormat === "pdf" &&
                   (pdfNumPages === 0 || pdfPage >= pdfNumPages))
               }
-              className="lbl box-btn h-11 min-w-[92px] px-4"
+              className="lbl box-btn h-11 min-w-[78px] px-3 sm:min-w-[92px] sm:px-4"
               aria-label="Next page"
             >
               Next

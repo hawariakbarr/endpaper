@@ -67,6 +67,17 @@ export function ReadingLogModal({
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCloseRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
 
   useEffect(() => {
     setGoalDraft(String(settings.yearlyGoal));
@@ -228,12 +239,12 @@ export function ReadingLogModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="reading-log-heading"
-      className="fixed inset-0 z-[78] flex items-center justify-center bg-black/25 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[78] flex items-center justify-center bg-black/25 p-2.5 backdrop-blur-xs sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="stationery-card max-h-[90vh] w-full max-w-2xl overflow-y-auto p-6 sm:p-8">
+      <div className="stationery-card max-h-[90dvh] w-full max-w-2xl overflow-y-auto p-4 sm:p-8">
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-[var(--hairline)] pb-4">
           <div>
@@ -257,7 +268,11 @@ export function ReadingLogModal({
         </div>
 
         {/* Ledger Section Tabs */}
-        <div className="mt-4 flex flex-wrap gap-2 border-b border-[var(--hairline)] pb-4">
+        <div
+          role="group"
+          aria-label="Reading ledger sections"
+          className="mt-4 flex flex-wrap gap-2 border-b border-[var(--hairline)] pb-4"
+        >
           {(
             [
               { id: "card", label: "Member Card & Goal" },
@@ -271,6 +286,7 @@ export function ReadingLogModal({
             <button
               key={t.id}
               type="button"
+              aria-pressed={tab === t.id}
               onClick={() => setTab(t.id)}
               className={`lbl h-9 rounded-full border px-4 transition-colors ${
                 tab === t.id
@@ -286,10 +302,10 @@ export function ReadingLogModal({
         {tab === "card" && (
           <>
             {/* Warm Tactile Ex Libris Member Card */}
-            <section className="border-b border-[var(--hairline)] py-6">
+            <section className="border-b border-[var(--hairline)] py-5 sm:py-6">
               <div
                 data-testid="member-card"
-                className="relative rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-5 shadow-xs sm:p-7"
+                className="relative rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-4 shadow-xs sm:p-7"
               >
                 <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-3">
                   <span className="lbl text-[var(--muted)]">Member Card</span>
@@ -325,7 +341,10 @@ export function ReadingLogModal({
                       {record.currentStreakDays} day streak
                     </span>
                   </div>
-                  <div className="mt-3 grid grid-cols-7 gap-2">
+                  <div
+                    data-testid="weekly-streak-grid"
+                    className="mt-3 grid grid-cols-7 gap-1 sm:gap-2"
+                  >
                     {record.weekDays.map((day) => (
                       <div
                         key={day.isoDate}
@@ -336,7 +355,7 @@ export function ReadingLogModal({
                         </span>
                         <span
                           title={`${day.isoDate}${day.active ? " (read)" : ""}`}
-                          className={`mono flex h-9 w-9 items-center justify-center rounded-full border text-xs ${
+                          className={`mono flex h-8 w-8 items-center justify-center rounded-full border text-xs sm:h-9 sm:w-9 ${
                             day.active
                               ? "border-transparent bg-[var(--sage)] text-white"
                               : day.isToday
@@ -505,10 +524,7 @@ export function ReadingLogModal({
                   {activeDaysLast84} active reading days
                 </span>
               </div>
-              <div
-                className="mt-3 grid gap-1.5"
-                style={{ gridTemplateColumns: "repeat(21, minmax(0, 1fr))" }}
-              >
+              <div className="mt-3 grid grid-cols-12 gap-1.5 sm:grid-cols-[repeat(21,minmax(0,1fr))]">
                 {calendarDays.map((day) => (
                   <div
                     key={day.date}
@@ -610,7 +626,7 @@ export function ReadingLogModal({
                 <p className="serif mt-1 text-sm text-[var(--muted)]">
                   Optional: connect your own self-hosted OPDS catalog URL so Add
                   Book search can pull Mila&apos;s personal EPUB and PDF files
-                  straight into the iPad reader.
+                  straight into the built-in reader.
                 </p>
                 <form
                   onSubmit={handleOpdsSubmit}
@@ -621,7 +637,7 @@ export function ReadingLogModal({
                     value={opdsDraft}
                     onChange={(e) => setOpdsDraft(e.target.value)}
                     placeholder="https://books.example.com/opds/search?query={searchTerms}"
-                    className="stationery-input h-10 min-w-[220px] flex-1 bg-[var(--sheet)] px-3.5 text-xs"
+                    className="stationery-input h-10 w-full min-w-0 bg-[var(--sheet)] px-3.5 text-xs sm:min-w-[220px] sm:flex-1"
                     aria-label="Personal OPDS feed URL"
                   />
                   <button
@@ -717,7 +733,7 @@ export function ReadingLogModal({
                                 onOpenBook(book);
                               }
                             }}
-                            className="serif truncate text-left text-base hover:text-[var(--cobalt)]"
+                            className="serif block max-w-full truncate text-left text-base hover:text-[var(--cobalt)]"
                           >
                             {book?.title || "Book"}
                           </button>

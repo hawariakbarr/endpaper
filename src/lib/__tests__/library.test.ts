@@ -50,6 +50,17 @@ import {
   pickContrastTextColor,
   spineThicknessScale
 } from "@/lib/spine";
+import {
+  PDF_MAX_CANVAS_AREA_PX,
+  PDF_ZOOM_DEFAULT,
+  PDF_ZOOM_MAX,
+  PDF_ZOOM_MIN,
+  clampPdfZoomMultiplier,
+  computePdfFitScale,
+  computePinchScrollOffsets,
+  computeSafePdfRenderDpr,
+  isHorizontalSwipePageTurn
+} from "@/lib/pdf-zoom";
 
 describe("3D Bookshelf Math", () => {
   it("opens symmetric room around active book r=0", () => {
@@ -674,5 +685,145 @@ describe("Passcode Auth Brute-Force Rate Limiter", () => {
     expect(Number(lockedRes.headers.get("retry-after"))).toBeGreaterThan(0);
 
     resetAuthRateLimiter();
+  });
+});
+
+describe("PDF Reader Zoom & Pinch Geometry", () => {
+  it("computes Fit-to-Width scale accurately for narrow phones, tablets, and desktop monitors", () => {
+    // Samsung S23 (360px container, 24px horizontal padding -> 336px usable) with US Letter (612pt)
+    const phoneFit = computePdfFitScale(360, 612, 24);
+    expect(phoneFit).toBeCloseTo(336 / 612, 3);
+    expect(phoneFit * 612).toBeLessThanOrEqual(337);
+
+    // iPad portrait (768px container, 32px padding -> 736px usable)
+    const ipadFit = computePdfFitScale(768, 612, 32);
+    expect(ipadFit).toBeCloseTo(736 / 612, 3);
+
+    // Ultrawide desktop caps comfortably at maxFitScale (1.5) instead of blowing up
+    const desktopFit = computePdfFitScale(1920, 612, 32);
+    expect(desktopFit).toBe(1.5);
+
+    // Degenerate/invalid inputs fall back safely to 1
+    expect(computePdfFitScale(0, 612)).toBe(1);
+    expect(computePdfFitScale(360, 0)).toBe(1);
+  });
+
+  it("clamps zoom multipliers cleanly between 0.75x and 2.5x", () => {
+    expect(clampPdfZoomMultiplier(0.2)).toBe(PDF_ZOOM_MIN);
+    expect(clampPdfZoomMultiplier(4.5)).toBe(PDF_ZOOM_MAX);
+    expect(clampPdfZoomMultiplier(1.3333)).toBe(1.33);
+    expect(clampPdfZoomMultiplier(Number.NaN)).toBe(PDF_ZOOM_DEFAULT);
+  });
+
+  it("caps effective render DPR so canvas pixel area stays within Safari/mobile GPU limits", () => {
+    // Normal zoomed phone page (840 x 1087) at DPR 3 -> caps at 2.0 (3.65M px <= 12M px)
+    const normalDpr = computeSafePdfRenderDpr(840, 1087, 3);
+    expect(normalDpr).toBe(2);
+    expect(840 * normalDpr * (1087 * normalDpr)).toBeLessThanOrEqual(
+      PDF_MAX_CANVAS_AREA_PX
+    );
+
+    // Huge poster page (3000 x 4000 CSS px = 12M CSS px^2) at DPR 3 -> shrinks DPR to stay <= 12M px
+    const posterDpr = computeSafePdfRenderDpr(3000, 4000, 3);
+    expect(posterDpr).toBeLessThanOrEqual(1.01);
+    expect(3000 * posterDpr * (4000 * posterDpr)).toBeLessThanOrEqual(
+      PDF_MAX_CANVAS_AREA_PX + 100
+    );
+
+    // Extreme area (>48M CSS px^2) still respects GPU budget without hard 0.5 floor override
+    const extremeDpr = computeSafePdfRenderDpr(8000, 8000, 2);
+    expect(8000 * extremeDpr * (8000 * extremeDpr)).toBeLessThanOrEqual(
+      PDF_MAX_CANVAS_AREA_PX + 100
+    );
+
+    // Non-finite or zero dimensions never return NaN
+    expect(computeSafePdfRenderDpr(Number.NaN, 1000, 2)).toBe(2);
+    expect(computeSafePdfRenderDpr(0, 1000, 2)).toBe(2);
+  });
+
+  it("preserves the reader's pinch focal point including centered canvas offsets and padding", () => {
+    const next = computePinchScrollOffsets({
+      prevScrollLeft: 100,
+      prevScrollTop: 200,
+      focalViewportX: 180,
+      focalViewportY: 300,
+      scaleRatio: 1.5
+    });
+    // Content point (280, 500) scales to (420, 750) -> scroll offsets (240, 450)
+    expect(next.scrollLeft).toBe(240);
+    expect(next.scrollTop).toBe(450);
+
+    // Centered 918px canvas inside 1280px viewport (prevOffsetX=181) zooming 2x to 1836px (nextOffsetX=16)
+    const centered = computePinchScrollOffsets({
+      prevScrollLeft: 0,
+      prevScrollTop: 0,
+      focalViewportX: 640,
+      focalViewportY: 400,
+      scaleRatio: 2,
+      prevOffsetX: 181,
+      prevOffsetY: 24,
+      nextOffsetX: 16,
+      nextOffsetY: 24
+    });
+    // Canvas center 459 -> 918 + 16 - 640 = 294px (exact center preservation, no overshoot)
+    expect(centered.scrollLeft).toBe(294);
+    expect(centered.scrollTop).toBe(376);
+
+    // Zooming out clamps cleanly at 0 instead of negative scroll
+    const out = computePinchScrollOffsets({
+      prevScrollLeft: 10,
+      prevScrollTop: 10,
+      focalViewportX: 180,
+      focalViewportY: 300,
+      scaleRatio: 0.5
+    });
+    expect(out.scrollLeft).toBe(0);
+    expect(out.scrollTop).toBe(0);
+  });
+
+  it("only allows single-finger horizontal swipes at fit zoom and rejects pinch or diagonal scrolls", () => {
+    expect(
+      isHorizontalSwipePageTurn({
+        dx: -90,
+        dy: 12,
+        touchCount: 1,
+        zoomMultiplier: 1.0
+      })
+    ).toBe("next");
+    expect(
+      isHorizontalSwipePageTurn({
+        dx: 85,
+        dy: -15,
+        touchCount: 1,
+        zoomMultiplier: 1.0
+      })
+    ).toBe("prev");
+    // Zoomed in -> panning, never turn page
+    expect(
+      isHorizontalSwipePageTurn({
+        dx: -120,
+        dy: 5,
+        touchCount: 1,
+        zoomMultiplier: 1.5
+      })
+    ).toBeNull();
+    // Multi-touch pinch -> never turn page
+    expect(
+      isHorizontalSwipePageTurn({
+        dx: -120,
+        dy: 5,
+        touchCount: 2,
+        zoomMultiplier: 1.0
+      })
+    ).toBeNull();
+    // Diagonal vertical scroll -> never turn page
+    expect(
+      isHorizontalSwipePageTurn({
+        dx: -75,
+        dy: 70,
+        touchCount: 1,
+        zoomMultiplier: 1.0
+      })
+    ).toBeNull();
   });
 });

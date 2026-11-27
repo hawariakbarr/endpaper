@@ -6,7 +6,8 @@ import {
   BookOpenText,
   MagnifyingGlass,
   NotePencil,
-  Quotes
+  Quotes,
+  X
 } from "@phosphor-icons/react";
 import type { Book, JournalPage } from "@/types/library";
 
@@ -37,12 +38,21 @@ export function QuickJumpModal({
 }: QuickJumpModalProps) {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
-    if (open) {
-      setQuery("");
-      setTimeout(() => inputRef.current?.focus(), 10);
-    }
+    if (!open) return;
+    setQuery("");
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 10);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCloseRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
   const bookMap = useMemo(
@@ -131,27 +141,35 @@ export function QuickJumpModal({
       role="dialog"
       aria-modal="true"
       aria-label="Quick search library and journal notes"
-      className="fixed inset-0 z-[85] flex items-start justify-center bg-black/25 px-4 pt-[12vh] backdrop-blur-xs"
+      className="fixed inset-0 z-[85] flex items-start justify-center bg-black/25 px-3 pt-[8dvh] backdrop-blur-xs sm:px-4 sm:pt-[12vh]"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="stationery-card w-full max-w-xl overflow-hidden">
-        <div className="flex items-center gap-3 border-b border-[var(--hairline)] px-5 py-3.5">
-          <MagnifyingGlass size={16} className="text-[var(--cobalt)]" />
+        <div className="flex items-center gap-2.5 border-b border-[var(--hairline)] px-4 py-3 sm:gap-3 sm:px-5 sm:py-3.5">
+          <MagnifyingGlass size={16} className="shrink-0 text-[var(--cobalt)]" />
           <input
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Jump to a book, typed review, pen margin note, or quote..."
-            className="h-9 flex-1 bg-transparent text-sm text-[var(--ink)] outline-none placeholder:text-[var(--muted)]"
+            className="h-9 min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] outline-none placeholder:text-[var(--muted)]"
           />
-          <kbd className="mono rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-2 py-0.5 text-[10px] text-[var(--muted)]">
+          <kbd className="mono hidden rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-2 py-0.5 text-[10px] text-[var(--muted)] sm:inline">
             ESC
           </kbd>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close quick search"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)] sm:hidden"
+          >
+            <X size={14} weight="bold" />
+          </button>
         </div>
 
-        <ul className="max-h-[55vh] divide-y divide-[var(--hairline)] overflow-y-auto">
+        <ul className="max-h-[60dvh] divide-y divide-[var(--hairline)] overflow-y-auto">
           {hits.length === 0 ? (
             <li className="px-5 py-8 text-center text-sm text-[var(--muted)]">
               No books or journal entries match &ldquo;{query}&rdquo;.
