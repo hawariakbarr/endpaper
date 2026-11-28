@@ -25,6 +25,9 @@ import {
 import { getLibrarySnapshot, updateBook } from "@/lib/storage";
 import type { EbookFormat } from "@/types/library";
 
+// Allow time for server-side remote ebook fetches (including WeLib slow_download countdown)
+export const maxDuration = 60;
+
 const remoteAttachSchema = z
   .object({
     remoteUrl: z.string().url().optional(),

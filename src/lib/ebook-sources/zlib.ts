@@ -261,12 +261,25 @@ export async function searchZlib(
   }
 }
 
+const memorySessions = new Map<string, ZlibSession>();
+
 async function readCachedSession(
   domain: string,
   email: string
 ): Promise<ZlibSession | null> {
+  const cachePath = getSessionCachePath();
+  const inMemory = memorySessions.get(cachePath);
+  if (
+    inMemory &&
+    inMemory.domain === domain &&
+    inMemory.email === email &&
+    inMemory.expiresAt > Date.now()
+  ) {
+    return inMemory;
+  }
+
   try {
-    const raw = await fs.readFile(getSessionCachePath(), "utf8");
+    const raw = await fs.readFile(/*turbopackIgnore: true*/ cachePath, "utf8");
     const parsed = JSON.parse(raw) as Partial<ZlibSession>;
     if (
       typeof parsed.userid === "string" &&
@@ -278,7 +291,9 @@ async function readCachedSession(
       typeof parsed.expiresAt === "number" &&
       parsed.expiresAt > Date.now()
     ) {
-      return parsed as ZlibSession;
+      const session = parsed as ZlibSession;
+      memorySessions.set(cachePath, session);
+      return session;
     }
     return null;
   } catch {
@@ -288,11 +303,14 @@ async function readCachedSession(
 
 async function writeCachedSession(session: ZlibSession): Promise<void> {
   const cachePath = getSessionCachePath();
+  memorySessions.set(cachePath, session);
   try {
-    await fs.mkdir(path.dirname(cachePath), { recursive: true });
+    await fs.mkdir(/*turbopackIgnore: true*/ path.dirname(cachePath), {
+      recursive: true
+    });
     const tmpPath = `${cachePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-    await fs.writeFile(tmpPath, JSON.stringify(session), "utf8");
-    await fs.rename(tmpPath, cachePath);
+    await fs.writeFile(/*turbopackIgnore: true*/ tmpPath, JSON.stringify(session), "utf8");
+    await fs.rename(/*turbopackIgnore: true*/ tmpPath, cachePath);
   } catch {
     // Cache persistence is best-effort; never fail a valid session on FS errors.
   }
