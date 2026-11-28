@@ -51,7 +51,9 @@ export interface EbookMatch {
     | "standard_ebooks"
     | "internet_archive"
     | "personal_opds"
-    | "doab";
+    | "doab"
+    | "zlib"
+    | "welib";
   label: string;
   downloadUrl: string;
   title?: string;
@@ -243,7 +245,9 @@ export interface BookSearchCandidate {
     | "personal_opds"
     | "doab"
     | "gutendex"
-    | "standard_ebooks";
+    | "standard_ebooks"
+    | "zlib"
+    | "welib";
   confidenceNote?: string;
   ebookMatches?: EbookMatch[];
 }

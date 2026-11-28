@@ -38,3 +38,17 @@ Edit `src/config/birthday.ts` to customize:
    - `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET=book-assets`
    - `AI_BASE_URL` (your public 9router URL, e.g. `https://9router.yourdomain.com/v1`), `AI_API_KEY`, `AI_TEXT_MODEL`, `AI_VISION_MODEL`
 3. Deploy to Vercel (`npm run build`).
+
+## Attaching ebooks from Z-Library / WeLib
+
+Optional server-side connectors for personal accounts (credentials stay in gitignored `.env.local` and are never committed):
+
+1. **Z-Library**: Fill `ZLIB_DOMAIN` (default `https://z-lib.gd`), `ZLIB_EMAIL`, and `ZLIB_PASSWORD` in `.env.local`. Works immediately (search runs anonymously; downloads use your account with `.data/zlib-session.json` caching, 10 downloads/day on a premium account).
+2. **WeLib** (~2 minutes, repeat when expired):
+   - Open `https://welib.gl` in your browser and log in.
+   - Solve the hCaptcha gate (appears even after login).
+   - Open DevTools -> Network -> select any request to `welib.gl` -> copy the full `Cookie:` request header value.
+   - Paste it into `WELIB_COOKIE=` in `.env.local` and restart the dev server.
+3. **Expiry signals**:
+   - WeLib chips disappear from search (or attaching returns HTTP 503 asking to re-export `WELIB_COOKIE`): re-solve hCaptcha in your browser and paste the fresh `Cookie:` header.
+   - Z-Library `"Please login"`: the client refreshes `.data/zlib-session.json` automatically once; only fails if `ZLIB_PASSWORD` changed or daily quota (HTTP 429) is exhausted.

@@ -370,13 +370,22 @@ export function AddBookModal({
         }
       } else if (draft.selectedRemoteEbook) {
         try {
+          const downloadUrl = draft.selectedRemoteEbook.downloadUrl;
+          const connectorSource = downloadUrl.startsWith("zlib:")
+            ? "zlib"
+            : downloadUrl.startsWith("welib:")
+              ? "welib"
+              : undefined;
           const ebRes = await fetch(
             `/api/books/${encodeURIComponent(finalBook.id)}/ebook`,
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                remoteUrl: draft.selectedRemoteEbook.downloadUrl,
+                remoteUrl: connectorSource ? undefined : downloadUrl,
+                ...(connectorSource
+                  ? { source: connectorSource, sourceRef: downloadUrl }
+                  : {}),
                 format: draft.selectedRemoteEbook.format,
                 sourceLabel: draft.selectedRemoteEbook.label,
                 fileName: `${finalBook.title}.${draft.selectedRemoteEbook.format}`

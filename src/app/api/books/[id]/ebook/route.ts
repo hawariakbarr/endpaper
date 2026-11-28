@@ -9,15 +9,38 @@ import {
   readEbookFile,
   saveEbookFile
 } from "@/lib/ebook-storage";
+import {
+  ZlibAuthError,
+  ZlibInvalidRefError,
+  ZlibQuotaError,
+  resolveZlibBuffer
+} from "@/lib/ebook-sources/zlib";
+import {
+  WeLibCookieExpiredError,
+  WeLibDownloadError,
+  WeLibInvalidRefError,
+  parseWelibSourceRef,
+  resolveWelibBuffer
+} from "@/lib/ebook-sources/welib";
 import { getLibrarySnapshot, updateBook } from "@/lib/storage";
 import type { EbookFormat } from "@/types/library";
 
-const remoteAttachSchema = z.object({
-  remoteUrl: z.string().url(),
-  format: z.enum(["epub", "pdf"]),
-  sourceLabel: z.string().max(120).optional(),
-  fileName: z.string().max(180).optional()
-});
+const remoteAttachSchema = z
+  .object({
+    remoteUrl: z.string().url().optional(),
+    source: z.enum(["zlib", "welib"]).optional(),
+    sourceRef: z.string().min(1).max(120).optional(),
+    format: z.enum(["epub", "pdf"]),
+    sourceLabel: z.string().max(120).optional(),
+    fileName: z.string().max(180).optional()
+  })
+  .refine(
+    (data) =>
+      data.source ? Boolean(data.sourceRef) : Boolean(data.remoteUrl),
+    {
+      message: "Provide either remoteUrl or both source and sourceRef."
+    }
+  );
 
 function sanitizeFileName(raw: string, format: EbookFormat): string {
   const clean = raw
@@ -201,32 +224,54 @@ export async function POST(
           { status: 400 }
         );
       }
-      if (
-        !isApprovedRemoteEbookUrl(
-          parsed.data.remoteUrl,
-          snapshot.settings.opdsUrl
-        )
-      ) {
-        return NextResponse.json(
-          {
-            error:
-              "Only approved open-access hosts (Project Gutenberg, Standard Ebooks, Internet Archive, DOAB / OAPEN) or your configured Personal OPDS server are allowed."
-          },
-          { status: 403 }
+      if (parsed.data.source === "zlib") {
+        const resolved = await resolveZlibBuffer(parsed.data.sourceRef!);
+        format = resolved.format;
+        buffer = resolved.buffer;
+        fileName = sanitizeFileName(
+          parsed.data.fileName || resolved.filename || book.title,
+          format
         );
-      }
+        sourceLabel = parsed.data.sourceLabel || "Z-Library";
+      } else if (parsed.data.source === "welib") {
+        const md5 = parseWelibSourceRef(parsed.data.sourceRef!);
+        const resolved = await resolveWelibBuffer(md5);
+        format = resolved.format;
+        buffer = resolved.buffer;
+        fileName = sanitizeFileName(
+          parsed.data.fileName || resolved.filename || book.title,
+          format
+        );
+        sourceLabel = parsed.data.sourceLabel || "WeLib";
+      } else {
+        const remoteUrl = parsed.data.remoteUrl!;
+        if (
+          !isApprovedRemoteEbookUrl(
+            remoteUrl,
+            snapshot.settings.opdsUrl
+          )
+        ) {
+          return NextResponse.json(
+            {
+              error:
+                "Only approved open-access hosts (Project Gutenberg, Standard Ebooks, Internet Archive, DOAB / OAPEN) or your configured Personal OPDS server are allowed."
+            },
+            { status: 403 }
+          );
+        }
 
-      format = parsed.data.format;
-      buffer = await fetchApprovedRemoteBuffer(parsed.data.remoteUrl, {
-        configuredOpdsUrl: snapshot.settings.opdsUrl,
-        maxBytes: MAX_EBOOK_BYTES,
-        timeoutMs: 25000
-      });
-      fileName = sanitizeFileName(
-        parsed.data.fileName || book.title,
-        format
-      );
-      sourceLabel = parsed.data.sourceLabel || "Open-Access Library";
+        format = parsed.data.format;
+        buffer = await fetchApprovedRemoteBuffer(remoteUrl, {
+          configuredOpdsUrl: snapshot.settings.opdsUrl,
+          maxBytes: MAX_EBOOK_BYTES,
+          timeoutMs: 25000
+        });
+        fileName = sanitizeFileName(
+          parsed.data.fileName || book.title,
+          format
+        );
+        sourceLabel = parsed.data.sourceLabel || "Open-Access Library";
+      }
     }
 
     const { sizeBytes } = await saveEbookFile(id, format, buffer);
@@ -241,6 +286,24 @@ export async function POST(
 
     return NextResponse.json({ book: updated }, { status: 201 });
   } catch (err) {
+    if (err instanceof ZlibQuotaError) {
+      return NextResponse.json({ error: err.message }, { status: 429 });
+    }
+    if (err instanceof ZlibAuthError) {
+      return NextResponse.json({ error: err.message }, { status: 502 });
+    }
+    if (err instanceof WeLibCookieExpiredError) {
+      return NextResponse.json({ error: err.message }, { status: 503 });
+    }
+    if (err instanceof WeLibDownloadError) {
+      return NextResponse.json({ error: err.message }, { status: 502 });
+    }
+    if (
+      err instanceof ZlibInvalidRefError ||
+      err instanceof WeLibInvalidRefError
+    ) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
     const msg = err instanceof Error ? err.message : "Failed to attach ebook";
     const status = msg.includes("approved")
       ? 403
