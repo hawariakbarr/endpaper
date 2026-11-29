@@ -3,6 +3,7 @@ import { z } from "zod";
 import { isAuthenticated } from "@/lib/auth";
 import { cacheCoverAsset } from "@/lib/book-lookup";
 import { BOOK_GENRES } from "@/lib/categorization";
+import { normalizeToIsoLanguage } from "@/lib/language";
 import {
   deleteBook,
   getLibrarySnapshot,
@@ -16,17 +17,18 @@ const bookGenreEnum = z.enum(
 );
 
 const patchBookSchema = z.object({
-  title: z.string().min(1).max(240).optional(),
-  subtitle: z.string().max(240).optional(),
-  authors: z.array(z.string().min(1).max(120)).min(1).optional(),
+  title: z.string().trim().min(1).max(240).optional(),
+  subtitle: z.string().max(240).nullable().optional(),
+  authors: z.array(z.string().trim().min(1).max(120)).min(1).optional(),
   synopsis: z.string().max(4000).optional(),
-  publishedYear: z.number().int().min(1000).max(2100).optional(),
-  pageCount: z.number().int().min(1).max(10000).optional(),
-  isbn: z.string().max(32).optional(),
+  publishedYear: z.number().int().min(1000).max(2100).nullable().optional(),
+  pageCount: z.number().int().min(1).max(10000).nullable().optional(),
+  isbn: z.string().max(32).nullable().optional(),
+  language: z.string().max(32).nullable().optional(),
   categories: z.array(z.string().max(80)).optional(),
   genre: bookGenreEnum.optional(),
   collectionIds: z.array(z.string().min(1).max(120)).max(50).optional(),
-  coverUrl: z.string().optional(),
+  coverUrl: z.string().nullable().optional(),
   spineColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   status: z.enum(["reading", "finished", "want_to_read", "paused"]).optional(),
   format: z.enum(["physical", "kindle", "both"]).optional(),
@@ -59,22 +61,60 @@ export async function PATCH(
       );
     }
 
-    const { logSession, rating, startedAt, finishedAt, ebookBookmark, ...rest } =
-      parsed.data;
+    const {
+      logSession,
+      subtitle,
+      publishedYear,
+      pageCount,
+      isbn,
+      language,
+      coverUrl: rawCoverUrl,
+      rating,
+      startedAt,
+      finishedAt,
+      ebookBookmark,
+      ...rest
+    } = parsed.data;
     const snapshot = await getLibrarySnapshot();
     const before = snapshot.books.find((b) => b.id === id);
     if (!before) {
       return NextResponse.json({ error: "Book not found." }, { status: 404 });
     }
 
-    let coverUrl = rest.coverUrl;
-    if (coverUrl && coverUrl !== before.coverUrl) {
-      coverUrl = await cacheCoverAsset(coverUrl, id);
+    let resolvedCoverUrl: string | undefined;
+    const hasCoverPatch = rawCoverUrl !== undefined;
+    if (typeof rawCoverUrl === "string" && rawCoverUrl.trim()) {
+      const trimmed = rawCoverUrl.trim();
+      resolvedCoverUrl =
+        trimmed !== before.coverUrl
+          ? await cacheCoverAsset(trimmed, id)
+          : trimmed;
+    } else if (hasCoverPatch) {
+      resolvedCoverUrl = undefined;
     }
+
+    const normalizedLanguage =
+      language === undefined
+        ? undefined
+        : language === null || !language.trim()
+          ? undefined
+          : (normalizeToIsoLanguage(language) ??
+            language.trim().toLowerCase().slice(0, 16));
 
     const patch: Record<string, unknown> = {
       ...rest,
-      ...(coverUrl !== undefined ? { coverUrl } : {}),
+      ...(subtitle !== undefined
+        ? { subtitle: subtitle && subtitle.trim() ? subtitle.trim() : undefined }
+        : {}),
+      ...(publishedYear !== undefined
+        ? { publishedYear: publishedYear ?? undefined }
+        : {}),
+      ...(pageCount !== undefined ? { pageCount: pageCount ?? undefined } : {}),
+      ...(isbn !== undefined
+        ? { isbn: isbn && isbn.trim() ? isbn.trim() : undefined }
+        : {}),
+      ...(language !== undefined ? { language: normalizedLanguage } : {}),
+      ...(hasCoverPatch ? { coverUrl: resolvedCoverUrl } : {}),
       ...(rating !== undefined ? { rating: rating ?? undefined } : {}),
       ...(startedAt !== undefined ? { startedAt: startedAt ?? undefined } : {}),
       ...(finishedAt !== undefined ? { finishedAt: finishedAt ?? undefined } : {}),

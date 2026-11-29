@@ -5,9 +5,11 @@ import dynamic from "next/dynamic";
 import {
   BookOpen,
   BookOpenText,
+  Camera,
   Check,
   Notebook,
   Pause,
+  PencilSimple,
   Play,
   Plus,
   Star,
@@ -32,6 +34,8 @@ import {
   normalizeBookGenre
 } from "@/lib/categorization";
 import { ARCHIVAL_SPINE_SWATCHES } from "@/lib/spine";
+import { extractClosestArchivalSwatch } from "@/lib/color-extract";
+import { languageDisplayName } from "@/lib/language";
 import { INK_BLOBS, computeInkBlobRadius } from "@/lib/shelf-math";
 import { formatLocalIsoDate } from "@/lib/reading-metrics";
 import { deleteCachedEbook } from "@/lib/ebook-cache";
@@ -116,6 +120,21 @@ export function BookDetailSheet({
     "saved"
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [editingDetails, setEditingDetails] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<{
+    title: string;
+    subtitle: string;
+    authors: string;
+    synopsis: string;
+    publishedYear: string;
+    pageCount: string;
+    isbn: string;
+    language: string;
+    categories: string;
+    coverUrl: string;
+    spineColor: string;
+  } | null>(null);
   const [progressInput, setProgressInput] = useState("");
   const [savingBook, setSavingBook] = useState(false);
   const [timerState, setTimerState] = useState<ReadingTimerState>({
@@ -124,6 +143,7 @@ export function BookDetailSheet({
   const [timerNowMs, setTimerNowMs] = useState(() => Date.now());
   const [lastSessionToast, setLastSessionToast] = useState<string | null>(null);
 
+  const editCoverFileRef = useRef<HTMLInputElement>(null);
   const inkCircleRefs = useRef<Array<SVGCircleElement | null>>([]);
   const saveTimerRef = useRef<number | null>(null);
   const dirtyPageRef = useRef<JournalPage | null>(null);
@@ -141,9 +161,15 @@ export function BookDetailSheet({
       setTimerState({ phase: "idle" });
       setSplitView(false);
       setFocusMode(false);
+      setEditingDetails(false);
+      setEditDraft(null);
+      setEditError(null);
       return;
     }
     setConfirmDelete(false);
+    setEditingDetails(false);
+    setEditDraft(null);
+    setEditError(null);
     setTimerState({ phase: "idle" });
     setSplitView(false);
     setFocusMode(false);
@@ -416,6 +442,126 @@ export function BookDetailSheet({
       return false;
     } catch {
       return false;
+    } finally {
+      setSavingBook(false);
+    }
+  };
+
+  const startEditingDetails = () => {
+    setEditError(null);
+    setEditDraft({
+      title: book.title,
+      subtitle: book.subtitle || "",
+      authors: book.authors.join(", "),
+      synopsis: book.synopsis || "",
+      publishedYear: book.publishedYear ? String(book.publishedYear) : "",
+      pageCount: book.pageCount ? String(book.pageCount) : "",
+      isbn: book.isbn || "",
+      language: book.language || "",
+      categories: book.categories.join(", "),
+      coverUrl: book.coverUrl || "",
+      spineColor: book.spineColor
+    });
+    setEditingDetails(true);
+  };
+
+  const cancelEditingDetails = () => {
+    setEditingDetails(false);
+    setEditDraft(null);
+    setEditError(null);
+  };
+
+  const handleEditCoverFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : "";
+      if (!dataUrl) return;
+      setEditDraft((prev) => (prev ? { ...prev, coverUrl: dataUrl } : prev));
+      void extractClosestArchivalSwatch(dataUrl).then((swatch) => {
+        if (!swatch) return;
+        setEditDraft((prev) =>
+          prev && prev.coverUrl === dataUrl
+            ? { ...prev, spineColor: swatch }
+            : prev
+        );
+      });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editDraft) return;
+    const trimmedTitle = editDraft.title.trim();
+    if (!trimmedTitle) {
+      setEditError("Book title is required.");
+      return;
+    }
+
+    const parsedYear = editDraft.publishedYear.trim()
+      ? Number(editDraft.publishedYear.trim())
+      : null;
+    if (
+      parsedYear !== null &&
+      (!Number.isInteger(parsedYear) || parsedYear < 1000 || parsedYear > 2100)
+    ) {
+      setEditError("Published year must be a whole number between 1000 and 2100.");
+      return;
+    }
+
+    const parsedPages = editDraft.pageCount.trim()
+      ? Number(editDraft.pageCount.trim())
+      : null;
+    if (
+      parsedPages !== null &&
+      (!Number.isInteger(parsedPages) || parsedPages < 1 || parsedPages > 10000)
+    ) {
+      setEditError("Page count must be a whole number between 1 and 10000.");
+      return;
+    }
+
+    const authors = editDraft.authors
+      .split(",")
+      .map((a) => a.trim())
+      .filter(Boolean);
+    const categories = editDraft.categories
+      .split(",")
+      .map((c) => c.trim())
+      .filter(Boolean);
+
+    setEditError(null);
+    setSavingBook(true);
+    try {
+      const res = await fetch(`/api/books/${encodeURIComponent(book.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: trimmedTitle,
+          subtitle: editDraft.subtitle.trim() || null,
+          authors: authors.length ? authors : ["Unknown Author"],
+          synopsis: editDraft.synopsis.trim(),
+          publishedYear: parsedYear,
+          pageCount: parsedPages,
+          isbn: editDraft.isbn.trim() || null,
+          language: editDraft.language.trim() || null,
+          categories,
+          coverUrl: editDraft.coverUrl.trim() || null,
+          spineColor: editDraft.spineColor
+        })
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        book?: Book;
+        error?: string;
+      };
+      if (!res.ok || !data.book) {
+        setEditError(data.error || "Could not save book details.");
+        return;
+      }
+      onBookUpdated(data.book);
+      setEditingDetails(false);
+      setEditDraft(null);
+    } catch {
+      setEditError("Network error while saving book details.");
     } finally {
       setSavingBook(false);
     }
@@ -1208,28 +1354,247 @@ export function BookDetailSheet({
           /* Editorial Book Overview & Progress Sheet (inspired by is-she-birthday-again-) */
           <div className="mx-auto grid max-w-5xl gap-10 px-6 py-10 md:grid-cols-[1.15fr_0.85fr] md:items-start">
             <div className="space-y-6">
-              <div>
-                <span className="lbl text-[var(--cobalt)]">
-                  {book.authors.join(", ")}
-                </span>
-                <h1 className="serif mt-2 text-4xl leading-[1.03] font-normal tracking-[-0.025em] sm:text-6xl">
-                  {book.title}
-                </h1>
-                <p className="lbl mt-3 text-[var(--muted)]">
-                  {[
-                    book.publishedYear,
-                    book.pageCount ? `${book.pageCount} PAGES` : null,
-                    book.isbn ? `ISBN ${book.isbn}` : null,
-                    normalizeBookGenre(book)?.toUpperCase()
-                  ]
-                    .filter(Boolean)
-                    .join(" / ")}
-                </p>
-              </div>
+              {editingDetails && editDraft && !book.isPersonalJournal ? (
+                <form
+                  data-testid="edit-book-details-form"
+                  onSubmit={(e) => void handleSaveDetails(e)}
+                  className="space-y-4 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-4 sm:p-5"
+                >
+                  <div className="flex items-center justify-between gap-2 border-b border-[var(--hairline)] pb-3">
+                    <span className="lbl text-[var(--cobalt)]">
+                      EDIT BOOK DETAILS
+                    </span>
+                    <button
+                      type="button"
+                      onClick={cancelEditingDetails}
+                      className="lbl text-xs text-[var(--muted)] hover:text-[var(--ink)]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
 
-              <p className="serif text-[17px] leading-[1.6] text-[var(--ink)]">
-                {book.synopsis}
-              </p>
+                  {editError && (
+                    <div className="rounded-lg border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
+                      {editError}
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="lbl block text-[var(--muted)]">
+                      TITLE *
+                    </label>
+                    <input
+                      required
+                      value={editDraft.title}
+                      onChange={(e) =>
+                        setEditDraft({ ...editDraft, title: e.target.value })
+                      }
+                      className="serif stationery-input mt-1 h-10 w-full px-3 text-base"
+                    />
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        SUBTITLE
+                      </label>
+                      <input
+                        value={editDraft.subtitle}
+                        onChange={(e) =>
+                          setEditDraft({
+                            ...editDraft,
+                            subtitle: e.target.value
+                          })
+                        }
+                        className="stationery-input mt-1 h-9 w-full px-3 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        AUTHORS (COMMA SEPARATED)
+                      </label>
+                      <input
+                        value={editDraft.authors}
+                        onChange={(e) =>
+                          setEditDraft({
+                            ...editDraft,
+                            authors: e.target.value
+                          })
+                        }
+                        className="stationery-input mt-1 h-9 w-full px-3 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        PUBLISHED YEAR
+                      </label>
+                      <input
+                        type="number"
+                        min={1000}
+                        max={2100}
+                        value={editDraft.publishedYear}
+                        onChange={(e) =>
+                          setEditDraft({
+                            ...editDraft,
+                            publishedYear: e.target.value
+                          })
+                        }
+                        className="mono stationery-input mt-1 h-9 w-full px-3 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        PAGE COUNT
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={10000}
+                        value={editDraft.pageCount}
+                        onChange={(e) =>
+                          setEditDraft({
+                            ...editDraft,
+                            pageCount: e.target.value
+                          })
+                        }
+                        className="mono stationery-input mt-1 h-9 w-full px-3 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        ISBN
+                      </label>
+                      <input
+                        value={editDraft.isbn}
+                        onChange={(e) =>
+                          setEditDraft({ ...editDraft, isbn: e.target.value })
+                        }
+                        className="mono stationery-input mt-1 h-9 w-full px-3 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="lbl block text-[var(--muted)]">
+                        LANGUAGE (E.G. EN, ID, GERMAN)
+                      </label>
+                      <input
+                        value={editDraft.language}
+                        onChange={(e) =>
+                          setEditDraft({
+                            ...editDraft,
+                            language: e.target.value
+                          })
+                        }
+                        placeholder="en"
+                        className="stationery-input mt-1 h-9 w-full px-3 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="lbl block text-[var(--muted)]">
+                      CATEGORIES / TAGS (COMMA SEPARATED)
+                    </label>
+                    <input
+                      value={editDraft.categories}
+                      onChange={(e) =>
+                        setEditDraft({
+                          ...editDraft,
+                          categories: e.target.value
+                        })
+                      }
+                      className="stationery-input mt-1 h-9 w-full px-3 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="lbl block text-[var(--muted)]">
+                      SYNOPSIS
+                    </label>
+                    <textarea
+                      rows={5}
+                      value={editDraft.synopsis}
+                      onChange={(e) =>
+                        setEditDraft({ ...editDraft, synopsis: e.target.value })
+                      }
+                      className="serif stationery-input mt-1 w-full p-3 text-sm leading-relaxed"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={cancelEditingDetails}
+                      className="lbl box-btn h-9 px-4"
+                    >
+                      CANCEL
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingBook}
+                      data-testid="save-book-details-btn"
+                      className="lbl box-btn box-btn-solid h-9 px-5"
+                    >
+                      <Check size={13} weight="bold" />
+                      {savingBook ? "SAVING..." : "SAVE CHANGES"}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="lbl text-[var(--cobalt)]">
+                        {book.authors.join(", ")}
+                      </span>
+                      {!book.isPersonalJournal && (
+                        <button
+                          type="button"
+                          data-testid="edit-book-details-btn"
+                          onClick={startEditingDetails}
+                          className="lbl box-btn h-8 px-3 text-[10.5px]"
+                        >
+                          <PencilSimple size={13} />
+                          EDIT DETAILS
+                        </button>
+                      )}
+                    </div>
+                    <h1 className="serif mt-2 text-4xl leading-[1.03] font-normal tracking-[-0.025em] sm:text-6xl">
+                      {book.title}
+                    </h1>
+                    {book.subtitle && (
+                      <p className="serif mt-2 text-lg text-[var(--muted)]">
+                        {book.subtitle}
+                      </p>
+                    )}
+                    <p className="lbl mt-3 text-[var(--muted)]">
+                      {[
+                        book.publishedYear,
+                        book.pageCount ? `${book.pageCount} PAGES` : null,
+                        book.isbn ? `ISBN ${book.isbn}` : null,
+                        book.language
+                          ? (
+                              languageDisplayName(book.language) ??
+                              book.language
+                            ).toUpperCase()
+                          : null,
+                        normalizeBookGenre(book)?.toUpperCase()
+                      ]
+                        .filter(Boolean)
+                        .join(" / ")}
+                    </p>
+                  </div>
+
+                  <p className="serif text-[17px] leading-[1.6] text-[var(--ink)]">
+                    {book.synopsis}
+                  </p>
+                </>
+              )}
 
               {/* Status, Format, Rating & Dates */}
               {!book.isPersonalJournal && (
@@ -1468,83 +1833,173 @@ export function BookDetailSheet({
               </div>
             </div>
 
-            {/* Right Column: Cover with SVG Ink-Bleed Mask Reveal + Archival Fallback */}
-            <div className="flex justify-center">
+            {/* Right Column: Cover with SVG Ink-Bleed Mask Reveal + Archival Fallback (and cover editor in edit mode) */}
+            <div className="flex flex-col items-center gap-4">
               <div className="relative aspect-[2/3] w-full max-w-[320px] overflow-hidden border border-[var(--hairline)]">
-                <BookCoverGraphic book={book} />
-                {book.coverUrl && !book.isPersonalJournal && coverReady && (
-                  <svg
-                    viewBox="0 0 480 720"
-                    className="absolute inset-0 z-30 h-full w-full"
-                    aria-label={`Cover of ${book.title}`}
-                  >
-                    <defs>
-                      <filter
-                        id="book-ink-filter"
-                        x="-160"
-                        y="-160"
-                        width="800"
-                        height="1040"
-                        filterUnits="userSpaceOnUse"
-                      >
-                        <feTurbulence
-                          type="fractalNoise"
-                          baseFrequency="0.012"
-                          numOctaves="3"
-                          seed="7"
-                          result="noise"
-                        />
-                        <feDisplacementMap
-                          in="SourceGraphic"
-                          in2="noise"
-                          scale="90"
-                          xChannelSelector="R"
-                          yChannelSelector="G"
-                        />
-                      </filter>
-                      <mask
-                        id="book-ink-mask"
-                        maskUnits="userSpaceOnUse"
-                        x="-160"
-                        y="-160"
-                        width="800"
-                        height="1040"
-                      >
-                        <rect
+                <BookCoverGraphic
+                  book={
+                    editingDetails && editDraft
+                      ? {
+                          ...book,
+                          title: editDraft.title || book.title,
+                          authors: editDraft.authors
+                            ? editDraft.authors
+                                .split(",")
+                                .map((a) => a.trim())
+                                .filter(Boolean)
+                            : book.authors,
+                          spineColor: editDraft.spineColor
+                        }
+                      : book
+                  }
+                />
+                {editingDetails && editDraft ? (
+                  editDraft.coverUrl.trim() && (
+                    <img
+                      src={editDraft.coverUrl.trim()}
+                      alt={`Cover preview of ${editDraft.title || book.title}`}
+                      className="absolute inset-0 z-30 h-full w-full object-cover"
+                    />
+                  )
+                ) : (
+                  book.coverUrl &&
+                  !book.isPersonalJournal &&
+                  coverReady && (
+                    <svg
+                      viewBox="0 0 480 720"
+                      className="absolute inset-0 z-30 h-full w-full"
+                      aria-label={`Cover of ${book.title}`}
+                    >
+                      <defs>
+                        <filter
+                          id="book-ink-filter"
                           x="-160"
                           y="-160"
                           width="800"
                           height="1040"
-                          fill="black"
-                        />
-                        <g filter="url(#book-ink-filter)">
-                          {INK_BLOBS.map((blob, i) => (
-                            <circle
-                              key={i}
-                              cx={blob.cx}
-                              cy={blob.cy}
-                              r="0"
-                              fill="white"
-                              ref={(el) => {
-                                inkCircleRefs.current[i] = el;
-                              }}
-                            />
-                          ))}
-                        </g>
-                      </mask>
-                    </defs>
-                    <image
-                      href={book.coverUrl}
-                      x="0"
-                      y="0"
-                      width="480"
-                      height="720"
-                      preserveAspectRatio="xMidYMid slice"
-                      mask="url(#book-ink-mask)"
-                    />
-                  </svg>
+                          filterUnits="userSpaceOnUse"
+                        >
+                          <feTurbulence
+                            type="fractalNoise"
+                            baseFrequency="0.012"
+                            numOctaves="3"
+                            seed="7"
+                            result="noise"
+                          />
+                          <feDisplacementMap
+                            in="SourceGraphic"
+                            in2="noise"
+                            scale="90"
+                            xChannelSelector="R"
+                            yChannelSelector="G"
+                          />
+                        </filter>
+                        <mask
+                          id="book-ink-mask"
+                          maskUnits="userSpaceOnUse"
+                          x="-160"
+                          y="-160"
+                          width="800"
+                          height="1040"
+                        >
+                          <rect
+                            x="-160"
+                            y="-160"
+                            width="800"
+                            height="1040"
+                            fill="black"
+                          />
+                          <g filter="url(#book-ink-filter)">
+                            {INK_BLOBS.map((blob, i) => (
+                              <circle
+                                key={i}
+                                cx={blob.cx}
+                                cy={blob.cy}
+                                r="0"
+                                fill="white"
+                                ref={(el) => {
+                                  inkCircleRefs.current[i] = el;
+                                }}
+                              />
+                            ))}
+                          </g>
+                        </mask>
+                      </defs>
+                      <image
+                        href={book.coverUrl}
+                        x="0"
+                        y="0"
+                        width="480"
+                        height="720"
+                        preserveAspectRatio="xMidYMid slice"
+                        mask="url(#book-ink-mask)"
+                      />
+                    </svg>
+                  )
                 )}
               </div>
+
+              {editingDetails && editDraft && !book.isPersonalJournal && (
+                <div className="w-full max-w-[320px] space-y-2.5 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3.5">
+                  <input
+                    ref={editCoverFileRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleEditCoverFile(f);
+                      e.target.value = "";
+                    }}
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => editCoverFileRef.current?.click()}
+                      className="lbl box-btn h-8 flex-1 justify-center px-3 text-[10.5px]"
+                    >
+                      <Camera size={13} />
+                      UPLOAD COVER
+                    </button>
+                    {editDraft.coverUrl.trim() && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditDraft({ ...editDraft, coverUrl: "" })
+                        }
+                        className="lbl h-8 border border-[var(--hairline)] px-3 text-[10.5px] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                      >
+                        REMOVE
+                      </button>
+                    )}
+                  </div>
+                  <div>
+                    <label className="lbl block text-[10px] text-[var(--muted)]">
+                      COVER IMAGE URL
+                    </label>
+                    <input
+                      type="text"
+                      value={
+                        editDraft.coverUrl.startsWith("data:image/")
+                          ? ""
+                          : editDraft.coverUrl
+                      }
+                      onChange={(e) =>
+                        setEditDraft({
+                          ...editDraft,
+                          coverUrl: e.target.value
+                        })
+                      }
+                      placeholder={
+                        editDraft.coverUrl.startsWith("data:image/")
+                          ? "Uploaded image ready (paste URL to replace)"
+                          : "https://..."
+                      }
+                      className="mono stationery-input mt-1 h-8 w-full px-2.5 text-[11px]"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
