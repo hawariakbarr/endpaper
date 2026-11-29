@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Book } from "@/types/library";
 
 interface BookSpineProps {
@@ -118,9 +118,23 @@ export function BookCoverGraphic({
 }: BookCoverProps) {
   const [imgLoaded, setImgLoaded] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
-  const canTryImage = Boolean(
-    book.coverUrl && !imgFailed && !book.isPersonalJournal
-  );
+  const imgRef = useRef<HTMLImageElement>(null);
+  const canTryImage = Boolean(book.coverUrl && !imgFailed);
+
+  useEffect(() => {
+    setImgFailed(false);
+    const el = imgRef.current;
+    if (book.coverUrl && el && el.complete) {
+      if (el.naturalWidth > 20 && el.naturalHeight > 20) {
+        setImgLoaded(true);
+      } else {
+        setImgLoaded(false);
+        setImgFailed(true);
+      }
+    } else {
+      setImgLoaded(false);
+    }
+  }, [book.coverUrl]);
 
   return (
     <div
@@ -188,6 +202,7 @@ export function BookCoverGraphic({
       {/* Verified cover photo smoothly fades in ONLY when image loads with valid dimensions (>20px) */}
       {canTryImage && (
         <img
+          ref={imgRef}
           src={book.coverUrl}
           alt={`Cover of ${book.title}`}
           loading="eager"

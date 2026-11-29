@@ -1354,7 +1354,7 @@ export function BookDetailSheet({
           /* Editorial Book Overview & Progress Sheet (inspired by is-she-birthday-again-) */
           <div className="mx-auto grid max-w-5xl gap-10 px-6 py-10 md:grid-cols-[1.15fr_0.85fr] md:items-start">
             <div className="space-y-6">
-              {editingDetails && editDraft && !book.isPersonalJournal ? (
+              {editingDetails && editDraft ? (
                 <form
                   data-testid="edit-book-details-form"
                   onSubmit={(e) => void handleSaveDetails(e)}
@@ -1552,17 +1552,15 @@ export function BookDetailSheet({
                       <span className="lbl text-[var(--cobalt)]">
                         {book.authors.join(", ")}
                       </span>
-                      {!book.isPersonalJournal && (
-                        <button
-                          type="button"
-                          data-testid="edit-book-details-btn"
-                          onClick={startEditingDetails}
-                          className="lbl box-btn h-8 px-3 text-[10.5px]"
-                        >
-                          <PencilSimple size={13} />
-                          EDIT DETAILS
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        data-testid="edit-book-details-btn"
+                        onClick={startEditingDetails}
+                        className="lbl box-btn h-8 px-3 text-[10.5px]"
+                      >
+                        <PencilSimple size={13} />
+                        EDIT DETAILS
+                      </button>
                     </div>
                     <h1 className="serif mt-2 text-4xl leading-[1.03] font-normal tracking-[-0.025em] sm:text-6xl">
                       {book.title}
@@ -1863,7 +1861,6 @@ export function BookDetailSheet({
                   )
                 ) : (
                   book.coverUrl &&
-                  !book.isPersonalJournal &&
                   coverReady && (
                     <svg
                       viewBox="0 0 480 720"
@@ -1939,7 +1936,7 @@ export function BookDetailSheet({
                 )}
               </div>
 
-              {editingDetails && editDraft && !book.isPersonalJournal && (
+              {editingDetails && editDraft && (
                 <div className="w-full max-w-[320px] space-y-2.5 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3.5">
                   <input
                     ref={editCoverFileRef}
