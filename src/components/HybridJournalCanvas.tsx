@@ -1182,7 +1182,7 @@ export function HybridJournalCanvas({
                   onClick={() =>
                     downloadDataUrl(
                       quoteCardPreview.dataUrl,
-                      `ex-libris-quote-${quoteCardPreview.quote.id}.png`
+                      `endpaper-quote-${quoteCardPreview.quote.id}.png`
                     )
                   }
                   className="lbl box-btn box-btn-solid h-8 px-4"

@@ -194,7 +194,7 @@ export function ReadingLogModal({
     );
     downloadDataUrl(
       url,
-      `ex-libris-${BIRTHDAY_CONFIG.recipientName.toLowerCase()}-member-card.png`
+      `endpaper-${BIRTHDAY_CONFIG.recipientName.toLowerCase()}-member-card.png`
     );
   };
 
@@ -204,7 +204,7 @@ export function ReadingLogModal({
       BIRTHDAY_CONFIG.recipientName,
       cardTheme
     );
-    downloadDataUrl(url, `ex-libris-stamp-${stamp.id}.png`);
+    downloadDataUrl(url, `endpaper-stamp-${stamp.id}.png`);
   };
 
   const handleRestoreFile = async (file: File) => {
@@ -249,7 +249,8 @@ export function ReadingLogModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="stationery-card max-h-[90dvh] w-full max-w-2xl overflow-y-auto p-4 sm:p-8">
+      <div className="stationery-card flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-8">
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-[var(--hairline)] pb-4">
           <div>
@@ -771,6 +772,7 @@ export function ReadingLogModal({
             </section>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

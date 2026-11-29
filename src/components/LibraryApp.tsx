@@ -409,6 +409,16 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
     showBirthdayLetter ||
     switcherOpen;
 
+  // Prevent double scrollbars and background scroll bleed while any modal/sheet is open
+  useEffect(() => {
+    if (!modalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [modalOpen]);
+
   return (
     <div
       className={

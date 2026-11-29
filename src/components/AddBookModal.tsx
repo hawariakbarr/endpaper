@@ -619,7 +619,7 @@ export function AddBookModal({
 
         {/* Mode selector tabs */}
         {!draft && (
-          <div className="flex overflow-x-auto border-b border-[var(--hairline)] px-3 pt-2.5 sm:px-6 sm:pt-3">
+          <div className="tabs-scroll flex overflow-x-auto border-b border-[var(--hairline)] px-3 pt-2.5 sm:px-6 sm:pt-3">
             {(
               [
                 { id: "search", shortLabel: "Search", label: "AI & Title Search" },
@@ -672,7 +672,7 @@ export function AddBookModal({
         )}
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6">
           {error && (
             <div
               role="alert"
@@ -1054,7 +1054,7 @@ export function AddBookModal({
                               className={`lbl rounded-full border px-2.5 py-0.5 text-[10px] transition-colors ${
                                 languageFilter === "all"
                                   ? "border-transparent bg-[var(--ink)] text-[var(--sheet)]"
-                                  : "border-[var(--hairline)] bg-[var(--sheet)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                                  : "border-[var(--hairline)] bg-[var(--sheet)] text-[var(--muted)] hover:text-[var(--ink)]"
                               }`}
                             >
                               All
@@ -1068,7 +1068,7 @@ export function AddBookModal({
                                 className={`lbl rounded-full border px-2.5 py-0.5 text-[10px] transition-colors ${
                                   languageFilter === code
                                     ? "border-transparent bg-[var(--ink)] text-[var(--sheet)]"
-                                    : "border-[var(--hairline)] bg-[var(--sheet)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                                    : "border-[var(--hairline)] bg-[var(--sheet)] text-[var(--muted)] hover:text-[var(--ink)]"
                                 }`}
                               >
                                 {languageDisplayName(code) ?? code}
