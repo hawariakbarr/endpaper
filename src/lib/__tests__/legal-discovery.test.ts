@@ -244,3 +244,154 @@ describe("DOAB Open-Access Parsing & SSRF Host Allowlist (Ticket 05)", () => {
     expect(nonStarved.some((c) => c.source === "doab")).toBe(true);
   });
 });
+
+describe("attachEbookMatchesToCandidates anthology & series guard", () => {
+  const makeCandidate = (
+    id: string,
+    title: string,
+    author = "J.K. Rowling"
+  ): BookSearchCandidate => ({
+    id,
+    title,
+    authors: [author],
+    synopsis: "Synopsis",
+    categories: ["Fantasy"],
+    source: "google_books"
+  });
+
+  const makeMatch = (
+    downloadUrl: string,
+    title: string,
+    author = "J.K. Rowling"
+  ): EbookMatch => ({
+    format: "pdf",
+    source: "zlib",
+    label: "Z-Library · pdf · 21.5 MB",
+    downloadUrl,
+    title,
+    authors: [author]
+  });
+
+  it("does not attach multi-book anthology or complete-collection PDFs onto individual volume titles", () => {
+    const volumes = [
+      makeCandidate("hp-2", "Harry Potter and the Chamber of Secrets"),
+      makeCandidate("hp-3", "Harry Potter and the Prisoner of Azkaban"),
+      makeCandidate("hp-4", "Harry Potter and the Goblet of Fire")
+    ];
+    const anthologies = [
+      makeMatch(
+        "zlib:1:aaa",
+        "Harry Potter: The Complete Collection (1-7)"
+      ),
+      makeMatch(
+        "zlib:2:bbb",
+        "Harry Potter Complete Series Books 1-7: Chamber of Secrets, Prisoner of Azkaban, Goblet of Fire"
+      ),
+      makeMatch(
+        "zlib:3:ccc",
+        "Harry Potter and the Sorcerer's Stone / Harry Potter and the Chamber of Secrets / Harry Potter and the Prisoner of Azkaban"
+      ),
+      makeMatch(
+        "zlib:4:ddd",
+        "Harry Potter 7-Book Box Set"
+      )
+    ];
+
+    const result = attachEbookMatchesToCandidates(volumes, anthologies);
+    for (const c of result) {
+      expect(c.ebookMatches || []).toHaveLength(0);
+    }
+  });
+
+  it("does not attach a short series-only ebook title onto a specific single-volume candidate", () => {
+    const volumes = [
+      makeCandidate("hp-3", "Harry Potter and the Prisoner of Azkaban"),
+      makeCandidate("hp-4", "Harry Potter and the Goblet of Fire")
+    ];
+    const seriesOnly = [makeMatch("zlib:10:eee", "Harry Potter")];
+
+    const result = attachEbookMatchesToCandidates(volumes, seriesOnly);
+    for (const c of result) {
+      expect(c.ebookMatches || []).toHaveLength(0);
+    }
+  });
+
+  it("preserves legitimate single-book matches with subtitles, series tags, or edition qualifiers", () => {
+    const candidates = [
+      makeCandidate("verity", "Verity", "Colleen Hoover"),
+      makeCandidate("pride", "Pride and Prejudice", "Jane Austen"),
+      makeCandidate(
+        "atomic",
+        "Atomic Habits: An Easy & Proven Way to Build Good Habits & Break Bad Ones",
+        "James Clear"
+      ),
+      makeCandidate(
+        "hp-2",
+        "Harry Potter and the Chamber of Secrets",
+        "J.K. Rowling"
+      )
+    ];
+    const matches = [
+      makeMatch("libgen:a", "Verity: A Thriller", "Colleen Hoover"),
+      makeMatch(
+        "gutendex:b",
+        "Pride and Prejudice (Penguin Classics)",
+        "Jane Austen"
+      ),
+      makeMatch("libgen:c", "Atomic Habits", "James Clear"),
+      makeMatch(
+        "zlib:d",
+        "Harry Potter and the Chamber of Secrets (Harry Potter, Book 2)",
+        "J.K. Rowling"
+      )
+    ];
+
+    const result = attachEbookMatchesToCandidates(candidates, matches);
+    expect(result.find((c) => c.id === "verity")?.ebookMatches?.map((m) => m.downloadUrl)).toEqual([
+      "libgen:a"
+    ]);
+    expect(result.find((c) => c.id === "pride")?.ebookMatches?.map((m) => m.downloadUrl)).toEqual([
+      "gutendex:b"
+    ]);
+    expect(result.find((c) => c.id === "atomic")?.ebookMatches?.map((m) => m.downloadUrl)).toEqual([
+      "libgen:c"
+    ]);
+    expect(result.find((c) => c.id === "hp-2")?.ebookMatches?.map((m) => m.downloadUrl)).toEqual([
+      "zlib:d"
+    ]);
+  });
+
+  it("allows anthology candidates to match anthology ebooks while rejecting single volumes", () => {
+    const anthologyCandidate = [
+      makeCandidate(
+        "hp-box",
+        "Harry Potter: The Complete Collection (1-7)"
+      )
+    ];
+    const matches = [
+      makeMatch("zlib:single", "Harry Potter and the Chamber of Secrets"),
+      makeMatch("zlib:box", "Harry Potter: The Complete Collection (Books 1-7)")
+    ];
+
+    const result = attachEbookMatchesToCandidates(anthologyCandidate, matches);
+    expect(result[0].ebookMatches?.map((m) => m.downloadUrl)).toEqual([
+      "zlib:box"
+    ]);
+  });
+
+  it("ranks exact title matches ahead of looser prefix matches before truncating to 3", () => {
+    const candidate = [
+      makeCandidate("pride", "Pride and Prejudice", "Jane Austen")
+    ];
+    const matches = [
+      makeMatch("zlib:1", "Pride and Prejudice Illustrated Edition", "Jane Austen"),
+      makeMatch("zlib:2", "Pride and Prejudice Annotated", "Jane Austen"),
+      makeMatch("zlib:3", "Pride and Prejudice Collector Edition", "Jane Austen"),
+      makeMatch("libgen:exact", "Pride and Prejudice", "Jane Austen")
+    ];
+
+    const result = attachEbookMatchesToCandidates(candidate, matches);
+    expect(result[0].ebookMatches).toHaveLength(3);
+    expect(result[0].ebookMatches?.[0].downloadUrl).toBe("libgen:exact");
+  });
+});

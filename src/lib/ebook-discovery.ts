@@ -642,6 +642,72 @@ export function promoteUnmatchedLegalMatches(
   ].slice(0, maxTotal);
 }
 
+const ANTHOLOGY_TITLE_PATTERNS: RegExp[] = [
+  /\bcomplete\s+(?:collection|series|trilogy|saga|set|works|novels|books)\b/i,
+  /\b(?:box(?:ed)?\s*set|omnibus|anthology|compendium|bundle)\b/i,
+  /\ball\s+\d+\s+books?\b/i,
+  /\b\d+\s*[-\s]?\s*book\s+(?:set|collection|bundle|series|box)\b/i,
+  /\b(?:books?|vols?\.?|volumes?)\s*\d+\s*(?:-|–|—|to|&|\+)\s*\d+\b/i,
+  /\(\s*1\s*(?:-|–|—|to)\s*(?:[2-9]|1\d|20)\s*\)/i
+];
+
+function isAnthologyOrCollectionTitle(rawTitle: string): boolean {
+  return ANTHOLOGY_TITLE_PATTERNS.some((re) => re.test(rawTitle));
+}
+
+function extractBaseTitle(rawTitle: string): string {
+  const withoutParens = rawTitle
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\[[^\]]*\]/g, " ");
+  const beforeSubtitle = withoutParens.split(/\s*(?::|—|–|\s-\s)\s*/)[0] || withoutParens;
+  return normalizeMatchKey(beforeSubtitle);
+}
+
+function scoreTitleMatch(
+  rawCandidateTitle: string,
+  rawMatchTitle: string
+): number {
+  const cTitle = normalizeMatchKey(rawCandidateTitle);
+  const mTitle = normalizeMatchKey(rawMatchTitle);
+  if (!cTitle || !mTitle) return 0;
+
+  if (
+    isAnthologyOrCollectionTitle(rawCandidateTitle) !==
+    isAnthologyOrCollectionTitle(rawMatchTitle)
+  ) {
+    return 0;
+  }
+
+  if (mTitle === cTitle) return 100;
+
+  const cBase = extractBaseTitle(rawCandidateTitle);
+  const mBase = extractBaseTitle(rawMatchTitle);
+  if (cBase.length >= 3 && mBase === cBase) return 90;
+
+  const cTokens = cTitle.split(" ");
+  const mTokens = mTitle.split(" ");
+  const cBaseTokens = cBase ? cBase.split(" ") : [];
+  const mBaseTokens = mBase ? mBase.split(" ") : [];
+
+  if (
+    cBase.length >= 5 &&
+    mTitle.startsWith(`${cBase} `) &&
+    mTokens.length - cBaseTokens.length <= 4
+  ) {
+    return 75;
+  }
+
+  if (
+    mBase.length >= 5 &&
+    cTitle.startsWith(`${mBase} `) &&
+    mBaseTokens.length / cTokens.length >= 0.75
+  ) {
+    return 70;
+  }
+
+  return 0;
+}
+
 /**
  * Matches discovered legal open-access / Personal OPDS ebook links onto
  * search candidates by normalized title (and author overlap when available).
@@ -653,20 +719,18 @@ export function attachEbookMatchesToCandidates(
   if (discovered.length === 0) return candidates;
 
   return candidates.map((candidate) => {
-    const cTitle = normalizeMatchKey(candidate.title);
     const cAuthor = normalizeMatchKey(candidate.authors[0] || "");
     const existing = candidate.ebookMatches ? [...candidate.ebookMatches] : [];
     const seenUrls = new Set(existing.map((m) => m.downloadUrl));
+    const scoredNew: Array<{ match: EbookMatch; score: number; order: number }> = [];
 
-    for (const match of discovered) {
+    for (let i = 0; i < discovered.length; i++) {
+      const match = discovered[i];
       if (seenUrls.has(match.downloadUrl)) continue;
-      const mTitle = normalizeMatchKey(match.title || "");
-      if (!mTitle) continue;
-      const titleHit =
-        mTitle === cTitle ||
-        (cTitle.length >= 5 && mTitle.includes(cTitle)) ||
-        (mTitle.length >= 5 && cTitle.includes(mTitle));
-      if (!titleHit) continue;
+      if (!match.title) continue;
+
+      const score = scoreTitleMatch(candidate.title, match.title);
+      if (score === 0) continue;
 
       const mAuthor = normalizeMatchKey(match.authors?.[0] || "");
       const authorCompatible =
@@ -677,12 +741,15 @@ export function attachEbookMatchesToCandidates(
         cAuthor.includes(mAuthor.split(" ").pop() || "");
       if (!authorCompatible) continue;
 
-      existing.push(match);
+      scoredNew.push({ match, score, order: i });
       seenUrls.add(match.downloadUrl);
     }
 
-    return existing.length > 0
-      ? { ...candidate, ebookMatches: existing.slice(0, 3) }
+    scoredNew.sort((a, b) => b.score - a.score || a.order - b.order);
+    const combined = [...existing, ...scoredNew.map((entry) => entry.match)];
+
+    return combined.length > 0
+      ? { ...candidate, ebookMatches: combined.slice(0, 3) }
       : candidate;
   });
 }
