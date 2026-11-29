@@ -88,6 +88,8 @@ export interface EbookMatch {
   isbn?: string;
   categories?: string[];
   coverUrl?: string;
+  /** ISO 639-1 code when the source provides it (e.g. "en", "de"). */
+  language?: string;
 }
 
 export type PaperStyle = "plain" | "dots" | "ruled";
