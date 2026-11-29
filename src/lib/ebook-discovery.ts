@@ -35,6 +35,21 @@ function decodeXmlEntities(raw: string): string {
     .replace(/&apos;/g, "'");
 }
 
+function decodeHtmlEntities(raw: string): string {
+  return decodeXmlEntities(raw)
+    .replace(/&nbsp;/g, " ")
+    .replace(/&ndash;/g, "-")
+    .replace(/&mdash;/g, "-")
+    .replace(/&lsquo;|&rsquo;/g, "'")
+    .replace(/&ldquo;|&rdquo;/g, '"')
+    .replace(/&#(\d+);/g, (_m, dec: string) =>
+      String.fromCodePoint(Number(dec))
+    )
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex: string) =>
+      String.fromCodePoint(parseInt(hex, 16))
+    );
+}
+
 function resolveHref(href: string, baseUrl: string): string | null {
   try {
     return new URL(decodeXmlEntities(href.trim()), baseUrl).toString();
@@ -217,6 +232,83 @@ export async function searchGutendex(
   }
 }
 
+/**
+ * Pure parser for Standard Ebooks public /ebooks?query=... Schema.org HTML catalog pages.
+ * Builds direct ?source=download EPUB URLs that stream real EPUB archives anonymously.
+ */
+export function parseStandardEbooksCatalogHtml(html: string): EbookMatch[] {
+  const matches: EbookMatch[] = [];
+  const seen = new Set<string>();
+  const itemRegex =
+    /<li\b[^>]*\btypeof=["']schema:Book["'][^>]*>([\s\S]*?)<\/li>/gi;
+  let itemMatch: RegExpExecArray | null;
+
+  while ((itemMatch = itemRegex.exec(html)) !== null) {
+    const fullItem = itemMatch[0];
+    const inner = itemMatch[1];
+    const aboutMatch = /\babout=["']\/ebooks\/([^"'?#]+)["']/i.exec(fullItem);
+    if (!aboutMatch) continue;
+    const segments = aboutMatch[1]
+      .split("/")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (
+      segments.length < 2 ||
+      !segments.every((s) => /^[a-z0-9_-]+$/i.test(s))
+    ) {
+      continue;
+    }
+    const ebookPath = segments.join("/");
+    if (seen.has(ebookPath)) continue;
+
+    const titleMatch =
+      /<a\b[^>]*href=["']\/ebooks\/[^"']+["'][^>]*>\s*<span\b[^>]*property=["']schema:name["'][^>]*>([\s\S]*?)<\/span>/i.exec(
+        inner
+      );
+    const title = titleMatch
+      ? decodeHtmlEntities(titleMatch[1].replace(/<[^>]+>/g, "")).trim()
+      : "";
+    if (!title) continue;
+
+    const authors: string[] = [];
+    const authorBlockRegex =
+      /<p\b[^>]*property=["']schema:author["'][^>]*>([\s\S]*?)<\/p>/gi;
+    let abMatch: RegExpExecArray | null;
+    while ((abMatch = authorBlockRegex.exec(inner)) !== null) {
+      const nameRegex =
+        /<span\b[^>]*property=["']schema:name["'][^>]*>([\s\S]*?)<\/span>/gi;
+      let nMatch: RegExpExecArray | null;
+      while ((nMatch = nameRegex.exec(abMatch[1])) !== null) {
+        const cleaned = normalizeAuthorName(
+          decodeHtmlEntities(nMatch[1].replace(/<[^>]+>/g, ""))
+        );
+        if (cleaned) authors.push(cleaned);
+      }
+    }
+
+    const imgMatch =
+      /<img\b[^>]*src=["'](\/images\/covers\/[^"']+)["']/i.exec(inner);
+    const coverUrl = imgMatch
+      ? `https://standardebooks.org${decodeXmlEntities(imgMatch[1])}`
+      : undefined;
+
+    const fileStem = segments.join("_");
+    const downloadUrl = `https://standardebooks.org/ebooks/${ebookPath}/downloads/${fileStem}.epub?source=download`;
+    seen.add(ebookPath);
+    matches.push({
+      format: "epub",
+      source: "standard_ebooks",
+      label: "Free EPUB · Standard Ebooks (EPUB)",
+      downloadUrl,
+      title,
+      authors,
+      ...(coverUrl ? { coverUrl } : {})
+    });
+  }
+
+  return matches;
+}
+
 export async function searchStandardEbooks(
   query: string,
   timeoutMs = 2400
@@ -225,21 +317,36 @@ export async function searchStandardEbooks(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const url = `https://standardebooks.org/feeds/opds/all?query=${encodeURIComponent(query.trim())}`;
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        Accept: "application/atom+xml, application/opds+json, text/xml"
+    const encoded = encodeURIComponent(query.trim());
+    const creds = (process.env.SE_OPDS_CREDENTIALS || "").trim();
+    if (creds) {
+      const opdsUrl = `https://standardebooks.org/feeds/opds/all?query=${encoded}`;
+      const opdsRes = await fetch(opdsUrl, {
+        signal: controller.signal,
+        headers: {
+          Accept: "application/atom+xml, application/opds+json, text/xml",
+          Authorization: `Basic ${Buffer.from(creds).toString("base64")}`
+        }
+      });
+      if (opdsRes.ok) {
+        const text = await opdsRes.text();
+        return parseOpdsFeed(
+          text,
+          opdsUrl,
+          "standard_ebooks",
+          "Free EPUB · Standard Ebooks"
+        ).slice(0, 4);
       }
+    }
+
+    const catalogUrl = `https://standardebooks.org/ebooks?query=${encoded}`;
+    const htmlRes = await fetch(catalogUrl, {
+      signal: controller.signal,
+      headers: { Accept: "text/html,application/xhtml+xml" }
     });
-    if (!res.ok) return [];
-    const text = await res.text();
-    return parseOpdsFeed(
-      text,
-      url,
-      "standard_ebooks",
-      "Free EPUB · Standard Ebooks"
-    ).slice(0, 4);
+    if (!htmlRes.ok) return [];
+    const html = await htmlRes.text();
+    return parseStandardEbooksCatalogHtml(html).slice(0, 4);
   } catch {
     return [];
   } finally {

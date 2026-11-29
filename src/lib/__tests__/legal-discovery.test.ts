@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   attachEbookMatchesToCandidates,
   parseDoabPayload,
+  parseStandardEbooksCatalogHtml,
   promoteUnmatchedLegalMatches,
-  searchDoab
+  searchDoab,
+  searchStandardEbooks
 } from "@/lib/ebook-discovery";
 import { isApprovedRemoteEbookUrl } from "@/lib/ebook-storage";
 import type { BookSearchCandidate, EbookMatch } from "@/types/library";
@@ -410,5 +412,106 @@ describe("searchDoab short-circuit while upstream blocks server bitstream downlo
     globalThis.fetch = spy;
     expect(await searchDoab("climate policy", 2500)).toEqual([]);
     expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe("Standard Ebooks OPDS auth and public catalog fallback", () => {
+  const originalFetch = globalThis.fetch;
+  const originalCreds = process.env.SE_OPDS_CREDENTIALS;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    if (originalCreds === undefined) {
+      delete process.env.SE_OPDS_CREDENTIALS;
+    } else {
+      process.env.SE_OPDS_CREDENTIALS = originalCreds;
+    }
+    vi.restoreAllMocks();
+  });
+
+  const SE_FEED_XML = `<?xml version="1.0"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<entry>
+<title>Wuthering Heights</title>
+<link href="https://standardebooks.org/ebooks/emily-bronte/wuthering-heights" rel="alternate" type="text/html"/>
+<link href="https://standardebooks.org/ebooks/emily-bronte/wuthering-heights/downloads/emily-bronte_wuthering-heights.epub?source=feed" type="application/epub+zip"/>
+<author><name>Emily Brontë</name></author>
+<updated>2024-01-01T00:00:00Z</updated>
+</entry>
+</feed>`;
+
+  const SE_CATALOG_HTML = `<!doctype html>
+<html><body><ol class="ebooks-list">
+  <li typeof="schema:Book" about="/ebooks/emily-bronte/wuthering-heights">
+    <a href="/ebooks/emily-bronte/wuthering-heights" property="schema:url">
+      <img src="/images/covers/emily-bronte_wuthering-heights/hash/cover@2x.jpg" alt=""/>
+    </a>
+    <p><a href="/ebooks/emily-bronte/wuthering-heights" property="schema:url"><span property="schema:name">Wuthering Heights</span></a></p>
+    <p class="author" property="schema:author"><a href="/ebooks/emily-bronte"><span property="schema:name">Emily Bront&#235;</span></a></p>
+  </li>
+  <li typeof="schema:Book" about="/ebooks/fyodor-dostoevsky/crime-and-punishment/constance-garnett">
+    <p><a href="/ebooks/fyodor-dostoevsky/crime-and-punishment/constance-garnett" property="schema:url"><span property="schema:name">Crime and Punishment</span></a></p>
+    <p class="author" property="schema:author"><a href="/ebooks/fyodor-dostoevsky"><span property="schema:name">Fyodor Dostoevsky</span></a></p>
+  </li>
+</ol></body></html>`;
+
+  it("parses public catalog Schema.org HTML into allowlisted ?source=download EPUB matches", () => {
+    const matches = parseStandardEbooksCatalogHtml(SE_CATALOG_HTML);
+    expect(matches).toHaveLength(2);
+    expect(matches[0]).toMatchObject({
+      format: "epub",
+      source: "standard_ebooks",
+      title: "Wuthering Heights",
+      authors: ["Emily Brontë"],
+      downloadUrl:
+        "https://standardebooks.org/ebooks/emily-bronte/wuthering-heights/downloads/emily-bronte_wuthering-heights.epub?source=download",
+      coverUrl:
+        "https://standardebooks.org/images/covers/emily-bronte_wuthering-heights/hash/cover@2x.jpg"
+    });
+    expect(matches[1].downloadUrl).toBe(
+      "https://standardebooks.org/ebooks/fyodor-dostoevsky/crime-and-punishment/constance-garnett/downloads/fyodor-dostoevsky_crime-and-punishment_constance-garnett.epub?source=download"
+    );
+    expect(isApprovedRemoteEbookUrl(matches[0].downloadUrl)).toBe(true);
+    expect(isApprovedRemoteEbookUrl(matches[1].downloadUrl)).toBe(true);
+  });
+
+  it("sends Basic Auth to OPDS feed when SE_OPDS_CREDENTIALS is set", async () => {
+    process.env.SE_OPDS_CREDENTIALS = "user:pass";
+    const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+    globalThis.fetch = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({
+          url: String(input),
+          headers: (init?.headers ?? {}) as Record<string, string>
+        });
+        return new Response(SE_FEED_XML, { status: 200 });
+      }
+    );
+    const matches = await searchStandardEbooks("wuthering", 2400);
+    expect(calls[0].url).toContain("/feeds/opds/all?query=wuthering");
+    const auth = calls[0].headers.Authorization ?? calls[0].headers.authorization;
+    expect(auth).toBe(`Basic ${Buffer.from("user:pass").toString("base64")}`);
+    expect(matches).toHaveLength(1);
+    expect(matches[0].source).toBe("standard_ebooks");
+  });
+
+  it("falls back to anonymous public /ebooks?query= catalog with no Authorization header when SE_OPDS_CREDENTIALS is unset", async () => {
+    delete process.env.SE_OPDS_CREDENTIALS;
+    const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+    globalThis.fetch = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({
+          url: String(input),
+          headers: (init?.headers ?? {}) as Record<string, string>
+        });
+        return new Response(SE_CATALOG_HTML, { status: 200 });
+      }
+    );
+    const matches = await searchStandardEbooks("wuthering", 2400);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("https://standardebooks.org/ebooks?query=wuthering");
+    expect(calls[0].headers.Authorization).toBeUndefined();
+    expect(matches).toHaveLength(2);
+    expect(matches[0].downloadUrl).toContain("?source=download");
   });
 });
