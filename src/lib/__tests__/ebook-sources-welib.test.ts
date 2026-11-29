@@ -1,9 +1,12 @@
+import zlib from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   WeLibCookieExpiredError,
   WeLibDownloadError,
   WeLibInvalidRefError,
+  WeLibRateLimitError,
   type WelibProgressEvent,
+  parseFlaskSessionFlashes,
   parseWelibDownloadToken,
   parseWelibSearchHtml,
   parseWelibSlowDownloadPage,
@@ -364,6 +367,56 @@ describe("WeLib client", () => {
       ).rejects.toThrow(WeLibDownloadError);
       expect(sleeps).toEqual([60_000, 60_000]);
       expect(md5Calls).toBe(3);
+    });
+
+    it("parses Flask compressed session _flashes and fails fast with WeLibRateLimitError (0 sleeps) on hourly limit 302", async () => {
+      const flashPayload = JSON.stringify({
+        _flashes: [
+          {
+            " t": [
+              "warning",
+              "⚠️ Free accounts can download up to 1 file per hour to keep things running smoothly for everyone. Please wait until your next hour begins before downloading again, or <a href=\"/donate\">become a member</a> for instant access anytime."
+            ]
+          }
+        ]
+      });
+      const compressed = zlib.deflateSync(Buffer.from(flashPayload, "utf8"));
+      const flaskCookie = `.${compressed.toString("base64url")}.awsqfA.fake-sig`;
+
+      const parsedFlashes = parseFlaskSessionFlashes(flaskCookie);
+      expect(parsedFlashes).toHaveLength(1);
+      expect(parsedFlashes[0]).toContain("Free accounts can download up to 1 file per hour");
+      expect(parsedFlashes[0]).not.toContain("<a ");
+
+      const sleeps: number[] = [];
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/md5/86aa9e675263d9b2a9400d56ae0565a9")) {
+          return new Response(
+            `<script>document.cookie = 'download_token=TOK123456789;path=/';</script>`,
+            { status: 200 }
+          );
+        }
+        return new Response(null, {
+          status: 302,
+          headers: {
+            location: "/md5/86aa9e675263d9b2a9400d56ae0565a9",
+            "set-cookie": `session=${flaskCookie}; Path=/; HttpOnly`
+          }
+        });
+      });
+      globalThis.fetch = fetchMock as typeof fetch;
+
+      await expect(
+        resolveWelibBuffer("86aa9e675263d9b2a9400d56ae0565a9", {
+          sleepFn: async (ms) => {
+            sleeps.push(ms);
+          }
+        })
+      ).rejects.toThrow(WeLibRateLimitError);
+
+      expect(sleeps).toEqual([]);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
   });
 });

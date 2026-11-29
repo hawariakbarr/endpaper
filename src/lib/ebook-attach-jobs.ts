@@ -12,6 +12,7 @@ import {
   WeLibCookieExpiredError,
   WeLibDownloadError,
   WeLibInvalidRefError,
+  WeLibRateLimitError,
   parseWelibSourceRef,
   resolveWelibBuffer
 } from "@/lib/ebook-sources/welib";
@@ -74,7 +75,7 @@ export function sanitizeAttachFileName(
 }
 
 export function mapAttachError(err: unknown): { message: string; status: number } {
-  if (err instanceof ZlibQuotaError) {
+  if (err instanceof ZlibQuotaError || err instanceof WeLibRateLimitError) {
     return { message: err.message, status: 429 };
   }
   if (err instanceof ZlibAuthError || err instanceof ZlibDownloadError) {

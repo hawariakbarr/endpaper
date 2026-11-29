@@ -1,4 +1,5 @@
 import path from "node:path";
+import zlib from "node:zlib";
 import {
   MAX_EBOOK_BYTES,
   isBlockedMetadataHost
@@ -31,6 +32,13 @@ export class WeLibDownloadError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "WeLibDownloadError";
+  }
+}
+
+export class WeLibRateLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WeLibRateLimitError";
   }
 }
 
@@ -367,6 +375,53 @@ export function parseWelibDownloadToken(html: string): string | null {
   return token ? token : null;
 }
 
+/**
+ * Decodes public Flask `_flashes` alerts from a `session` cookie payload
+ * (leading `.` indicates zlib-compressed base64url JSON). Returns clean
+ * plain-text alert messages, or [] if absent or unreadable.
+ */
+export function parseFlaskSessionFlashes(
+  sessionCookieValue: string | undefined
+): string[] {
+  if (!sessionCookieValue) return [];
+  try {
+    const compressed = sessionCookieValue.startsWith(".");
+    const payloadPart = (
+      compressed ? sessionCookieValue.slice(1) : sessionCookieValue
+    ).split(".")[0];
+    if (!payloadPart) return [];
+    const buf = Buffer.from(payloadPart, "base64url");
+    const jsonText = compressed
+      ? zlib.inflateSync(buf).toString("utf8")
+      : buf.toString("utf8");
+    const parsed = JSON.parse(jsonText) as { _flashes?: unknown };
+    if (!Array.isArray(parsed._flashes)) return [];
+
+    const messages: string[] = [];
+    for (const entry of parsed._flashes) {
+      let tuple: unknown[] | null = null;
+      if (Array.isArray(entry)) {
+        tuple = entry;
+      } else if (entry && typeof entry === "object") {
+        const tagged = (entry as Record<string, unknown>)[" t"];
+        if (Array.isArray(tagged)) tuple = tagged;
+      }
+      if (!tuple) continue;
+      const rawMsg =
+        typeof tuple[1] === "string"
+          ? tuple[1]
+          : typeof tuple[0] === "string"
+            ? tuple[0]
+            : "";
+      const clean = stripTags(rawMsg).replace(/^[^\p{L}\p{N}]+/u, "").trim();
+      if (clean) messages.push(clean);
+    }
+    return messages;
+  } catch {
+    return [];
+  }
+}
+
 export function parseWelibSlowDownloadPage(
   html: string
 ): WelibSlowDownloadParseResult {
@@ -555,6 +610,16 @@ export async function resolveWelibBuffer(
         );
       }
       if (loc.includes("/md5/")) {
+        const flashes = parseFlaskSessionFlashes(jar.get("session"));
+        const rateLimitFlash = flashes.find((m) =>
+          /per hour|limit|quota|wait until|too many/i.test(m)
+        );
+        if (rateLimitFlash) {
+          throw new WeLibRateLimitError(`WeLib rate limit: ${rateLimitFlash}`);
+        }
+        if (flashes.length > 0) {
+          throw new WeLibDownloadError(`WeLib rejected download: ${flashes[0]}`);
+        }
         if (attempt < 2) {
           await sleep(MD5_RETRY_SLEEP_MS);
           await refreshWelibDownloadToken(md5, jar, opts.onProgress);

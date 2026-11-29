@@ -6,7 +6,10 @@ import {
   startRemoteAttachJob
 } from "@/lib/ebook-attach-jobs";
 import { saveEbookFile } from "@/lib/ebook-storage";
-import { WeLibCookieExpiredError } from "@/lib/ebook-sources/welib";
+import {
+  WeLibCookieExpiredError,
+  WeLibRateLimitError
+} from "@/lib/ebook-sources/welib";
 import {
   ZlibDownloadError,
   ZlibInvalidRefError,
@@ -262,6 +265,14 @@ describe("Async Ebook Attach Jobs Seam", () => {
     expect(mapAttachError(new ZlibDownloadError("CDN timeout"))).toEqual({
       message: "CDN timeout",
       status: 502
+    });
+    expect(
+      mapAttachError(
+        new WeLibRateLimitError("Free accounts can download up to 1 file per hour.")
+      )
+    ).toEqual({
+      message: "Free accounts can download up to 1 file per hour.",
+      status: 429
     });
 
     const badBytesJob = startRemoteAttachJob({
