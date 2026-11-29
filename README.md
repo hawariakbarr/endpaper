@@ -52,3 +52,11 @@ Optional server-side connectors for personal accounts (credentials stay in gitig
 3. **Expiry signals**:
    - WeLib chips disappear from search (or attaching returns HTTP 503 asking to re-export `WELIB_COOKIE`): re-solve hCaptcha in your browser and paste the fresh `Cookie:` header.
    - Z-Library `"Please login"`: the client refreshes `.data/zlib-session.json` automatically once; only fails if `ZLIB_PASSWORD` changed or daily quota (HTTP 429) is exhausted.
+
+### Attaching ebooks from LibGen (`libgen.li`)
+
+Works anonymously out of the box with no credentials, captcha, or account setup. Search results show `LibGen · epub · <size>` or `LibGen · pdf · <size>` chips; clicking one queues a background attach job that mints a fresh download key per request.
+
+1. Optional domain override: set `LIBGEN_DOMAIN` in `.env.local` (defaults to `https://libgen.li`).
+2. Optional proxy for cloud VPS hosts: LibGen+ blocks many datacenter IP ranges with HTTP `503`. Set `LIBGEN_PROXY_URL` (for example `socks5h://127.0.0.1:9050` using local Tor SOCKS5) to route only LibGen traffic through the proxy while keeping all other sources direct.
+3. Transient upstream errors: if the LibGen download page temporarily hits an upstream database connection spike, the attach job fails with HTTP `502`; retrying usually succeeds.
