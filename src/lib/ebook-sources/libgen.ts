@@ -3,6 +3,7 @@ import https from "node:https";
 import { SocksProxyAgent } from "socks-proxy-agent";
 import type { EbookFormat, EbookMatch } from "@/types/library";
 import { isBlockedMetadataHost } from "@/lib/ebook-storage";
+import { normalizeToIsoLanguage } from "@/lib/language";
 
 const DEFAULT_LIBGEN_DOMAIN = "https://libgen.li";
 const DEFAULT_SEARCH_TIMEOUT_MS = 4_000;
@@ -489,6 +490,10 @@ export function parseLibgenSearchHtml(html: string): EbookMatch[] {
 
     const authorCell = cells[1];
     const author = authorCell ? stripTags(authorCell) : undefined;
+    const languageCell = cells[4];
+    const language = normalizeToIsoLanguage(
+      languageCell ? stripTags(languageCell) : undefined
+    );
 
     const yearMatch = /<nobr>\s*(\d{4})\s*<\/nobr>/i.exec(row);
     const year = yearMatch ? Number(yearMatch[1]) : undefined;
@@ -505,7 +510,8 @@ export function parseLibgenSearchHtml(html: string): EbookMatch[] {
       downloadUrl: `libgen:${md5}`,
       ...(title ? { title } : {}),
       ...(author ? { authors: [author] } : {}),
-      ...(year ? { publishedYear: year } : {})
+      ...(year ? { publishedYear: year } : {}),
+      ...(language ? { language } : {})
     });
   }
   return matches;

@@ -152,6 +152,7 @@ describe("WeLib client", () => {
         title: "Grokking Continuous Delivery",
         authors: ["Christie Wilson"],
         publishedYear: 2022,
+        language: "en",
         coverUrl:
           "https://img.y-cdn-y.com/covers/proxy?url=https%3A%2F%2Fs3proxy.cdn-zlib.sk%2Fcover1.jpg&md5=0a3ab92283342e3eb5838b707f6cca2b&key=abc"
       });
@@ -163,9 +164,24 @@ describe("WeLib client", () => {
         title: "Grokking Continuous Delivery",
         authors: ["Christie Wilson"],
         publishedYear: 2022,
+        language: "en",
         coverUrl:
           "https://img.y-cdn-y.com/covers/proxy?url=https%3A%2F%2Fs3proxy.cdn-zlib.sk%2Fcover2.jpg&md5=89548d15c6d8800354759e8ec63c1da0&key=def"
       });
+    });
+  });
+
+  describe("parseWelibSearchHtml language token", () => {
+    it("normalizes slashed language names like Persian/Farsi and omits language when absent", () => {
+      const html = `
+<div class="book-card"><a href="/md5/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"><h2>Farsi Book</h2></a>
+  <div class="overflow-x-auto"><span>epub</span><span>· Persian/Farsi</span><span>· 2019</span><span>· 1.1 MB</span></div></div>
+<div class="book-card"><a href="/md5/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"><h2>Untagged Book</h2></a>
+  <div class="overflow-x-auto"><span>epub</span><span>· 2019</span><span>· 1.1 MB</span></div></div>`;
+      const matches = parseWelibSearchHtml(html);
+      expect(matches).toHaveLength(2);
+      expect(matches[0].language).toBe("fa");
+      expect(matches[1].language).toBeUndefined();
     });
   });
 

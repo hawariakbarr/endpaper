@@ -47,10 +47,12 @@ describe("LibGen libgen.li client", () => {
         downloadUrl: "libgen:17ba04c1dd9cde1eb29d31d88e8696d8",
         title: "Verity",
         authors: ["Colleen Hoover"],
-        publishedYear: 2018
+        publishedYear: 2018,
+        language: "en"
       });
       expect(matches[1].format).toBe("pdf");
       expect(matches[1].downloadUrl).toBe("libgen:046611ec10d8b8c434e54ffabcd746dd");
+      expect(matches[1].language).toBe("en");
     });
 
     it("dedupes rows sharing the same md5 and tolerates malformed rows", () => {

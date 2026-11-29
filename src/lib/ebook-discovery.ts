@@ -10,11 +10,13 @@ import {
 import { searchZlib } from "@/lib/ebook-sources/zlib";
 import { searchWelib } from "@/lib/ebook-sources/welib";
 import { searchLibgen } from "@/lib/ebook-sources/libgen";
+import { normalizeToIsoLanguage } from "@/lib/language";
 
 interface GutendexBook {
   id: number;
   title?: string;
   authors?: Array<{ name?: string }>;
+  languages?: string[];
   formats?: Record<string, string>;
 }
 
@@ -197,13 +199,18 @@ export function parseGutendexPayload(data: {
       .map((a) => normalizeAuthorName(a.name || ""))
       .filter(Boolean);
 
+    const language = book.languages?.length
+      ? normalizeToIsoLanguage(book.languages[0])
+      : undefined;
+
     matches.push({
       format: "epub",
       source: "gutendex",
       label: "Free EPUB · Project Gutenberg",
       downloadUrl: epubUrl.replace(/^http:\/\//i, "https://"),
       title: book.title?.trim(),
-      authors
+      authors,
+      ...(language ? { language } : {})
     });
   }
 
@@ -505,6 +512,7 @@ export function parseDoabPayload(payload: unknown): EbookMatch[] {
       .slice(0, 3);
 
     const yearRaw = getMetaValues("dc.date.issued", "dc.date")[0];
+    const language = normalizeToIsoLanguage(getMetaValues("dc.language")[0]);
     const yearMatch = yearRaw?.match(/\b(1\d{3}|20\d{2})\b/);
     const publishedYear = yearMatch ? Number(yearMatch[1]) : undefined;
 
@@ -574,6 +582,7 @@ export function parseDoabPayload(payload: unknown): EbookMatch[] {
       authors: authors.length ? authors : ["Unknown Author"],
       ...(synopsis ? { synopsis } : {}),
       ...(publishedYear ? { publishedYear } : {}),
+      ...(language ? { language } : {}),
       ...(isbnRaw ? { isbn: isbnRaw } : {}),
       ...(categories.length > 0 ? { categories } : {})
     });

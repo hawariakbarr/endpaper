@@ -5,6 +5,7 @@ import {
   isBlockedMetadataHost
 } from "@/lib/ebook-storage";
 import type { EbookFormat, EbookMatch } from "@/types/library";
+import { normalizeToIsoLanguage } from "@/lib/language";
 
 const WELIB_BASE = "https://welib.gl";
 const BROWSER_UA =
@@ -275,6 +276,14 @@ export function parseWelibSearchHtml(html: string): EbookMatch[] {
     );
     const yearToken = tokens.find((t) => /^(1\d{3}|20\d{2})$/.test(t));
     const publishedYear = yearToken ? Number(yearToken) : undefined;
+    const languageToken = tokens.find(
+      (t) =>
+        !/^(epub|pdf|mobi|azw3|fb2|djvu)$/i.test(t) &&
+        !/^\d+(?:\.\d+)?\s*(?:KB|MB|GB|B)$/i.test(t) &&
+        !/^(1\d{3}|20\d{2})$/.test(t) &&
+        /^[A-Za-z][A-Za-z /-]{1,30}$/.test(t)
+    );
+    const language = normalizeToIsoLanguage(languageToken);
 
     const h2Match = /<h2[^>]*>([\s\S]*?)<\/h2>/i.exec(card);
     const dataTitleMatch = /data-title=["']([^"']+)["']/i.exec(card);
@@ -314,6 +323,7 @@ export function parseWelibSearchHtml(html: string): EbookMatch[] {
       title,
       authors,
       ...(publishedYear ? { publishedYear } : {}),
+      ...(language ? { language } : {}),
       ...(coverUrl ? { coverUrl } : {})
     });
   }

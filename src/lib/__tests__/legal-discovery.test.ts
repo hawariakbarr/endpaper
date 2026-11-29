@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   attachEbookMatchesToCandidates,
   parseDoabPayload,
+  parseGutendexPayload,
   parseStandardEbooksCatalogHtml,
   promoteUnmatchedLegalMatches,
   searchDoab,
@@ -397,6 +398,55 @@ describe("attachEbookMatchesToCandidates anthology & series guard", () => {
     const result = attachEbookMatchesToCandidates(candidate, matches);
     expect(result[0].ebookMatches).toHaveLength(3);
     expect(result[0].ebookMatches?.[0].downloadUrl).toBe("libgen:exact");
+  });
+});
+
+describe("language metadata on legal sources", () => {
+  it("carries the primary Gutendex language onto the match", () => {
+    const matches = parseGutendexPayload({
+      results: [
+        {
+          id: 1342,
+          title: "Pride and Prejudice",
+          authors: [{ name: "Austen, Jane" }],
+          languages: ["en"],
+          formats: {
+            "application/epub+zip":
+              "https://www.gutenberg.org/ebooks/1342.epub3.images"
+          }
+        },
+        {
+          id: 7,
+          title: "Ohne Sprache",
+          authors: [{ name: "Anon" }],
+          formats: {
+            "application/epub+zip": "https://www.gutenberg.org/ebooks/7.epub"
+          }
+        }
+      ]
+    });
+    expect(matches[0].language).toBe("en");
+    expect(matches[1].language).toBeUndefined();
+  });
+
+  it("parseDoabPayload maps dc.language onto the match", () => {
+    const matches = parseDoabPayload([
+      {
+        metadata: [
+          { key: "dc.title", value: "Open Climate Textbook" },
+          { key: "dc.contributor.author", value: "Some Author" },
+          { key: "dc.language", value: "eng" }
+        ],
+        bitstreams: [
+          {
+            name: "book.pdf",
+            mimeType: "application/pdf",
+            retrieveLink: "/bitstreams/x/retrieve"
+          }
+        ]
+      }
+    ]);
+    expect(matches[0].language).toBe("en");
   });
 });
 

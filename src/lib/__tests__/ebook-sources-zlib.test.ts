@@ -115,6 +115,54 @@ describe("Z-Library EAPI client", () => {
       });
     });
 
+    it("extracts and normalizes the language field into the match", () => {
+      const matches = parseZlibSearchPayload({
+        success: 1,
+        books: [
+          {
+            id: 4965135,
+            hash: "4f8aae",
+            title: "Verity",
+            author: "Colleen Hoover",
+            extension: "epub",
+            filesizeString: "518 KB",
+            year: 2018,
+            language: "English"
+          },
+          {
+            id: 4965136,
+            hash: "b1c2d3",
+            title: "Der Alchemist",
+            author: "Paulo Coelho",
+            extension: "epub",
+            filesizeString: "900 KB",
+            year: 1996,
+            language: "de"
+          }
+        ]
+      });
+      expect(matches[0].language).toBe("en");
+      expect(matches[1].language).toBe("de");
+    });
+
+    it("leaves language undefined when the source omits it", () => {
+      const matches = parseZlibSearchPayload({
+        success: 1,
+        books: [
+          {
+            id: 4965137,
+            hash: "e4f5a6",
+            title: "No Language Book",
+            author: "X",
+            extension: "epub",
+            filesizeString: "1 KB",
+            year: 2020
+          }
+        ]
+      });
+      expect(matches[0].language).toBeUndefined();
+    });
+
     it("returns empty array for malformed or non-object payloads", () => {
       expect(parseZlibSearchPayload(null)).toEqual([]);
       expect(parseZlibSearchPayload({})).toEqual([]);
