@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpenText,
   Camera,
@@ -36,6 +36,7 @@ import {
   formatAttachJobStatus,
   startAttachJobPoll
 } from "@/lib/ebook-attach-poll";
+import { languageDisplayName } from "@/lib/language";
 
 interface AddBookModalProps {
   open: boolean;
@@ -134,12 +135,41 @@ export function AddBookModal({
     book: Book;
   } | null>(null);
   const [clockNow, setClockNow] = useState(() => Date.now());
+  const [languageFilter, setLanguageFilter] = useState<string>("all");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const manualCoverRef = useRef<HTMLInputElement>(null);
   const resetAndCloseRef = useRef<() => void>(() => {});
   const closeCleanlyRef = useRef<() => void>(() => {});
   const onBookUpdatedRef = useRef(onBookUpdated);
   onBookUpdatedRef.current = onBookUpdated;
+
+  const availableLanguages = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const m of draft?.ebookMatches ?? []) {
+      if (m.language && !seen.has(m.language)) {
+        seen.add(m.language);
+        list.push(m.language);
+      }
+    }
+    return list;
+  }, [draft?.ebookMatches]);
+
+  const visibleMatches = useMemo(() => {
+    const matches = draft?.ebookMatches ?? [];
+    if (languageFilter === "all") return matches;
+    return matches.filter((m) => m.language === languageFilter);
+  }, [draft?.ebookMatches, languageFilter]);
+
+  useEffect(() => {
+    if (
+      languageFilter !== "all" &&
+      draft?.selectedRemoteEbook &&
+      draft.selectedRemoteEbook.language !== languageFilter
+    ) {
+      setDraft((prev) => (prev ? { ...prev, selectedRemoteEbook: null } : prev));
+    }
+  }, [languageFilter, draft?.selectedRemoteEbook]);
 
   // Poll active async attach job (202 Accepted) every 2 seconds while modal stays open
   useEffect(() => {
@@ -188,6 +218,7 @@ export function AddBookModal({
     setActiveAttachJob(null);
     setError(null);
     setSearchNote(null);
+    setLanguageFilter("all");
     setDraft(null);
     setPendingLocalEbook(null);
     setKindleBooks([]);
@@ -212,6 +243,7 @@ export function AddBookModal({
     source: Book["source"] = "ai_search",
     localFile: File | null = null
   ) => {
+    setLanguageFilter("all");
     if (!localFile) {
       setPendingLocalEbook(null);
     }
@@ -1003,8 +1035,43 @@ export function AddBookModal({
                           <BookOpenText size={14} />
                           Readable file found for built-in reader
                         </span>
+                        {availableLanguages.length > 0 && (
+                          <div
+                            className="mt-2 flex flex-wrap items-center gap-1.5"
+                            role="group"
+                            aria-label="Filter ebooks by language"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setLanguageFilter("all")}
+                              aria-pressed={languageFilter === "all"}
+                              className={`lbl rounded-full border px-2.5 py-0.5 text-[10px] transition-colors ${
+                                languageFilter === "all"
+                                  ? "border-transparent bg-[var(--ink)] text-[var(--sheet)]"
+                                  : "border-[var(--hairline)] bg-[var(--sheet)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                              }`}
+                            >
+                              All
+                            </button>
+                            {availableLanguages.map((code) => (
+                              <button
+                                key={code}
+                                type="button"
+                                onClick={() => setLanguageFilter(code)}
+                                aria-pressed={languageFilter === code}
+                                className={`lbl rounded-full border px-2.5 py-0.5 text-[10px] transition-colors ${
+                                  languageFilter === code
+                                    ? "border-transparent bg-[var(--ink)] text-[var(--sheet)]"
+                                    : "border-[var(--hairline)] bg-[var(--sheet)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                                }`}
+                              >
+                                {languageDisplayName(code) ?? code}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                         <div className="mt-2 flex flex-wrap gap-2">
-                          {draft.ebookMatches.map((m) => {
+                          {visibleMatches.map((m) => {
                             const active =
                               draft.selectedRemoteEbook?.downloadUrl ===
                               m.downloadUrl;
