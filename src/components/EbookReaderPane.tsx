@@ -32,8 +32,15 @@ import {
   computeSafePdfRenderDpr,
   isHorizontalSwipePageTurn
 } from "@/lib/pdf-zoom";
-
-type ReaderTheme = "paper" | "sepia" | "night";
+import {
+  loadReaderPrefs,
+  saveReaderPrefs,
+  type ReaderFontFamily,
+  type ReaderLineHeight,
+  type ReaderMargins,
+  type ReaderPrefs,
+  type ReaderTheme
+} from "@/lib/reader-prefs";
 
 interface TocItem {
   label: string;
@@ -166,8 +173,28 @@ export function EbookReaderPane({
   onProgressSync,
   onSaveQuote
 }: EbookReaderPaneProps) {
-  const [readerTheme, setReaderTheme] = useState<ReaderTheme>(defaultTheme);
-  const [fontSizePct, setFontSizePct] = useState(110);
+  const [readerPrefs, setReaderPrefs] = useState<ReaderPrefs>(() =>
+    loadReaderPrefs(book.id, defaultTheme)
+  );
+  const readerPrefsRef = useRef(readerPrefs);
+  readerPrefsRef.current = readerPrefs;
+  const readerTheme = readerPrefs.theme;
+  const fontSizePct = readerPrefs.fontSizePct;
+
+  useEffect(() => {
+    setReaderPrefs(loadReaderPrefs(book.id, defaultTheme));
+  }, [book.id, defaultTheme]);
+
+  const updatePrefs = useCallback(
+    (patch: Partial<ReaderPrefs>) => {
+      setReaderPrefs((prev) => {
+        const next = { ...prev, ...patch };
+        saveReaderPrefs(book.id, next);
+        return next;
+      });
+    },
+    [book.id]
+  );
   const [pdfZoomMultiplier, setPdfZoomMultiplier] = useState(PDF_ZOOM_DEFAULT);
   const [pdfContainerWidth, setPdfContainerWidth] = useState(0);
   const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
@@ -326,35 +353,48 @@ export function EbookReaderPane({
     }
   }, [autoTimerEnabled, book.ebookFormat, timerRunning, onStartTimer]);
 
-  // Apply EPUB theme & font size live
-  const applyEpubStyle = useCallback(
-    (themeKey: ReaderTheme, sizePct: number) => {
-      const rendition = epubRenditionRef.current;
-      if (!rendition) return;
-      const t = READER_THEMES[themeKey];
-      rendition.themes.default({
-        body: {
-          background: `${t.bg} !important`,
-          color: `${t.fg} !important`,
-          "font-family": '"Newsreader", Georgia, serif !important',
-          "line-height": "1.75 !important",
-          padding: "16px 24px !important"
-        },
-        "p, div, span, li": {
-          color: `${t.fg} !important`
-        },
-        a: {
-          color: "#B85D3B !important"
-        }
-      });
-      rendition.themes.fontSize(`${sizePct}%`);
-    },
-    []
-  );
+  // Apply EPUB theme & typography live
+  const applyEpubStyle = useCallback((prefs: ReaderPrefs) => {
+    const rendition = epubRenditionRef.current;
+    if (!rendition) return;
+    const t = READER_THEMES[prefs.theme];
+    const lineHeight =
+      prefs.lineHeight === "compact"
+        ? 1.5
+        : prefs.lineHeight === "relaxed"
+          ? 2.0
+          : 1.75;
+    const padding =
+      prefs.margins === "narrow"
+        ? "12px 14px"
+        : prefs.margins === "wide"
+          ? "24px 48px"
+          : "16px 24px";
+    const fontFamily =
+      prefs.fontFamily === "sans"
+        ? '"Inter Tight", "Inter", system-ui, sans-serif'
+        : '"Newsreader", Georgia, serif';
+    rendition.themes.default({
+      body: {
+        background: `${t.bg} !important`,
+        color: `${t.fg} !important`,
+        "font-family": `${fontFamily} !important`,
+        "line-height": `${lineHeight} !important`,
+        padding: `${padding} !important`
+      },
+      "p, div, span, li": {
+        color: `${t.fg} !important`
+      },
+      a: {
+        color: "#B85D3B !important"
+      }
+    });
+    rendition.themes.fontSize(`${prefs.fontSizePct}%`);
+  }, []);
 
   useEffect(() => {
-    applyEpubStyle(readerTheme, fontSizePct);
-  }, [readerTheme, fontSizePct, applyEpubStyle]);
+    applyEpubStyle(readerPrefs);
+  }, [readerPrefs, applyEpubStyle]);
 
   // Resize EPUB spread smoothly whenever Split-View, Focus mode, or iPad orientation resizes the container
   useEffect(() => {
@@ -502,7 +542,7 @@ export function EbookReaderPane({
             allowScriptedContent: true
           });
           epubRenditionRef.current = rendition;
-          applyEpubStyle(readerTheme, fontSizePct);
+          applyEpubStyle(readerPrefsRef.current);
 
           // Register all event listeners BEFORE initial display so initial chapter/progress never drop
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1255,7 +1295,11 @@ export function EbookReaderPane({
                   <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-1">
                     <button
                       type="button"
-                      onClick={() => setFontSizePct((s) => Math.max(85, s - 10))}
+                      onClick={() =>
+                        updatePrefs({
+                          fontSizePct: Math.max(85, fontSizePct - 10)
+                        })
+                      }
                       className="h-9 px-2.5 text-xs text-[var(--ink)] sm:h-8"
                       aria-label="Decrease font size"
                     >
@@ -1266,7 +1310,11 @@ export function EbookReaderPane({
                     </span>
                     <button
                       type="button"
-                      onClick={() => setFontSizePct((s) => Math.min(155, s + 10))}
+                      onClick={() =>
+                        updatePrefs({
+                          fontSizePct: Math.min(155, fontSizePct + 10)
+                        })
+                      }
                       className="h-9 px-2.5 text-xs text-[var(--ink)] sm:h-8"
                       aria-label="Increase font size"
                     >
@@ -1325,13 +1373,95 @@ export function EbookReaderPane({
 
                 {/* Desktop & Tablet Inline Controls (>=768px) */}
                 <div className="hidden items-center gap-1.5 md:flex">
+                  {book.ebookFormat === "epub" && (
+                    <>
+                      <div
+                        className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
+                        role="group"
+                        aria-label="Font family"
+                      >
+                        {(["serif", "sans"] as ReaderFontFamily[]).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            aria-pressed={readerPrefs.fontFamily === f}
+                            onClick={() => updatePrefs({ fontFamily: f })}
+                            className={`lbl h-7 rounded-full px-2 text-[10px] transition-colors ${
+                              readerPrefs.fontFamily === f
+                                ? "bg-[var(--ink)] text-[var(--sheet)]"
+                                : "text-[var(--muted)] hover:text-[var(--ink)]"
+                            }`}
+                          >
+                            {f === "serif" ? "Serif" : "Sans"}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div
+                        className="hidden items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5 xl:flex"
+                        role="group"
+                        aria-label="Line spacing"
+                      >
+                        {(
+                          [
+                            ["compact", "1.5"],
+                            ["normal", "1.75"],
+                            ["relaxed", "2.0"]
+                          ] as [ReaderLineHeight, string][]
+                        ).map(([lh, label]) => (
+                          <button
+                            key={lh}
+                            type="button"
+                            aria-pressed={readerPrefs.lineHeight === lh}
+                            onClick={() => updatePrefs({ lineHeight: lh })}
+                            className={`lbl h-7 rounded-full px-2 text-[10px] transition-colors ${
+                              readerPrefs.lineHeight === lh
+                                ? "bg-[var(--ink)] text-[var(--sheet)]"
+                                : "text-[var(--muted)] hover:text-[var(--ink)]"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div
+                        className="hidden items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5 xl:flex"
+                        role="group"
+                        aria-label="Page margins"
+                      >
+                        {(
+                          [
+                            ["narrow", "Narrow"],
+                            ["medium", "Medium"],
+                            ["wide", "Wide"]
+                          ] as [ReaderMargins, string][]
+                        ).map(([m, label]) => (
+                          <button
+                            key={m}
+                            type="button"
+                            aria-pressed={readerPrefs.margins === m}
+                            onClick={() => updatePrefs({ margins: m })}
+                            className={`lbl h-7 rounded-full px-2 text-[10px] transition-colors ${
+                              readerPrefs.margins === m
+                                ? "bg-[var(--ink)] text-[var(--sheet)]"
+                                : "text-[var(--muted)] hover:text-[var(--ink)]"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+
                   <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5">
                     {(["paper", "sepia", "night"] as ReaderTheme[]).map((t) => (
                       <button
                         key={t}
                         type="button"
                         aria-pressed={readerTheme === t}
-                        onClick={() => setReaderTheme(t)}
+                        onClick={() => updatePrefs({ theme: t })}
                         className={`lbl h-7 rounded-full px-2.5 text-[10.5px] transition-colors ${
                           readerTheme === t
                             ? "bg-[var(--ink)] text-[var(--sheet)]"
@@ -1453,7 +1583,8 @@ export function EbookReaderPane({
                       <button
                         key={t}
                         type="button"
-                        onClick={() => setReaderTheme(t)}
+                        aria-pressed={readerTheme === t}
+                        onClick={() => updatePrefs({ theme: t })}
                         className={`lbl h-8 rounded-full px-2.5 text-[10.5px] transition-colors ${
                           readerTheme === t
                             ? "bg-[var(--ink)] text-[var(--sheet)]"
@@ -1465,6 +1596,88 @@ export function EbookReaderPane({
                     ))}
                   </div>
                 </div>
+
+                {book.ebookFormat === "epub" && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div
+                      className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
+                      role="group"
+                      aria-label="Font family"
+                    >
+                      {(["serif", "sans"] as ReaderFontFamily[]).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          aria-pressed={readerPrefs.fontFamily === f}
+                          onClick={() => updatePrefs({ fontFamily: f })}
+                          className={`lbl h-8 rounded-full px-2.5 text-[10px] transition-colors ${
+                            readerPrefs.fontFamily === f
+                              ? "bg-[var(--ink)] text-[var(--sheet)]"
+                              : "text-[var(--muted)] hover:text-[var(--ink)]"
+                          }`}
+                        >
+                          {f === "serif" ? "Serif" : "Sans"}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div
+                      className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
+                      role="group"
+                      aria-label="Line spacing"
+                    >
+                      {(
+                        [
+                          ["compact", "1.5"],
+                          ["normal", "1.75"],
+                          ["relaxed", "2.0"]
+                        ] as [ReaderLineHeight, string][]
+                      ).map(([lh, label]) => (
+                        <button
+                          key={lh}
+                          type="button"
+                          aria-pressed={readerPrefs.lineHeight === lh}
+                          onClick={() => updatePrefs({ lineHeight: lh })}
+                          className={`lbl h-8 rounded-full px-2.5 text-[10px] transition-colors ${
+                            readerPrefs.lineHeight === lh
+                              ? "bg-[var(--ink)] text-[var(--sheet)]"
+                              : "text-[var(--muted)] hover:text-[var(--ink)]"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div
+                      className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
+                      role="group"
+                      aria-label="Page margins"
+                    >
+                      {(
+                        [
+                          ["narrow", "Narrow"],
+                          ["medium", "Medium"],
+                          ["wide", "Wide"]
+                        ] as [ReaderMargins, string][]
+                      ).map(([m, label]) => (
+                        <button
+                          key={m}
+                          type="button"
+                          aria-pressed={readerPrefs.margins === m}
+                          onClick={() => updatePrefs({ margins: m })}
+                          className={`lbl h-8 rounded-full px-2.5 text-[10px] transition-colors ${
+                            readerPrefs.margins === m
+                              ? "bg-[var(--ink)] text-[var(--sheet)]"
+                              : "text-[var(--muted)] hover:text-[var(--ink)]"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
