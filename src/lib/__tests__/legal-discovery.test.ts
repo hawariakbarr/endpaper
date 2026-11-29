@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   attachEbookMatchesToCandidates,
   parseDoabPayload,
-  promoteUnmatchedLegalMatches
+  promoteUnmatchedLegalMatches,
+  searchDoab
 } from "@/lib/ebook-discovery";
 import { isApprovedRemoteEbookUrl } from "@/lib/ebook-storage";
 import type { BookSearchCandidate, EbookMatch } from "@/types/library";
@@ -393,5 +394,21 @@ describe("attachEbookMatchesToCandidates anthology & series guard", () => {
     const result = attachEbookMatchesToCandidates(candidate, matches);
     expect(result[0].ebookMatches).toHaveLength(3);
     expect(result[0].ebookMatches?.[0].downloadUrl).toBe("libgen:exact");
+  });
+});
+
+describe("searchDoab short-circuit while upstream blocks server bitstream downloads", () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it("returns [] without calling fetch so un-attachable DOAB chips never ship", async () => {
+    const spy = vi.fn();
+    globalThis.fetch = spy;
+    expect(await searchDoab("climate policy", 2500)).toEqual([]);
+    expect(spy).not.toHaveBeenCalled();
   });
 });

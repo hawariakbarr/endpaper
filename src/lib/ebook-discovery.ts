@@ -468,26 +468,13 @@ export function parseDoabPayload(payload: unknown): EbookMatch[] {
 }
 
 export async function searchDoab(
-  query: string,
-  timeoutMs = 2500
+  _query: string,
+  _timeoutMs = 2500
 ): Promise<EbookMatch[]> {
-  if (!query.trim()) return [];
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const url = `https://directory.doabooks.org/rest/search?query=${encodeURIComponent(query.trim())}&expand=metadata,bitstreams&limit=6`;
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: { Accept: "application/json" }
-    });
-    if (!res.ok) return [];
-    const data: unknown = await res.json();
-    return parseDoabPayload(data).slice(0, 6);
-  } catch {
-    return [];
-  } finally {
-    clearTimeout(timer);
-  }
+  // Short-circuited (2026-11-29): DOAB /rest/* endpoints return HTTP 403 ("address not allowed")
+  // and OAPEN /bitstream/* downloads are gated behind an Anubis anti-bot PoW challenge (403),
+  // making server-side ebook attach impossible without shipping broken chips.
+  return [];
 }
 
 const LEGAL_SOURCE_PRIORITY: Record<EbookMatch["source"], number> = {
