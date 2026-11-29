@@ -77,7 +77,8 @@ export interface EbookMatch {
     | "personal_opds"
     | "doab"
     | "zlib"
-    | "welib";
+    | "welib"
+    | "libgen";
   label: string;
   downloadUrl: string;
   title?: string;
@@ -271,7 +272,8 @@ export interface BookSearchCandidate {
     | "gutendex"
     | "standard_ebooks"
     | "zlib"
-    | "welib";
+    | "welib"
+    | "libgen";
   confidenceNote?: string;
   ebookMatches?: EbookMatch[];
 }

@@ -9,6 +9,7 @@ import {
 } from "@/lib/ebook-storage";
 import { searchZlib } from "@/lib/ebook-sources/zlib";
 import { searchWelib } from "@/lib/ebook-sources/welib";
+import { searchLibgen } from "@/lib/ebook-sources/libgen";
 
 interface GutendexBook {
   id: number;
@@ -496,7 +497,8 @@ const LEGAL_SOURCE_PRIORITY: Record<EbookMatch["source"], number> = {
   gutendex: 3,
   internet_archive: 4,
   zlib: 5,
-  welib: 6
+  welib: 6,
+  libgen: 7
 };
 
 function defaultSynopsisForLegalSource(source: EbookMatch["source"]): string {
@@ -513,6 +515,8 @@ function defaultSynopsisForLegalSource(source: EbookMatch["source"]): string {
       return "Ebook edition from Z-Library.";
     case "welib":
       return "Ebook edition from WeLib.";
+    case "libgen":
+      return "Ebook edition from Library Genesis.";
     default:
       return "Open-access edition ready for Mila's built-in reader.";
   }
@@ -532,6 +536,8 @@ function confidenceNoteForLegalSource(source: EbookMatch["source"]): string {
       return "Catalog match via Z-Library";
     case "welib":
       return "Catalog match via WeLib";
+    case "libgen":
+      return "Catalog match via LibGen";
     default:
       return "Open-access catalog match";
   }
@@ -685,22 +691,26 @@ export async function discoverLegalEbooks(
   query: string,
   opdsUrl?: string
 ): Promise<EbookMatch[]> {
-  const [gutendex, standard, doab, personal, zlib, welib] = await Promise.all([
-    searchGutendex(query, 2400),
-    searchStandardEbooks(query, 2400),
-    searchDoab(query, 2500),
-    opdsUrl ? searchPersonalOpds(opdsUrl, query, 2600) : Promise.resolve([]),
-    searchZlib(query, 2500),
-    searchWelib(query, 2500)
-  ]);
+  const [gutendex, standard, doab, personal, zlib, welib, libgen] =
+    await Promise.all([
+      searchGutendex(query, 2400),
+      searchStandardEbooks(query, 2400),
+      searchDoab(query, 2500),
+      opdsUrl ? searchPersonalOpds(opdsUrl, query, 2600) : Promise.resolve([]),
+      searchZlib(query, 2500),
+      searchWelib(query, 2500),
+      searchLibgen(query, 4000)
+    ]);
 
-  // Prioritize Personal OPDS first (user's own library), then Standard Ebooks, then DOAB, then Project Gutenberg, then Z-Library and WeLib
+  // Prioritize Personal OPDS first (user's own library), then Standard Ebooks, then DOAB,
+  // then Project Gutenberg, then Z-Library, WeLib, and LibGen
   return [
     ...personal,
     ...standard,
     ...doab,
     ...gutendex,
     ...zlib.slice(0, 10),
-    ...welib.slice(0, 10)
+    ...welib.slice(0, 10),
+    ...libgen.slice(0, 10)
   ];
 }
