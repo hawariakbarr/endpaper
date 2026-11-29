@@ -5,7 +5,7 @@ import {
   isBlockedMetadataHost
 } from "@/lib/ebook-storage";
 import type { EbookFormat, EbookMatch } from "@/types/library";
-import { normalizeToIsoLanguage } from "@/lib/language";
+import { languageLabelSuffix, normalizeToIsoLanguage } from "@/lib/language";
 
 const WELIB_BASE = "https://welib.gl";
 const BROWSER_UA =
@@ -318,7 +318,9 @@ export function parseWelibSearchHtml(html: string): EbookMatch[] {
     matches.push({
       format,
       source: "welib",
-      label: sizeToken ? `WeLib · ${format} · ${sizeToken}` : `WeLib · ${format}`,
+      label: `${
+        sizeToken ? `WeLib · ${format} · ${sizeToken}` : `WeLib · ${format}`
+      }${languageLabelSuffix(language)}`,
       downloadUrl: `welib:${md5}`,
       title,
       authors,

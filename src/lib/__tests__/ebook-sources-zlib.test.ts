@@ -142,7 +142,9 @@ describe("Z-Library EAPI client", () => {
         ]
       });
       expect(matches[0].language).toBe("en");
+      expect(matches[0].label).toBe("Z-Library · epub · 518 KB · English");
       expect(matches[1].language).toBe("de");
+      expect(matches[1].label).toBe("Z-Library · epub · 900 KB · German");
     });
 
     it("leaves language undefined when the source omits it", () => {
@@ -161,6 +163,7 @@ describe("Z-Library EAPI client", () => {
         ]
       });
       expect(matches[0].language).toBeUndefined();
+      expect(matches[0].label).toBe("Z-Library · epub · 1 KB");
     });
 
     it("returns empty array for malformed or non-object payloads", () => {

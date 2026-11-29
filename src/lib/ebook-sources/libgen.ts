@@ -3,7 +3,7 @@ import https from "node:https";
 import { SocksProxyAgent } from "socks-proxy-agent";
 import type { EbookFormat, EbookMatch } from "@/types/library";
 import { isBlockedMetadataHost } from "@/lib/ebook-storage";
-import { normalizeToIsoLanguage } from "@/lib/language";
+import { languageLabelSuffix, normalizeToIsoLanguage } from "@/lib/language";
 
 const DEFAULT_LIBGEN_DOMAIN = "https://libgen.li";
 const DEFAULT_SEARCH_TIMEOUT_MS = 4_000;
@@ -501,7 +501,9 @@ export function parseLibgenSearchHtml(html: string): EbookMatch[] {
     const sizeMatch = /\/file\.php\?id=\d+"[^>]*>([^<]+)</i.exec(row);
     const sizeToken = sizeMatch ? stripTags(sizeMatch[1]) : "";
 
-    const label = sizeToken ? `LibGen · ${ext} · ${sizeToken}` : `LibGen · ${ext}`;
+    const label = `${
+      sizeToken ? `LibGen · ${ext} · ${sizeToken}` : `LibGen · ${ext}`
+    }${languageLabelSuffix(language)}`;
     seen.add(md5);
     matches.push({
       format: ext,

@@ -43,7 +43,7 @@ describe("LibGen libgen.li client", () => {
       expect(matches[0]).toEqual({
         format: "epub",
         source: "libgen",
-        label: "LibGen · epub · 516 kB",
+        label: "LibGen · epub · 516 kB · English",
         downloadUrl: "libgen:17ba04c1dd9cde1eb29d31d88e8696d8",
         title: "Verity",
         authors: ["Colleen Hoover"],

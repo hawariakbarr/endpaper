@@ -147,7 +147,7 @@ describe("WeLib client", () => {
       expect(matches[0]).toEqual({
         format: "epub",
         source: "welib",
-        label: "WeLib · epub · 26.5 MB",
+        label: "WeLib · epub · 26.5 MB · English",
         downloadUrl: "welib:0a3ab92283342e3eb5838b707f6cca2b",
         title: "Grokking Continuous Delivery",
         authors: ["Christie Wilson"],
@@ -159,7 +159,7 @@ describe("WeLib client", () => {
       expect(matches[1]).toEqual({
         format: "pdf",
         source: "welib",
-        label: "WeLib · pdf · 30.2 MB",
+        label: "WeLib · pdf · 30.2 MB · English",
         downloadUrl: "welib:89548d15c6d8800354759e8ec63c1da0",
         title: "Grokking Continuous Delivery",
         authors: ["Christie Wilson"],

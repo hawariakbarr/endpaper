@@ -6,7 +6,7 @@ import {
   isBlockedMetadataHost
 } from "@/lib/ebook-storage";
 import type { EbookFormat, EbookMatch } from "@/types/library";
-import { normalizeToIsoLanguage } from "@/lib/language";
+import { languageLabelSuffix, normalizeToIsoLanguage } from "@/lib/language";
 
 const DEFAULT_ZLIB_DOMAIN = "https://z-lib.gd";
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -213,13 +213,12 @@ export function parseZlibSearchPayload(json: unknown): EbookMatch[] {
     const sizeStr =
       (typeof item.filesizeString === "string" && item.filesizeString.trim()) ||
       formatBytesFallback(item.filesize);
-    const label = sizeStr
-      ? `Z-Library · ${ext} · ${sizeStr}`
-      : `Z-Library · ${ext}`;
-
     const publishedYear = parseYearValue(item.year);
     const coverUrl = normalizeCoverUrl(item.cover);
     const language = normalizeToIsoLanguage(item.language);
+    const label = `${
+      sizeStr ? `Z-Library · ${ext} · ${sizeStr}` : `Z-Library · ${ext}`
+    }${languageLabelSuffix(language)}`;
 
     matches.push({
       format: ext,

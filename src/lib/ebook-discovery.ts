@@ -10,7 +10,7 @@ import {
 import { searchZlib } from "@/lib/ebook-sources/zlib";
 import { searchWelib } from "@/lib/ebook-sources/welib";
 import { searchLibgen } from "@/lib/ebook-sources/libgen";
-import { normalizeToIsoLanguage } from "@/lib/language";
+import { languageLabelSuffix, normalizeToIsoLanguage } from "@/lib/language";
 
 interface GutendexBook {
   id: number;
@@ -206,7 +206,7 @@ export function parseGutendexPayload(data: {
     matches.push({
       format: "epub",
       source: "gutendex",
-      label: "Free EPUB · Project Gutenberg",
+      label: `Free EPUB · Project Gutenberg${languageLabelSuffix(language)}`,
       downloadUrl: epubUrl.replace(/^http:\/\//i, "https://"),
       title: book.title?.trim(),
       authors,
@@ -576,7 +576,7 @@ export function parseDoabPayload(payload: unknown): EbookMatch[] {
     matches.push({
       format: chosen.format,
       source: "doab",
-      label: `Open ${chosen.format.toUpperCase()} · DOAB / OAPEN`,
+      label: `Open ${chosen.format.toUpperCase()} · DOAB / OAPEN${languageLabelSuffix(language)}`,
       downloadUrl: chosen.url,
       title,
       authors: authors.length ? authors : ["Unknown Author"],

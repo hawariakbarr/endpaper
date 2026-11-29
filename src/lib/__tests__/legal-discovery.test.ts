@@ -426,7 +426,9 @@ describe("language metadata on legal sources", () => {
       ]
     });
     expect(matches[0].language).toBe("en");
+    expect(matches[0].label).toBe("Free EPUB · Project Gutenberg · English");
     expect(matches[1].language).toBeUndefined();
+    expect(matches[1].label).toBe("Free EPUB · Project Gutenberg");
   });
 
   it("parseDoabPayload maps dc.language onto the match", () => {
@@ -447,6 +449,7 @@ describe("language metadata on legal sources", () => {
       }
     ]);
     expect(matches[0].language).toBe("en");
+    expect(matches[0].label).toBe("Open PDF · DOAB / OAPEN · English");
   });
 });
 
