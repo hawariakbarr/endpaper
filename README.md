@@ -60,3 +60,7 @@ Works anonymously out of the box with no credentials, captcha, or account setup.
 1. Optional domain override: set `LIBGEN_DOMAIN` in `.env.local` (defaults to `https://libgen.li`).
 2. Optional proxy for cloud VPS hosts: LibGen+ blocks many datacenter IP ranges with HTTP `503`. Set `LIBGEN_PROXY_URL` (for example `socks5h://127.0.0.1:9050` using local Tor SOCKS5) to route only LibGen traffic through the proxy while keeping all other sources direct.
 3. Transient upstream errors: if the LibGen download page temporarily hits an upstream database connection spike, the attach job fails with HTTP `502`; retrying usually succeeds.
+
+### Personal library via Calibre-Web (OPDS)
+
+The app can index your own ebook library served by Calibre-Web's OPDS feed. Set the OPDS URL in Settings to `http://127.0.0.1:8083/opds/search` (with anonymous browsing and download enabled on a localhost-bound Calibre-Web container). Uploaded personal EPUBs appear as `Personal OPDS (EPUB)` chips and attach to the built-in reader like any other source.
