@@ -439,7 +439,9 @@ export function AddBookModal({
             ? "zlib"
             : downloadUrl.startsWith("welib:")
               ? "welib"
-              : undefined;
+              : downloadUrl.startsWith("libgen:")
+                ? "libgen"
+                : undefined;
           const ebRes = await fetch(
             `/api/books/${encodeURIComponent(finalBook.id)}/ebook`,
             {
