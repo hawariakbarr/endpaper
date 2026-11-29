@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { LockKey } from "@phosphor-icons/react";
+import { BrandMarkIcon } from "@/components/BrandMarkIcon";
 import { BIRTHDAY_CONFIG } from "@/config/birthday";
 
 interface PasscodeGateProps {
@@ -42,9 +42,7 @@ export function PasscodeGate({ showDevHint }: PasscodeGateProps) {
       <div className="grain" aria-hidden="true" />
       <div className="stationery-card relative z-10 w-full max-w-md p-6 sm:p-11">
         <div className="flex flex-col items-center text-center">
-          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--cobalt-soft)] text-[var(--cobalt)]">
-            <LockKey size={20} />
-          </div>
+          <BrandMarkIcon className="h-14 w-14 rounded-2xl border border-[var(--rule)] bg-[#FAF8F3] shadow-xs" />
           <span className="lbl mt-4 text-[var(--cobalt)]">
             {BIRTHDAY_CONFIG.editionDate}
           </span>

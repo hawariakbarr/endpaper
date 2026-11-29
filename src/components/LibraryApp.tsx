@@ -28,6 +28,7 @@ import {
   getBookCollectionIds
 } from "@/lib/categorization";
 import { Bookshelf3D } from "@/components/Bookshelf3D";
+import { BrandMarkIcon } from "@/components/BrandMarkIcon";
 import { IndexCatalogView } from "@/components/IndexCatalogView";
 import { BookDetailSheet } from "@/components/BookDetailSheet";
 import { AddBookModal } from "@/components/AddBookModal";
@@ -480,8 +481,11 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
               setSwitcherOpen(false);
             }}
           >
-            <span className="brand-title">{BIRTHDAY_CONFIG.libraryTitle}</span>
-            <span className="brand-sub">{BIRTHDAY_CONFIG.librarySublabel}</span>
+            <BrandMarkIcon className="brand-logo" />
+            <span className="brand-text">
+              <span className="brand-title">{BIRTHDAY_CONFIG.libraryTitle}</span>
+              <span className="brand-sub">{BIRTHDAY_CONFIG.librarySublabel}</span>
+            </span>
           </button>
         </div>
 
