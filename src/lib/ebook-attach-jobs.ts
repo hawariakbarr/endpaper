@@ -16,6 +16,12 @@ import {
   parseWelibSourceRef,
   resolveWelibBuffer
 } from "@/lib/ebook-sources/welib";
+import {
+  LibgenDownloadError,
+  LibgenInvalidRefError,
+  parseLibgenSourceRef,
+  resolveLibgenBuffer
+} from "@/lib/ebook-sources/libgen";
 import { updateBook } from "@/lib/storage";
 import type {
   Book,
@@ -84,12 +90,13 @@ export function mapAttachError(err: unknown): { message: string; status: number 
   if (err instanceof WeLibCookieExpiredError) {
     return { message: err.message, status: 503 };
   }
-  if (err instanceof WeLibDownloadError) {
+  if (err instanceof WeLibDownloadError || err instanceof LibgenDownloadError) {
     return { message: err.message, status: 502 };
   }
   if (
     err instanceof ZlibInvalidRefError ||
-    err instanceof WeLibInvalidRefError
+    err instanceof WeLibInvalidRefError ||
+    err instanceof LibgenInvalidRefError
   ) {
     return { message: err.message, status: 400 };
   }
@@ -106,13 +113,14 @@ export interface StartRemoteAttachJobParams {
   bookId: string;
   bookTitle: string;
   bookFormat: BookFormat;
-  source: "zlib" | "welib";
+  source: "zlib" | "welib" | "libgen";
   sourceRef: string;
   requestedFileName?: string;
   sourceLabel?: string;
   deps?: {
     resolveZlib?: typeof resolveZlibBuffer;
     resolveWelib?: typeof resolveWelibBuffer;
+    resolveLibgen?: typeof resolveLibgenBuffer;
     saveFile?: typeof saveEbookFile;
     updateBook?: typeof updateBook;
   };
@@ -127,6 +135,9 @@ export function startRemoteAttachJob(
   if (params.source === "zlib") {
     parseZlibSourceRef(params.sourceRef);
   }
+  if (params.source === "libgen") {
+    parseLibgenSourceRef(params.sourceRef);
+  }
 
   const registry = getRegistry();
   pruneExpiredJobs(registry);
@@ -140,7 +151,9 @@ export function startRemoteAttachJob(
     message:
       params.source === "welib"
         ? "Starting WeLib download..."
-        : "Starting Z-Library download...",
+        : params.source === "libgen"
+          ? "Starting LibGen download..."
+          : "Starting Z-Library download...",
     createdAt: now,
     updatedAt: now
   };
@@ -166,6 +179,7 @@ export function startRemoteAttachJob(
 
   const resolveZlibFn = params.deps?.resolveZlib ?? resolveZlibBuffer;
   const resolveWelibFn = params.deps?.resolveWelib ?? resolveWelibBuffer;
+  const resolveLibgenFn = params.deps?.resolveLibgen ?? resolveLibgenBuffer;
   const saveFileFn = params.deps?.saveFile ?? saveEbookFile;
   const updateBookFn = params.deps?.updateBook ?? updateBook;
 
@@ -216,6 +230,12 @@ export function startRemoteAttachJob(
             }
           }
         });
+      } else if (params.source === "libgen") {
+        patchJob({
+          status: "downloading",
+          message: "Downloading ebook from LibGen..."
+        });
+        resolved = await resolveLibgenFn(params.sourceRef);
       } else {
         patchJob({
           status: "downloading",
@@ -240,7 +260,11 @@ export function startRemoteAttachJob(
       );
       const sourceLabel =
         params.sourceLabel ||
-        (params.source === "welib" ? "WeLib" : "Z-Library");
+        (params.source === "welib"
+          ? "WeLib"
+          : params.source === "libgen"
+            ? "LibGen"
+            : "Z-Library");
 
       const { sizeBytes } = await saveFileFn(
         params.bookId,

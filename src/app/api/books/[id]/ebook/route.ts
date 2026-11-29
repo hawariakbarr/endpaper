@@ -24,7 +24,7 @@ export const maxDuration = 60;
 const remoteAttachSchema = z
   .object({
     remoteUrl: z.string().url().optional(),
-    source: z.enum(["zlib", "welib"]).optional(),
+    source: z.enum(["zlib", "welib", "libgen"]).optional(),
     sourceRef: z.string().min(1).max(120).optional(),
     format: z.enum(["epub", "pdf"]),
     sourceLabel: z.string().max(120).optional(),
@@ -225,7 +225,11 @@ export async function POST(
           { status: 400 }
         );
       }
-      if (parsed.data.source === "zlib" || parsed.data.source === "welib") {
+      if (
+        parsed.data.source === "zlib" ||
+        parsed.data.source === "welib" ||
+        parsed.data.source === "libgen"
+      ) {
         const job = startRemoteAttachJob({
           bookId: id,
           bookTitle: book.title,

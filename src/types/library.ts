@@ -56,7 +56,7 @@ export type EbookAttachJobStage =
 export interface EbookAttachJobSnapshot {
   id: string;
   bookId: string;
-  source: "zlib" | "welib";
+  source: "zlib" | "welib" | "libgen";
   status: EbookAttachJobStage;
   message: string;
   waitSeconds?: number;

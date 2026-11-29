@@ -15,6 +15,10 @@ import {
   ZlibInvalidRefError,
   ZlibQuotaError
 } from "@/lib/ebook-sources/zlib";
+import {
+  LibgenDownloadError,
+  LibgenInvalidRefError
+} from "@/lib/ebook-sources/libgen";
 import type { Book } from "@/types/library";
 
 vi.mock("@/lib/auth", () => ({
@@ -385,8 +389,88 @@ describe("Async Ebook Attach Jobs Seam", () => {
         { params: Promise.resolve({ id: "book-route-1" }) }
       );
       expect(unauthRes.status).toBe(401);
+
+      // 6. LibGen connector POST returns 202 Accepted
+      const libgenReq = new Request("http://localhost:3000/api/books/book-route-1/ebook", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source: "libgen",
+          sourceRef: "libgen:17ba04c1dd9cde1eb29d31d88e8696d8",
+          format: "epub"
+        })
+      });
+      const libgenRes = await ebookRoutePOST(libgenReq, {
+        params: Promise.resolve({ id: "book-route-1" })
+      });
+      expect(libgenRes.status).toBe(202);
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it("rejects malformed libgen sourceRef synchronously before queuing a job", () => {
+    expect(() =>
+      startRemoteAttachJob({
+        bookId: "book-libgen-bad",
+        bookTitle: "Verity",
+        bookFormat: "physical",
+        source: "libgen",
+        sourceRef: "libgen:not-an-md5"
+      })
+    ).toThrow(LibgenInvalidRefError);
+  });
+
+  it("returns a queued job for libgen, resolves through the connector, and completes", async () => {
+    const fakeEpub = Buffer.from([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]);
+    const resolveLibgen = vi.fn(async () => ({
+      buffer: fakeEpub,
+      format: "epub" as const,
+      filename: "libgen-17ba04c1dd9cde1eb29d31d88e8696d8.epub"
+    }));
+    const saveFile = vi.fn(async () => ({ sizeBytes: fakeEpub.length }));
+    const updateBook = vi.fn(async (id: string, patch: Partial<Book>) => ({
+      ...makeBook(id),
+      ...patch
+    }));
+
+    const job = startRemoteAttachJob({
+      bookId: "book-libgen-1",
+      bookTitle: "Verity",
+      bookFormat: "physical",
+      source: "libgen",
+      sourceRef: "libgen:17ba04c1dd9cde1eb29d31d88e8696d8",
+      deps: {
+        resolveLibgen,
+        saveFile,
+        updateBook
+      }
+    });
+
+    expect(job.status).toBe("queued");
+    const terminal = await waitForTerminalJob(job.id, "book-libgen-1");
+    expect(terminal.status).toBe("completed");
+    expect(resolveLibgen).toHaveBeenCalledWith(
+      "libgen:17ba04c1dd9cde1eb29d31d88e8696d8"
+    );
+    expect(saveFile).toHaveBeenCalledTimes(1);
+    expect(updateBook).toHaveBeenCalledTimes(1);
+  });
+
+  it("maps LibgenDownloadError to 502, LibgenInvalidRefError to 400, and 50 MB errors to 413", () => {
+    expect(mapAttachError(new LibgenDownloadError("CDN unreachable"))).toEqual({
+      message: "CDN unreachable",
+      status: 502
+    });
+    expect(mapAttachError(new LibgenInvalidRefError("bad ref"))).toEqual({
+      message: "bad ref",
+      status: 400
+    });
+    expect(
+      mapAttachError(new Error("Remote ebook exceeds the 50 MB size limit."))
+    ).toEqual({
+      message: "Remote ebook exceeds the 50 MB size limit.",
+      status: 413
+    });
   });
 });
