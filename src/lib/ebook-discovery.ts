@@ -247,6 +247,14 @@ export function parseStandardEbooksCatalogHtml(html: string): EbookMatch[] {
   while ((itemMatch = itemRegex.exec(html)) !== null) {
     const fullItem = itemMatch[0];
     const inner = itemMatch[1];
+    const openTag = /^<li\b[^>]*>/i.exec(fullItem)?.[0] || "";
+    if (
+      /\b(?:not-pd|in-progress|wanted)\b/i.test(openTag) ||
+      /\bplaceholder-cover\b/i.test(inner)
+    ) {
+      continue;
+    }
+
     const aboutMatch = /\babout=["']\/ebooks\/([^"'?#]+)["']/i.exec(fullItem);
     if (!aboutMatch) continue;
     const segments = aboutMatch[1]
@@ -261,6 +269,11 @@ export function parseStandardEbooksCatalogHtml(html: string): EbookMatch[] {
     }
     const ebookPath = segments.join("/");
     if (seen.has(ebookPath)) continue;
+
+    const imgMatch =
+      /<img\b[^>]*src=["'](\/images\/covers\/[^"']+)["']/i.exec(inner);
+    if (!imgMatch) continue;
+    const coverUrl = `https://standardebooks.org${decodeXmlEntities(imgMatch[1])}`;
 
     const titleMatch =
       /<a\b[^>]*href=["']\/ebooks\/[^"']+["'][^>]*>\s*<span\b[^>]*property=["']schema:name["'][^>]*>([\s\S]*?)<\/span>/i.exec(
@@ -287,12 +300,6 @@ export function parseStandardEbooksCatalogHtml(html: string): EbookMatch[] {
       }
     }
 
-    const imgMatch =
-      /<img\b[^>]*src=["'](\/images\/covers\/[^"']+)["']/i.exec(inner);
-    const coverUrl = imgMatch
-      ? `https://standardebooks.org${decodeXmlEntities(imgMatch[1])}`
-      : undefined;
-
     const fileStem = segments.join("_");
     const downloadUrl = `https://standardebooks.org/ebooks/${ebookPath}/downloads/${fileStem}.epub?source=download`;
     seen.add(ebookPath);
@@ -303,7 +310,7 @@ export function parseStandardEbooksCatalogHtml(html: string): EbookMatch[] {
       downloadUrl,
       title,
       authors,
-      ...(coverUrl ? { coverUrl } : {})
+      coverUrl
     });
   }
 

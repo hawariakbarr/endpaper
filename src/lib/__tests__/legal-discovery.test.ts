@@ -451,6 +451,9 @@ describe("Standard Ebooks OPDS auth and public catalog fallback", () => {
     <p class="author" property="schema:author"><a href="/ebooks/emily-bronte"><span property="schema:name">Emily Bront&#235;</span></a></p>
   </li>
   <li typeof="schema:Book" about="/ebooks/fyodor-dostoevsky/crime-and-punishment/constance-garnett">
+    <a href="/ebooks/fyodor-dostoevsky/crime-and-punishment/constance-garnett" property="schema:url">
+      <img src="/images/covers/fyodor-dostoevsky_crime-and-punishment_constance-garnett/hash/cover@2x.jpg" alt=""/>
+    </a>
     <p><a href="/ebooks/fyodor-dostoevsky/crime-and-punishment/constance-garnett" property="schema:url"><span property="schema:name">Crime and Punishment</span></a></p>
     <p class="author" property="schema:author"><a href="/ebooks/fyodor-dostoevsky"><span property="schema:name">Fyodor Dostoevsky</span></a></p>
   </li>
@@ -514,6 +517,22 @@ describe("Standard Ebooks OPDS auth and public catalog fallback", () => {
     expect(calls[0].headers.Authorization).toBeUndefined();
     expect(matches).toHaveLength(2);
     expect(matches[0].downloadUrl).toContain("?source=download");
+  });
+
+  it("skips unreleased not-pd and placeholder-cover stubs like The Fellowship of the Ring that 404 on download", () => {
+    const mixedHtml = `<!doctype html><html><body><ol>
+      <li typeof="schema:Book" about="/ebooks/j-r-r-tolkien/the-fellowship-of-the-ring" class="ribbon not-pd">
+        <div class="thumbnail-container"><a href="/ebooks/j-r-r-tolkien/the-fellowship-of-the-ring"><div class="placeholder-cover"></div></a></div>
+        <p><a href="/ebooks/j-r-r-tolkien/the-fellowship-of-the-ring" property="schema:url"><span property="schema:name">The Fellowship of the Ring</span></a></p>
+        <p class="author" property="schema:author"><span property="schema:name">J. R. R. Tolkien</span></p>
+      </li>
+      ${SE_CATALOG_HTML}
+    </ol></body></html>`;
+    const matches = parseStandardEbooksCatalogHtml(mixedHtml);
+    expect(matches.map((m) => m.title)).toEqual([
+      "Wuthering Heights",
+      "Crime and Punishment"
+    ]);
   });
 });
 
