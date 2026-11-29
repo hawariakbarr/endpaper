@@ -8,7 +8,14 @@ const DEFAULT_LIBGEN_DOMAIN = "https://libgen.li";
 const DEFAULT_SEARCH_TIMEOUT_MS = 4_000;
 const ADS_TIMEOUT_MS = 15_000;
 const CDN_TIMEOUT_MS = 60_000;
+const DEFAULT_STALL_TIMEOUT_MS = 25_000;
+const DEFAULT_BODY_TIMEOUT_MS = 120_000;
+const DEFAULT_MIN_THROTTLE_PROBE_MS = 10_000;
+const DEFAULT_PROGRESS_INTERVAL_MS = 400;
+const THROTTLE_CHECK_MIN_BYTES = 4 * 1024 * 1024;
+const PREFERRED_MAX_EPUB_BYTES = 8 * 1024 * 1024;
 const MAX_EBOOK_BYTES = 50 * 1024 * 1024;
+const SIZE_LIMIT_ERROR_MESSAGE = "Remote ebook exceeds the 50 MB size limit.";
 const MAX_REDIRECT_HOPS = 5;
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -25,6 +32,20 @@ export class LibgenDownloadError extends Error {
     super(message);
     this.name = "LibgenDownloadError";
   }
+}
+
+export interface LibgenProgressEvent {
+  receivedBytes: number;
+  totalBytes?: number;
+  speedBytesPerSec: number;
+}
+
+export interface ResolveLibgenOptions {
+  stallTimeoutMs?: number;
+  bodyTimeoutMs?: number;
+  minThrottleProbeMs?: number;
+  progressIntervalMs?: number;
+  onProgress?: (event: LibgenProgressEvent) => void;
 }
 
 export interface ResolvedLibgenBuffer {
@@ -127,15 +148,47 @@ async function fetchViaSocksProxy(
           return;
         }
 
+        let settled = false;
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
             res.on("data", (chunk: Buffer) => {
-              controller.enqueue(new Uint8Array(chunk));
+              if (!settled) controller.enqueue(new Uint8Array(chunk));
             });
-            res.on("end", () => controller.close());
-            res.on("error", (err) => controller.error(err));
+            res.on("end", () => {
+              if (!settled) {
+                settled = true;
+                controller.close();
+              }
+            });
+            res.on("error", (err) => {
+              if (!settled) {
+                settled = true;
+                controller.error(err);
+              }
+            });
+            res.on("aborted", () => {
+              if (!settled) {
+                settled = true;
+                controller.error(
+                  new LibgenDownloadError(
+                    "LibGen CDN connection aborted mid-download."
+                  )
+                );
+              }
+            });
+            res.on("close", () => {
+              if (!settled && !res.complete) {
+                settled = true;
+                controller.error(
+                  new LibgenDownloadError(
+                    "LibGen CDN closed the connection before completing the download."
+                  )
+                );
+              }
+            });
           },
           cancel() {
+            settled = true;
             res.destroy();
           }
         });
@@ -238,36 +291,146 @@ async function fetchWithSafeRedirects(
 
 async function readResponseBytesBounded(
   res: Response,
-  maxBytes: number
+  maxBytes: number,
+  options?: ResolveLibgenOptions
 ): Promise<Buffer> {
-  const declaredLen = Number(res.headers.get("content-length") || "0");
-  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
-    throw new Error("Remote ebook exceeds the 50 MB size limit.");
+  const rawLen = res.headers.get("content-length");
+  const parsedLen = rawLen ? Number(rawLen) : NaN;
+  const totalBytes =
+    Number.isFinite(parsedLen) && parsedLen > 0 ? parsedLen : undefined;
+  if (totalBytes !== undefined && totalBytes > maxBytes) {
+    throw new Error(SIZE_LIMIT_ERROR_MESSAGE);
   }
+
+  const stallTimeoutMs = options?.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
+  const bodyTimeoutMs = options?.bodyTimeoutMs ?? DEFAULT_BODY_TIMEOUT_MS;
+  const minThrottleProbeMs =
+    options?.minThrottleProbeMs ?? DEFAULT_MIN_THROTTLE_PROBE_MS;
+  const progressIntervalMs =
+    options?.progressIntervalMs ?? DEFAULT_PROGRESS_INTERVAL_MS;
+  const onProgress = options?.onProgress;
 
   const reader = res.body?.getReader();
   if (!reader) {
-    const ab = await res.arrayBuffer();
+    let ab: ArrayBuffer;
+    try {
+      ab = await res.arrayBuffer();
+    } catch (err) {
+      if (err instanceof LibgenDownloadError) throw err;
+      throw new LibgenDownloadError(
+        `LibGen CDN stream failed: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
     if (ab.byteLength > maxBytes) {
-      throw new Error("Remote ebook exceeds the 50 MB size limit.");
+      throw new Error(SIZE_LIMIT_ERROR_MESSAGE);
+    }
+    if (onProgress) {
+      onProgress({
+        receivedBytes: ab.byteLength,
+        ...(totalBytes !== undefined ? { totalBytes } : {}),
+        speedBytesPerSec: ab.byteLength
+      });
     }
     return Buffer.from(ab);
   }
 
+  const startedAt = Date.now();
+  let lastProgressAt = 0;
   const chunks: Buffer[] = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel();
-        throw new Error("Remote ebook exceeds the 50 MB size limit.");
-      }
-      chunks.push(Buffer.from(value));
+
+  const emitProgress = (force = false) => {
+    if (!onProgress) return;
+    const now = Date.now();
+    if (
+      !force &&
+      progressIntervalMs > 0 &&
+      now - lastProgressAt < progressIntervalMs
+    ) {
+      return;
     }
+    lastProgressAt = now;
+    const elapsedSec = Math.max((now - startedAt) / 1000, 0.001);
+    onProgress({
+      receivedBytes: total,
+      ...(totalBytes !== undefined ? { totalBytes } : {}),
+      speedBytesPerSec: total / elapsedSec
+    });
+  };
+
+  const readChunkWithTimeout = async (timeoutMs: number) => {
+    if (timeoutMs <= 0) {
+      throw new LibgenDownloadError(
+        `LibGen CDN download timed out after ${(total / (1024 * 1024)).toFixed(1)} MB.`
+      );
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(
+              new LibgenDownloadError(
+                `LibGen CDN download timed out after ${(total / (1024 * 1024)).toFixed(1)} MB.`
+              )
+            );
+          }, timeoutMs);
+        })
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  };
+
+  try {
+    for (;;) {
+      const remainingBodyMs = bodyTimeoutMs - (Date.now() - startedAt);
+      const stepTimeoutMs = Math.min(stallTimeoutMs, remainingBodyMs);
+      const { done, value } = await readChunkWithTimeout(stepTimeoutMs);
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error(SIZE_LIMIT_ERROR_MESSAGE);
+        }
+        chunks.push(Buffer.from(value));
+        emitProgress(false);
+
+        const elapsedMs = Date.now() - startedAt;
+        if (
+          totalBytes !== undefined &&
+          totalBytes > THROTTLE_CHECK_MIN_BYTES &&
+          elapsedMs >= minThrottleProbeMs &&
+          total > 0 &&
+          total < totalBytes
+        ) {
+          const speedBps = total / (elapsedMs / 1000);
+          const estimatedTotalMs = (totalBytes / speedBps) * 1000;
+          if (estimatedTotalMs > bodyTimeoutMs * 1.5) {
+            await reader.cancel().catch(() => {});
+            throw new LibgenDownloadError(
+              `LibGen CDN is throttling this ${(totalBytes / (1024 * 1024)).toFixed(1)} MB file (~${Math.max(1, Math.round(speedBps / 1024))} KB/s). Pick a Z-Library/WeLib edition or a smaller EPUB.`
+            );
+          }
+        }
+      }
+    }
+  } catch (err) {
+    await reader.cancel().catch(() => {});
+    if (err instanceof Error && err.message === SIZE_LIMIT_ERROR_MESSAGE) {
+      throw err;
+    }
+    if (err instanceof LibgenDownloadError) {
+      throw err;
+    }
+    throw new LibgenDownloadError(
+      `LibGen CDN stream failed: ${err instanceof Error ? err.message : String(err)}`
+    );
   }
+
+  emitProgress(true);
   return Buffer.concat(chunks);
 }
 
@@ -360,6 +523,32 @@ export function parseLibgenSourceRef(ref: string): string {
   return match[1].toLowerCase();
 }
 
+function parseSizeLabelToBytes(label: string): number | null {
+  const match = /(\d+(?:\.\d+)?)\s*(GB|MB|KB|B)\b/i.exec(label);
+  if (!match) return null;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value) || value < 0) return null;
+  const unit = match[2].toUpperCase();
+  if (unit === "GB") return value * 1024 * 1024 * 1024;
+  if (unit === "MB") return value * 1024 * 1024;
+  if (unit === "KB") return value * 1024;
+  return value;
+}
+
+function rankByPreferredSize(matches: EbookMatch[]): EbookMatch[] {
+  const preferred: EbookMatch[] = [];
+  const oversized: EbookMatch[] = [];
+  for (const match of matches) {
+    const bytes = parseSizeLabelToBytes(match.label);
+    if (bytes !== null && bytes > PREFERRED_MAX_EPUB_BYTES) {
+      oversized.push(match);
+    } else {
+      preferred.push(match);
+    }
+  }
+  return [...preferred, ...oversized];
+}
+
 // --- network API ---
 
 /** Never throws. Search libgen.li anonymously and return epub/pdf matches (cap 10). */
@@ -378,8 +567,8 @@ export async function searchLibgen(
     if (!res.ok) return [];
     const html = await res.text();
     const parsed = parseLibgenSearchHtml(html);
-    const epubs = parsed.filter((m) => m.format === "epub");
-    const pdfs = parsed.filter((m) => m.format === "pdf");
+    const epubs = rankByPreferredSize(parsed.filter((m) => m.format === "epub"));
+    const pdfs = rankByPreferredSize(parsed.filter((m) => m.format === "pdf"));
     return [...epubs, ...pdfs].slice(0, 10);
   } catch {
     return [];
@@ -393,7 +582,8 @@ export async function searchLibgen(
  * The key is minted fresh per request; never persist it.
  */
 export async function resolveLibgenBuffer(
-  sourceRef: string
+  sourceRef: string,
+  options?: ResolveLibgenOptions
 ): Promise<ResolvedLibgenBuffer> {
   const md5 = parseLibgenSourceRef(sourceRef);
   const domain = getLibgenDomain();
@@ -428,7 +618,11 @@ export async function resolveLibgenBuffer(
       `LibGen CDN request failed with HTTP ${cdnRes.status}.`
     );
   }
-  const buffer = await readResponseBytesBounded(cdnRes, MAX_EBOOK_BYTES);
+  const buffer = await readResponseBytesBounded(
+    cdnRes,
+    MAX_EBOOK_BYTES,
+    options
+  );
   const format = inferFormatFromMagic(buffer);
   return { buffer, format, filename: `libgen-${md5}.${format}` };
 }

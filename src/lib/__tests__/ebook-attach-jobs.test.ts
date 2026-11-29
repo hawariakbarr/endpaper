@@ -421,13 +421,37 @@ describe("Async Ebook Attach Jobs Seam", () => {
     ).toThrow(LibgenInvalidRefError);
   });
 
-  it("returns a queued job for libgen, resolves through the connector, and completes", async () => {
+  it("returns a queued job for libgen, streams live progress, resolves through the connector, and completes", async () => {
     const fakeEpub = Buffer.from([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]);
-    const resolveLibgen = vi.fn(async () => ({
-      buffer: fakeEpub,
-      format: "epub" as const,
-      filename: "libgen-17ba04c1dd9cde1eb29d31d88e8696d8.epub"
-    }));
+    let observedProgressMsg = "";
+    let releaseDownload!: () => void;
+    const downloadGate = new Promise<void>((resolve) => {
+      releaseDownload = resolve;
+    });
+    const resolveLibgen = vi.fn(
+      async (
+        _ref: string,
+        opts?: {
+          onProgress?: (ev: {
+            receivedBytes: number;
+            totalBytes?: number;
+            speedBytesPerSec: number;
+          }) => void;
+        }
+      ) => {
+        opts?.onProgress?.({
+          receivedBytes: 2 * 1024 * 1024,
+          totalBytes: 10 * 1024 * 1024,
+          speedBytesPerSec: 500 * 1024
+        });
+        await downloadGate;
+        return {
+          buffer: fakeEpub,
+          format: "epub" as const,
+          filename: "libgen-17ba04c1dd9cde1eb29d31d88e8696d8.epub"
+        };
+      }
+    );
     const saveFile = vi.fn(async () => ({ sizeBytes: fakeEpub.length }));
     const updateBook = vi.fn(async (id: string, patch: Partial<Book>) => ({
       ...makeBook(id),
@@ -448,10 +472,19 @@ describe("Async Ebook Attach Jobs Seam", () => {
     });
 
     expect(job.status).toBe("queued");
+    await vi.waitFor(() => {
+      const snap = getRemoteAttachJob(job.id, "book-libgen-1");
+      expect(snap?.message).toContain("2.0 / 10.0 MB");
+      observedProgressMsg = snap?.message || "";
+    });
+    expect(observedProgressMsg).toContain("500 KB/s");
+    releaseDownload();
+
     const terminal = await waitForTerminalJob(job.id, "book-libgen-1");
     expect(terminal.status).toBe("completed");
     expect(resolveLibgen).toHaveBeenCalledWith(
-      "libgen:17ba04c1dd9cde1eb29d31d88e8696d8"
+      "libgen:17ba04c1dd9cde1eb29d31d88e8696d8",
+      expect.objectContaining({ onProgress: expect.any(Function) })
     );
     expect(saveFile).toHaveBeenCalledTimes(1);
     expect(updateBook).toHaveBeenCalledTimes(1);

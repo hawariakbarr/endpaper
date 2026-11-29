@@ -133,6 +133,25 @@ describe("LibGen libgen.li client", () => {
       });
       expect(await searchLibgen("verity")).toEqual([]);
     });
+
+    it("ranks reasonable-sized epubs (<= 8 MB) ahead of oversized epubs (> 8 MB)", async () => {
+      const HUGE_EPUB_ROW = `<tr> <td><a href="edition.php?id=1">Strange Buildings</a></td> <td>Uketsu</td> <td>Pub</td> <td><nobr>2025</nobr></td> <td>English</td> <td>0</td> <td><nobr><a href="/file.php?id=1">20 MB</a></nobr></td> <td>epub</td> <td><a href="/ads.php?md5=abb18378afb139f91836ab4481fa3625">1</a></td> </tr>`;
+      const BIG_EPUB_ROW = `<tr> <td><a href="edition.php?id=2">Strange Buildings</a></td> <td>Uketsu</td> <td>Pub</td> <td><nobr>2025</nobr></td> <td>English</td> <td>0</td> <td><nobr><a href="/file.php?id=2">10 MB</a></nobr></td> <td>epub</td> <td><a href="/ads.php?md5=ef60485d0168a2c9e23b6c30567cb0c5">1</a></td> </tr>`;
+      const COMPACT_EPUB_ROW = `<tr> <td><a href="edition.php?id=3">Strange Buildings</a></td> <td>Uketsu</td> <td>Pub</td> <td><nobr>2025</nobr></td> <td>English</td> <td>0</td> <td><nobr><a href="/file.php?id=3">1.8 MB</a></nobr></td> <td>epub</td> <td><a href="/ads.php?md5=11111111111111111111111111111111">1</a></td> </tr>`;
+      globalThis.fetch = vi.fn(
+        async () =>
+          new Response(`<table>${HUGE_EPUB_ROW}${BIG_EPUB_ROW}${COMPACT_EPUB_ROW}</table>`, {
+            status: 200
+          })
+      );
+
+      const matches = await searchLibgen("strange buildings uketsu");
+      expect(matches.map((m) => m.downloadUrl)).toEqual([
+        "libgen:11111111111111111111111111111111",
+        "libgen:abb18378afb139f91836ab4481fa3625",
+        "libgen:ef60485d0168a2c9e23b6c30567cb0c5"
+      ]);
+    });
   });
 
   describe("resolveLibgenBuffer", () => {
@@ -245,6 +264,119 @@ describe("LibGen libgen.li client", () => {
         LibgenInvalidRefError
       );
       expect(spy).not.toHaveBeenCalled();
+    });
+
+    it("throws LibgenDownloadError when body stream stalls past stallTimeoutMs", async () => {
+      const adsHtml = `<a href="get.php?md5=17ba04c1dd9cde1eb29d31d88e8696d8&amp;key=KEY1">dl</a>`;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes("/ads.php?md5=")) {
+          return new Response(adsHtml, { status: 200 });
+        }
+        const stalledStream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array([0x50, 0x4b, 0x03, 0x04]));
+            // Intentionally never enqueue another chunk or close
+          }
+        });
+        return new Response(stalledStream, {
+          status: 200,
+          headers: { "content-length": "100000" }
+        });
+      });
+
+      await expect(
+        resolveLibgenBuffer("libgen:17ba04c1dd9cde1eb29d31d88e8696d8", {
+          stallTimeoutMs: 60,
+          bodyTimeoutMs: 500
+        })
+      ).rejects.toThrow(LibgenDownloadError);
+    });
+
+    it("wraps mid-stream aborted errors in LibgenDownloadError so they map to 502", async () => {
+      const adsHtml = `<a href="get.php?md5=17ba04c1dd9cde1eb29d31d88e8696d8&amp;key=KEY1">dl</a>`;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes("/ads.php?md5=")) {
+          return new Response(adsHtml, { status: 200 });
+        }
+        const failingStream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            controller.error(new Error("aborted"));
+          }
+        });
+        return new Response(failingStream, { status: 200 });
+      });
+
+      await expect(
+        resolveLibgenBuffer("libgen:17ba04c1dd9cde1eb29d31d88e8696d8")
+      ).rejects.toThrow(LibgenDownloadError);
+    });
+
+    it("fails fast with LibgenDownloadError when CDN severely throttles a large file", async () => {
+      const adsHtml = `<a href="get.php?md5=17ba04c1dd9cde1eb29d31d88e8696d8&amp;key=KEY1">dl</a>`;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes("/ads.php?md5=")) {
+          return new Response(adsHtml, { status: 200 });
+        }
+        let count = 0;
+        const slowStream = new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            await new Promise((r) => setTimeout(r, 25));
+            count++;
+            if (count > 20) {
+              controller.close();
+              return;
+            }
+            controller.enqueue(new Uint8Array(512));
+          }
+        });
+        return new Response(slowStream, {
+          status: 200,
+          headers: { "content-length": String(10 * 1024 * 1024) }
+        });
+      });
+
+      await expect(
+        resolveLibgenBuffer("libgen:17ba04c1dd9cde1eb29d31d88e8696d8", {
+          bodyTimeoutMs: 1000,
+          stallTimeoutMs: 500,
+          minThrottleProbeMs: 40
+        })
+      ).rejects.toThrow(/throttling/i);
+    });
+
+    it("reports download progress via onProgress callback", async () => {
+      const adsHtml = `<a href="get.php?md5=17ba04c1dd9cde1eb29d31d88e8696d8&amp;key=KEY1">dl</a>`;
+      const chunk1 = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4]);
+      const chunk2 = new Uint8Array([5, 6, 7, 8]);
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes("/ads.php?md5=")) {
+          return new Response(adsHtml, { status: 200 });
+        }
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(chunk1);
+            controller.enqueue(chunk2);
+            controller.close();
+          }
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "content-length": String(chunk1.length + chunk2.length) }
+        });
+      });
+
+      const events: Array<{ receivedBytes: number; totalBytes?: number }> = [];
+      const resolved = await resolveLibgenBuffer(
+        "libgen:17ba04c1dd9cde1eb29d31d88e8696d8",
+        {
+          progressIntervalMs: 0,
+          onProgress: (ev) => events.push(ev)
+        }
+      );
+      expect(resolved.buffer.length).toBe(12);
+      expect(events.length).toBeGreaterThan(0);
+      expect(events[events.length - 1].receivedBytes).toBe(12);
+      expect(events[events.length - 1].totalBytes).toBe(12);
     });
   });
 

@@ -235,7 +235,20 @@ export function startRemoteAttachJob(
           status: "downloading",
           message: "Downloading ebook from LibGen..."
         });
-        resolved = await resolveLibgenFn(params.sourceRef);
+        resolved = await resolveLibgenFn(params.sourceRef, {
+          onProgress: (ev) => {
+            if (registry.latestByBookId.get(params.bookId) !== job.id) return;
+            const recvMb = (ev.receivedBytes / (1024 * 1024)).toFixed(1);
+            const speedKb = Math.max(1, Math.round(ev.speedBytesPerSec / 1024));
+            const message = ev.totalBytes
+              ? `Downloading from LibGen (${recvMb} / ${(ev.totalBytes / (1024 * 1024)).toFixed(1)} MB · ${speedKb} KB/s)...`
+              : `Downloading from LibGen (${recvMb} MB)...`;
+            patchJob({
+              status: "downloading",
+              message
+            });
+          }
+        });
       } else {
         patchJob({
           status: "downloading",
