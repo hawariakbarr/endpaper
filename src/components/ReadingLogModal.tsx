@@ -306,7 +306,7 @@ export function ReadingLogModal({
 
         {tab === "card" && (
           <>
-            {/* Warm Tactile Ex Libris Member Card */}
+            {/* Warm Tactile Endpaper Member Card */}
             <section className="border-b border-[var(--hairline)] py-5 sm:py-6">
               <div
                 data-testid="member-card"
@@ -321,7 +321,7 @@ export function ReadingLogModal({
 
                 <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
                   <div>
-                    <span className="lbl text-[var(--cobalt)]">Ex Libris</span>
+                    <span className="lbl text-[var(--cobalt)]">Endpaper</span>
                     <p className="serif mt-1 text-3xl font-normal tracking-[-0.02em]">
                       {BIRTHDAY_CONFIG.recipientName}
                     </p>

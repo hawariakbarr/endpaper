@@ -145,7 +145,7 @@ export function BookCoverGraphic({
       {!compact && (
         <div className="relative z-10 flex items-center justify-between pt-1">
           <span className="lbl text-[8.5px] opacity-80">
-            {book.isPersonalJournal ? "EX LIBRIS" : book.publishedYear || "EDITION"}
+            {book.isPersonalJournal ? "ENDPAPER" : book.publishedYear || "EDITION"}
           </span>
           <span className="lbl text-[8.5px] opacity-70">
             {book.isPersonalJournal ? "VOL. I" : book.format.toUpperCase()}

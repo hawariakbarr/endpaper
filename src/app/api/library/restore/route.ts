@@ -148,7 +148,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            "Invalid backup file. Expected an Ex Libris, Mila v1 or v2 JSON export."
+            "Invalid backup file. Expected an Endpaper v1 or v2 JSON export."
         },
         { status: 400 }
       );

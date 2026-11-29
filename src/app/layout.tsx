@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Ex Libris, Mila",
+  title: "Endpaper",
   description:
     "Mila's personal 3D bookshelf, Kindle reading tracker, and hybrid ink-and-paper journal.",
   manifest: "/manifest.webmanifest",
@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "Ex Libris, Mila"
+    title: "Endpaper"
   }
 };
 

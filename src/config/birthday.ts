@@ -22,11 +22,11 @@ export interface BirthdayConfig {
  * edition date, and starter bookshelf.
  */
 export const BIRTHDAY_CONFIG: BirthdayConfig = {
-  libraryTitle: "Ex Libris, Mila",
+  libraryTitle: "Endpaper",
   librarySublabel: "PERSONAL LIBRARY & NOTEBOOK",
   recipientName: "Mila",
   editionDate: "BIRTHDAY EDITION",
-  colophon: "EX LIBRIS, MILA. MADE FOR QUIET PAGES & LATE-NIGHT KINDLE CHAPTERS.",
+  colophon: "ENDPAPER · MADE FOR QUIET PAGES & LATE-NIGHT KINDLE CHAPTERS.",
   letterGreeting: "Selamat ulang tahun, Mila.",
   letterParagraphs: [
     "Karena kamu selalu punya buku yang sedang dibaca di meja, satu lagi yang terbuka di Kindle, dan buku catatan kecil untuk pikiran-pikiran acak di sela hari, saya membuatkan rak kecil ini khusus untukmu.",

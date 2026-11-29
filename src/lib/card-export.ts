@@ -82,7 +82,7 @@ export function formatMinutesCompact(totalMinutes: number): string {
 }
 
 /**
- * Renders a 1080x1350 archival Ex Libris Member Card PNG ready to download/share.
+ * Renders a 1080x1350 archival Endpaper Member Card PNG ready to download/share.
  */
 export function renderMemberCardPng(
   record: ReadingRecordSummary,
@@ -128,7 +128,7 @@ export function renderMemberCardPng(
   // Owner + Member Since
   ctx.fillStyle = p.accent;
   ctx.font = '600 20px "Inter Tight", system-ui, sans-serif';
-  ctx.fillText("EX LIBRIS", 140, 265);
+  ctx.fillText("ENDPAPER", 140, 265);
   ctx.textAlign = "right";
   ctx.fillStyle = p.muted;
   ctx.fillText("MEMBER SINCE", 940, 265);
@@ -249,7 +249,7 @@ export function renderMemberCardPng(
 
   ctx.fillStyle = p.muted;
   ctx.font = '600 18px "Inter Tight", system-ui, sans-serif';
-  ctx.fillText(`EX LIBRIS, ${recipientName.toUpperCase()}`, 540, 1178);
+  ctx.fillText(`ENDPAPER · ${recipientName.toUpperCase()}`, 540, 1178);
   ctx.textAlign = "left";
 
   return canvas.toDataURL("image/png");
@@ -328,7 +328,7 @@ export function renderQuoteCardPng(opts: {
   ctx.textAlign = "right";
   ctx.fillStyle = p.muted;
   ctx.font = '600 18px "Inter Tight", system-ui, sans-serif';
-  ctx.fillText(`EX LIBRIS, ${opts.recipientName.toUpperCase()}`, 948, 1212);
+  ctx.fillText(`ENDPAPER · ${opts.recipientName.toUpperCase()}`, 948, 1212);
   ctx.textAlign = "left";
 
   return canvas.toDataURL("image/png");
@@ -396,7 +396,7 @@ export function renderStampCardPng(
   ctx.stroke();
 
   ctx.font = 'italic 400 44px "Newsreader", Georgia, serif';
-  ctx.fillText("Ex Libris", 540, sy + 274);
+  ctx.fillText("Endpaper", 540, sy + 274);
 
   ctx.font = '600 24px "Inter Tight", system-ui, sans-serif';
   ctx.fillText(stamp.title.toUpperCase(), 540, sy + 448);
@@ -418,7 +418,7 @@ export function renderStampCardPng(
 
   ctx.fillStyle = p.muted;
   ctx.font = '600 18px "Inter Tight", system-ui, sans-serif';
-  ctx.fillText(`EX LIBRIS, ${recipientName.toUpperCase()}`, 540, 1195);
+  ctx.fillText(`ENDPAPER · ${recipientName.toUpperCase()}`, 540, 1195);
   ctx.textAlign = "left";
 
   return canvas.toDataURL("image/png");

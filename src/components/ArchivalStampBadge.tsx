@@ -90,7 +90,7 @@ export function ArchivalStampBadge({
           )}
         </div>
         <span className="lbl relative z-10 max-w-full truncate text-[7px]">
-          EX LIBRIS
+          ENDPAPER
         </span>
       </div>
 

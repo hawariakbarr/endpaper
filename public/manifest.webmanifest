@@ -1,6 +1,6 @@
 {
-  "name": "Ex Libris, Mila",
-  "short_name": "Ex Libris",
+  "name": "Endpaper",
+  "short_name": "Endpaper",
   "description": "Mila's personal 3D bookshelf, reading tracker, and hybrid ink-and-paper journal.",
   "start_url": "/",
   "display": "standalone",
