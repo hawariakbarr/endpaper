@@ -1,0 +1,103 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetAiFallbackCache } from "@/lib/ai";
+import {
+  resetBookSearchCaches,
+  searchBooksHybrid
+} from "@/lib/book-lookup";
+
+describe("searchBooksHybrid latency budget seam", () => {
+  const originalEnv = { ...process.env };
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    process.env = { ...originalEnv };
+    process.env.AI_BASE_URL = "https://mock-9router.local/v1";
+    process.env.AI_API_KEY = "sk-test-key";
+    process.env.AI_TEXT_MODEL = "mock-text-model";
+    delete process.env.WELIB_COOKIE;
+    resetBookSearchCaches();
+    resetAiFallbackCache();
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    globalThis.fetch = originalFetch;
+    resetBookSearchCaches();
+    resetAiFallbackCache();
+    vi.restoreAllMocks();
+  });
+
+  it("resolves promptly with catalog and Ebook Source matches when AI stalls beyond budget", async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+
+      // Simulate stalled AI endpoint that would otherwise hang 15s
+      if (url.includes("mock-9router.local")) {
+        return await new Promise<Response>((_resolve, reject) => {
+          const timer = setTimeout(() => {
+            reject(new Error("stalled"));
+          }, 15_000);
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              reject(new DOMException("Aborted", "AbortError"));
+            },
+            { once: true }
+          );
+        });
+      }
+
+      if (url.includes("openlibrary.org/search.json")) {
+        return new Response(
+          JSON.stringify({
+            docs: [
+              {
+                key: "/works/OL1W",
+                title: "Pride and Prejudice",
+                author_name: ["Jane Austen"],
+                first_publish_year: 1813
+              }
+            ]
+          }),
+          { status: 200 }
+        );
+      }
+
+      if (url.includes("gutendex.com/books")) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                id: 1342,
+                title: "Pride and Prejudice",
+                authors: [{ name: "Austen, Jane" }],
+                formats: {
+                  "application/epub+zip":
+                    "https://www.gutenberg.org/ebooks/1342.epub.images"
+                }
+              }
+            ]
+          }),
+          { status: 200 }
+        );
+      }
+
+      return new Response("", { status: 404 });
+    }) as typeof fetch;
+
+    const start = Date.now();
+    const res = await searchBooksHybrid("Pride and Prejudice", undefined, {
+      totalBudgetMs: 400,
+      aiTimeoutMs: 120
+    });
+    const elapsed = Date.now() - start;
+
+    expect(elapsed).toBeLessThan(1000);
+    expect(res.usedAi).toBe(false);
+    expect(res.candidates.length).toBeGreaterThanOrEqual(1);
+    const pride = res.candidates.find((c) => c.title === "Pride and Prejudice");
+    expect(pride).toBeDefined();
+    expect(pride?.ebookMatches?.some((m) => m.source === "gutendex")).toBe(true);
+  });
+});

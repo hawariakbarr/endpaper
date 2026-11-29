@@ -3,6 +3,8 @@ import {
   WeLibCookieExpiredError,
   WeLibDownloadError,
   WeLibInvalidRefError,
+  type WelibProgressEvent,
+  parseWelibDownloadToken,
   parseWelibSearchHtml,
   parseWelibSlowDownloadPage,
   parseWelibSourceRef,
@@ -228,35 +230,62 @@ describe("WeLib client", () => {
     });
   });
 
+  describe("parseWelibDownloadToken", () => {
+    it("extracts inline JS download_token from /md5 page HTML", () => {
+      const md5Html = `<script>var expiration = new Date(); document.cookie = 'download_token=FUDL8J4JJ9XZ;path=/;expires=' + expiration.toUTCString();</script>`;
+      expect(parseWelibDownloadToken(md5Html)).toBe("FUDL8J4JJ9XZ");
+      expect(parseWelibDownloadToken("<html><body>No token</body></html>")).toBeNull();
+    });
+  });
+
   describe("resolveWelibBuffer", () => {
-    it("throws WeLibCookieExpiredError on 302 to /verify_captcha", async () => {
-      globalThis.fetch = vi.fn().mockResolvedValue(
+    it("throws WeLibCookieExpiredError immediately when /md5 redirects to /verify_captcha", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(
         new Response(null, {
           status: 302,
           headers: { location: "/verify_captcha" }
         })
-      ) as typeof fetch;
+      );
+      globalThis.fetch = fetchMock as typeof fetch;
 
       await expect(
         resolveWelibBuffer("86aa9e675263d9b2a9400d56ae0565a9", {
           sleepFn: async () => undefined
         })
       ).rejects.toThrow(WeLibCookieExpiredError);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
-    it("follows two-GET countdown flow, refreshes session cookie, and fetches y-cdn-y without cookies", async () => {
+    it("fetches /md5 first for fresh download_token, sends Referer, follows countdown, emits stages, and downloads cookieless", async () => {
       const fakeEpub = Buffer.concat([
         Buffer.from([0x50, 0x4b, 0x03, 0x04]),
         Buffer.from("welib-alchemist-epub")
       ]);
       const sleeps: number[] = [];
-      const sentCookies: Array<string | null> = [];
+      const stages: WelibProgressEvent[] = [];
+      const requests: Array<{ url: string; cookie: string | null; referer: string | null }> = [];
       let slowCall = 0;
 
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         const headers = new Headers(init?.headers);
-        sentCookies.push(headers.get("cookie"));
+        requests.push({
+          url,
+          cookie: headers.get("cookie"),
+          referer: headers.get("referer")
+        });
+
+        if (url.endsWith("/md5/86aa9e675263d9b2a9400d56ae0565a9")) {
+          return new Response(
+            `<script>document.cookie = 'download_token=FRESHTOKEN99;path=/';</script>`,
+            {
+              status: 200,
+              headers: {
+                "set-cookie": "session=md5_sess_1; Path=/; HttpOnly"
+              }
+            }
+          );
+        }
 
         if (url.includes("/slow_download/86aa9e675263d9b2a9400d56ae0565a9/0/0")) {
           slowCall++;
@@ -284,26 +313,47 @@ describe("WeLib client", () => {
       const result = await resolveWelibBuffer("welib:86aa9e675263d9b2a9400d56ae0565a9", {
         sleepFn: async (ms) => {
           sleeps.push(ms);
-        }
+        },
+        onProgress: (ev) => stages.push(ev)
       });
 
       expect(result.format).toBe("epub");
       expect(result.buffer.equals(fakeEpub)).toBe(true);
       expect(sleeps).toEqual([32_000]);
-      // Second slow_download call carries the refreshed Flask session cookie
-      expect(sentCookies[1]).toContain("session=refreshed_sess_2");
-      // Final y-cdn-y GET sends NO cookies
-      expect(sentCookies[2]).toBeNull();
+      expect(stages).toEqual([
+        { stage: "fetching_token" },
+        { stage: "waiting_countdown", waitSeconds: 32 },
+        { stage: "downloading" }
+      ]);
+      // Request 0 = /md5, Request 1 = slow_download #1 (carries fresh download_token + Referer)
+      expect(requests[0].url).toBe("https://welib.gl/md5/86aa9e675263d9b2a9400d56ae0565a9");
+      expect(requests[1].cookie).toContain("download_token=FRESHTOKEN99");
+      expect(requests[1].cookie).toContain("session=md5_sess_1");
+      expect(requests[1].referer).toBe("https://welib.gl/md5/86aa9e675263d9b2a9400d56ae0565a9");
+      // Request 2 = slow_download #2 carries refreshed session cookie
+      expect(requests[2].cookie).toContain("session=refreshed_sess_2");
+      expect(requests[2].cookie).toContain("download_token=FRESHTOKEN99");
+      // Request 3 = final y-cdn-y GET sends NO cookies
+      expect(requests[3].cookie).toBeNull();
     });
 
-    it("fails after three consecutive non-final slow_download responses", async () => {
+    it("fails after three consecutive non-final slow_download responses and re-fetches /md5 token on retry", async () => {
       const sleeps: number[] = [];
-      globalThis.fetch = vi.fn().mockImplementation(async () =>
-        new Response(null, {
+      let md5Calls = 0;
+      globalThis.fetch = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/md5/86aa9e675263d9b2a9400d56ae0565a9")) {
+          md5Calls++;
+          return new Response(
+            `<script>document.cookie = 'download_token=TOK${md5Calls};path=/';</script>`,
+            { status: 200 }
+          );
+        }
+        return new Response(null, {
           status: 302,
           headers: { location: "/md5/86aa9e675263d9b2a9400d56ae0565a9" }
-        })
-      ) as typeof fetch;
+        });
+      }) as typeof fetch;
 
       await expect(
         resolveWelibBuffer("86aa9e675263d9b2a9400d56ae0565a9", {
@@ -313,6 +363,7 @@ describe("WeLib client", () => {
         })
       ).rejects.toThrow(WeLibDownloadError);
       expect(sleeps).toEqual([60_000, 60_000]);
+      expect(md5Calls).toBe(3);
     });
   });
 });

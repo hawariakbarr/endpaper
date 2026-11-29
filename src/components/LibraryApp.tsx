@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Books,
   CalendarBlank,
@@ -16,6 +16,7 @@ import { BIRTHDAY_CONFIG } from "@/config/birthday";
 import type {
   Book,
   Collection,
+  EbookAttachJobSnapshot,
   JournalPage,
   LibrarySnapshot,
   ShelfScope,
@@ -33,6 +34,10 @@ import { AddBookModal } from "@/components/AddBookModal";
 import { QuickJumpModal } from "@/components/QuickJumpModal";
 import { BirthdayLetterModal } from "@/components/BirthdayLetterModal";
 import { ReadingLogModal } from "@/components/ReadingLogModal";
+import {
+  formatAttachJobStatus,
+  startAttachJobPoll
+} from "@/lib/ebook-attach-poll";
 
 interface LibraryAppProps {
   initialSnapshot: LibrarySnapshot;
@@ -55,6 +60,91 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
   const [showReadingLog, setShowReadingLog] = useState(false);
   const [showBirthdayLetter, setShowBirthdayLetter] = useState(
     !initialSnapshot.settings.birthdayLetterSeen
+  );
+  const [backgroundAttachJobs, setBackgroundAttachJobs] = useState<
+    Array<{ job: EbookAttachJobSnapshot; bookTitle: string }>
+  >([]);
+  const [attachClockNow, setAttachClockNow] = useState(() => Date.now());
+  const [attachNotice, setAttachNotice] = useState<{
+    kind: "success" | "error";
+    bookId: string;
+    text: string;
+  } | null>(null);
+  const pollCancelsRef = useRef<Map<string, () => void>>(new Map());
+
+  // Tick live countdown banner while any background attach job is running
+  useEffect(() => {
+    if (backgroundAttachJobs.length === 0) return;
+    const tickTimer = window.setInterval(() => {
+      setAttachClockNow(Date.now());
+    }, 1000);
+    return () => window.clearInterval(tickTimer);
+  }, [backgroundAttachJobs.length]);
+
+  // Clean up all background job pollers on unmount
+  useEffect(() => {
+    const cancels = pollCancelsRef.current;
+    return () => {
+      for (const cancel of cancels.values()) cancel();
+      cancels.clear();
+    };
+  }, []);
+
+  const handleContinueAttachInBackground = useCallback(
+    (job: EbookAttachJobSnapshot, bookTitle: string) => {
+      setAttachNotice(null);
+      setAttachClockNow(Date.now());
+      setBackgroundAttachJobs((prev) => [
+        ...prev.filter((entry) => entry.job.id !== job.id),
+        { job, bookTitle }
+      ]);
+
+      pollCancelsRef.current.get(job.id)?.();
+      const cancel = startAttachJobPoll(job.bookId, job.id, {
+        onUpdate: (latest) => {
+          setBackgroundAttachJobs((prev) =>
+            prev.map((entry) =>
+              entry.job.id === job.id ? { job: latest, bookTitle } : entry
+            )
+          );
+        },
+        onCompleted: (latest) => {
+          pollCancelsRef.current.delete(job.id);
+          setBackgroundAttachJobs((prev) =>
+            prev.filter((entry) => entry.job.id !== job.id)
+          );
+          if (latest.book) {
+            const updatedBook = latest.book;
+            setSnapshot((prev) => ({
+              ...prev,
+              books: prev.books.map((b) =>
+                b.id === updatedBook.id ? updatedBook : b
+              )
+            }));
+            setAttachNotice({
+              kind: "success",
+              bookId: updatedBook.id,
+              text: `Ebook ready for "${updatedBook.title}".`
+            });
+          }
+        },
+        onFailed: (message) => {
+          pollCancelsRef.current.delete(job.id);
+          setBackgroundAttachJobs((prev) =>
+            prev.filter((entry) => entry.job.id !== job.id)
+          );
+          setAttachNotice({
+            kind: "error",
+            bookId: job.bookId,
+            text: message
+          });
+        },
+        timeoutMessage: `Timed out attaching ebook for "${bookTitle}". You can retry from the Read tab.`,
+        fallbackErrorMessage: `Could not attach ebook for "${bookTitle}". You can attach a file from the Read tab.`
+      });
+      pollCancelsRef.current.set(job.id, cancel);
+    },
+    []
   );
 
   // Sync theme attribute onto <html>
@@ -609,8 +699,59 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
           setActiveTab("all");
           setJumpTargetBookId(book.id);
         }}
+        onBookUpdated={(updated) => {
+          setSnapshot((prev) => ({
+            ...prev,
+            books: prev.books.map((b) => (b.id === updated.id ? updated : b))
+          }));
+        }}
+        onContinueAttachInBackground={handleContinueAttachInBackground}
         onKindleImported={refreshSnapshot}
       />
+
+      {/* Quiet Background Ebook Attach Status Banner */}
+      {(backgroundAttachJobs.length > 0 || attachNotice) && (
+        <div
+          role="status"
+          className="fixed right-4 bottom-20 z-[65] flex max-w-sm items-center gap-3 border border-[var(--hairline)] bg-[var(--sheet)] px-4 py-3 text-xs shadow-md md:bottom-5"
+        >
+          <span
+            className={`min-w-0 flex-1 ${
+              attachNotice && backgroundAttachJobs.length === 0
+                ? attachNotice.kind === "error"
+                  ? "text-[var(--danger)]"
+                  : "text-[var(--sage)]"
+                : "text-[var(--ink)]"
+            }`}
+          >
+            {backgroundAttachJobs.length > 0
+              ? `${backgroundAttachJobs[0].bookTitle}: ${formatAttachJobStatus(backgroundAttachJobs[0].job, attachClockNow)}${backgroundAttachJobs.length > 1 ? ` (+${backgroundAttachJobs.length - 1} more)` : ""}`
+              : attachNotice?.text}
+          </span>
+          {backgroundAttachJobs.length === 0 && attachNotice?.kind === "success" && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpenBookState({ bookId: attachNotice.bookId });
+                setAttachNotice(null);
+              }}
+              className="lbl box-btn box-btn-solid shrink-0 px-2.5 py-1 text-[10px]"
+            >
+              Open
+            </button>
+          )}
+          {backgroundAttachJobs.length === 0 && attachNotice && (
+            <button
+              type="button"
+              onClick={() => setAttachNotice(null)}
+              aria-label="Dismiss ebook notification"
+              className="lbl shrink-0 text-[var(--muted)] hover:text-[var(--ink)]"
+            >
+              ×
+            </button>
+          )}
+        </div>
+      )}
 
       <QuickJumpModal
         open={showQuickJump}

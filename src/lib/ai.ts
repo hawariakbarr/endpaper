@@ -113,7 +113,8 @@ export function resetAiFallbackCache(): void {
 
 async function discover9RouterFallbackModel(
   needsVision: boolean,
-  excludeModel?: string
+  excludeModel?: string,
+  timeoutMs = 6000
 ): Promise<string | null> {
   if (needsVision && cachedFallbackVisionModel && cachedFallbackVisionModel !== excludeModel) {
     return cachedFallbackVisionModel;
@@ -125,10 +126,12 @@ async function discover9RouterFallbackModel(
   const cfg = getAiConfig();
   if (!cfg.configured) return null;
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(400, timeoutMs));
   try {
     const res = await fetch(`${cfg.baseUrl}/models`, {
       headers: { Authorization: `Bearer ${cfg.apiKey}` },
-      signal: AbortSignal.timeout(6000)
+      signal: controller.signal
     });
     if (!res.ok) return null;
     const json = (await res.json()) as { data?: RouterModelEntry[] };
@@ -149,6 +152,8 @@ async function discover9RouterFallbackModel(
     return picked.id;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -160,9 +165,15 @@ async function call9RouterChat(
   const cfg = getAiConfig();
   if (!cfg.configured) return null;
 
+  const deadline = Date.now() + timeoutMs;
+
   const sendOnce = async (payload: Record<string, unknown>) => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 100) {
+      throw new DOMException("Aborted", "AbortError");
+    }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), remaining);
     try {
       return await fetch(`${cfg.baseUrl}/chat/completions`, {
         method: "POST",
@@ -182,14 +193,14 @@ async function call9RouterChat(
     let response = await sendOnce(body);
 
     // If an upstream provider rejects reasoning_effort with HTTP 400, retry without it
-    if (response.status === 400 && "reasoning_effort" in body) {
+    if (response.status === 400 && "reasoning_effort" in body && deadline - Date.now() > 800) {
       const { reasoning_effort: _ignored, ...withoutReasoning } = body;
       void _ignored;
       response = await sendOnce(withoutReasoning);
     }
 
     // If the configured model is missing or unavailable (404/422/502/503), discover an active model and retry once
-    if ([404, 422, 502, 503].includes(response.status)) {
+    if ([404, 422, 502, 503].includes(response.status) && deadline - Date.now() > 1200) {
       const failedModel = String(body.model || "");
       if (needsVision && cachedFallbackVisionModel === failedModel) {
         cachedFallbackVisionModel = null;
@@ -199,9 +210,10 @@ async function call9RouterChat(
       }
       const fallbackModel = await discover9RouterFallbackModel(
         needsVision,
-        failedModel
+        failedModel,
+        Math.min(6000, Math.max(400, deadline - Date.now() - 400))
       );
-      if (fallbackModel && fallbackModel !== failedModel) {
+      if (fallbackModel && fallbackModel !== failedModel && deadline - Date.now() > 500) {
         response = await sendOnce({ ...body, model: fallbackModel });
       }
     }
@@ -223,7 +235,8 @@ async function call9RouterChat(
  * (including synopsis, year, pages, ISBN-13, and categories).
  */
 export async function resolveFuzzyBookQuery(
-  query: string
+  query: string,
+  timeoutMs = 4500
 ): Promise<AiResolvedBookHint[]> {
   const cfg = getAiConfig();
   if (!cfg.configured || !query.trim()) return [];
@@ -246,7 +259,7 @@ export async function resolveFuzzyBookQuery(
         }
       ]
     },
-    18000,
+    timeoutMs,
     false
   );
 

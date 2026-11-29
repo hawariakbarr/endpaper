@@ -307,18 +307,51 @@ function deduplicateCandidates(
   return Array.from(seen.values());
 }
 
+function withDeadline<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  fallback: T
+): Promise<T> {
+  if (timeoutMs <= 0) return Promise.resolve(fallback);
+  return new Promise<T>((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(fallback);
+      }
+    }, timeoutMs);
+    promise
+      .then((value) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(value);
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(fallback);
+        }
+      });
+  });
+}
+
 /**
  * Low-latency hybrid search:
  * 1. Runs fast 9router AI (reasoning_effort="none", full metadata + synopsis) in parallel
- *    with Open Library (+ Google Books when not rate-limited).
+ *    with Open Library (+ Google Books when not rate-limited) and Ebook Source discovery,
+ *    bounded within a ~7s overall latency budget so reverse proxies never time out at 10s.
  * 2. Merges verified covers/ISBNs from the parallel catalog results in 0ms while preserving
  *    AI's rich synopsis and canonical title.
- * 3. Only runs a bounded parallel cover lookup (<=2.2s) for top AI candidates that still
- *    lack both a matched catalog cover and an ISBN cover URL.
+ * 3. Only runs a bounded parallel cover lookup when enough budget remains.
  */
 export async function searchBooksHybrid(
   rawQuery: string,
-  opdsUrl?: string
+  opdsUrl?: string,
+  opts: { totalBudgetMs?: number; aiTimeoutMs?: number } = {}
 ): Promise<{
   candidates: BookSearchCandidate[];
   usedAi: boolean;
@@ -340,11 +373,27 @@ export async function searchBooksHybrid(
     };
   }
 
+  const totalBudgetMs = opts.totalBudgetMs ?? 7000;
+  const deadline = t0 + totalBudgetMs;
+  const fanoutBudgetMs = Math.max(
+    150,
+    Math.min(5000, totalBudgetMs > 1500 ? totalBudgetMs - 1200 : totalBudgetMs)
+  );
+  const aiTimeoutMs = Math.min(opts.aiTimeoutMs ?? 4500, fanoutBudgetMs);
+
   const [aiHints, directOpenLib, directGoogle, legalEbooks] = await Promise.all([
-    resolveFuzzyBookQuery(query),
-    searchOpenLibrary(query, 6, 3500),
-    searchGoogleBooks(query, 5, 3000),
-    discoverLegalEbooks(query, opdsUrl)
+    withDeadline(resolveFuzzyBookQuery(query, aiTimeoutMs), fanoutBudgetMs, []),
+    withDeadline(
+      searchOpenLibrary(query, 6, Math.min(3500, fanoutBudgetMs)),
+      fanoutBudgetMs,
+      []
+    ),
+    withDeadline(
+      searchGoogleBooks(query, 5, Math.min(3000, fanoutBudgetMs)),
+      fanoutBudgetMs,
+      []
+    ),
+    withDeadline(discoverLegalEbooks(query, opdsUrl), fanoutBudgetMs, [])
   ]);
 
   const directCatalog = [...directGoogle, ...directOpenLib];
@@ -418,25 +467,31 @@ export async function searchBooksHybrid(
     };
   });
 
-  // Only fetch covers for up to 2 AI candidates that still have no coverUrl (bounded 2.2s)
+  // Only fetch covers for up to 2 AI candidates if >= 1.5s remains in the total search budget
   const missingCoverCandidates = aiCandidates
     .filter((c) => !c.coverUrl)
     .slice(0, 2);
-  if (missingCoverCandidates.length > 0) {
-    await Promise.all(
-      missingCoverCandidates.map(async (cand) => {
-        const ol = await searchOpenLibrary(
-          `${cand.title} ${cand.authors[0] || ""}`.trim(),
-          1,
-          2200
-        );
-        const match = ol[0];
-        if (!match) return;
-        cand.coverUrl = match.coverUrl;
-        cand.isbn = cand.isbn || match.isbn;
-        cand.pageCount = cand.pageCount || match.pageCount;
-        cand.publishedYear = cand.publishedYear || match.publishedYear;
-      })
+  const remainingForCovers = deadline - Date.now();
+  if (missingCoverCandidates.length > 0 && remainingForCovers >= 1500) {
+    const coverTimeoutMs = Math.min(1800, remainingForCovers - 200);
+    await withDeadline(
+      Promise.all(
+        missingCoverCandidates.map(async (cand) => {
+          const ol = await searchOpenLibrary(
+            `${cand.title} ${cand.authors[0] || ""}`.trim(),
+            1,
+            coverTimeoutMs
+          );
+          const match = ol[0];
+          if (!match) return;
+          cand.coverUrl = match.coverUrl;
+          cand.isbn = cand.isbn || match.isbn;
+          cand.pageCount = cand.pageCount || match.pageCount;
+          cand.publishedYear = cand.publishedYear || match.publishedYear;
+        })
+      ),
+      coverTimeoutMs + 100,
+      undefined
     );
   }
 

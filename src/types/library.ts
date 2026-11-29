@@ -44,6 +44,30 @@ export type ProgressMode = "pages" | "percent";
 
 export type EbookFormat = "epub" | "pdf";
 
+export type EbookAttachJobStage =
+  | "queued"
+  | "fetching_token"
+  | "waiting_countdown"
+  | "downloading"
+  | "saving"
+  | "completed"
+  | "failed";
+
+export interface EbookAttachJobSnapshot {
+  id: string;
+  bookId: string;
+  source: "zlib" | "welib";
+  status: EbookAttachJobStage;
+  message: string;
+  waitSeconds?: number;
+  countdownEndsAt?: number;
+  book?: Book;
+  error?: string;
+  errorStatus?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface EbookMatch {
   format: EbookFormat;
   source:

@@ -172,6 +172,11 @@ export function EbookReaderPane({
   const [pdfContainerWidth, setPdfContainerWidth] = useState(0);
   const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [loadProgress, setLoadProgress] = useState<{
+    loaded: number;
+    total: number;
+  } | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fromCache, setFromCache] = useState(false);
@@ -414,7 +419,9 @@ export function EbookReaderPane({
 
     if (!book.ebookFormat) return;
     let cancelled = false;
+    const abortController = new AbortController();
     setLoading(true);
+    setLoadProgress(null);
     setError(null);
 
     let shimHandle: ReturnType<typeof acquireUnloadShim> | null = null;
@@ -463,7 +470,13 @@ export function EbookReaderPane({
           bookId: book.id,
           format: book.ebookFormat!,
           fileName: book.ebookFileName,
-          sizeBytes: book.ebookSizeBytes
+          sizeBytes: book.ebookSizeBytes,
+          signal: abortController.signal,
+          onProgress: (loadedBytes, totalBytes) => {
+            if (!cancelled) {
+              setLoadProgress({ loaded: loadedBytes, total: totalBytes });
+            }
+          }
         });
         if (cancelled) return;
         setFromCache(loaded.fromCache);
@@ -675,10 +688,11 @@ export function EbookReaderPane({
 
     return () => {
       cancelled = true;
+      abortController.abort();
       cleanupEngines();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [book.id, book.ebookFormat, book.ebookFileName, book.ebookSizeBytes]);
+  }, [book.id, book.ebookFormat, book.ebookFileName, book.ebookSizeBytes, reloadNonce]);
 
   // Render active PDF page onto Retina canvas + extract text for selection/quotes
   useEffect(() => {
@@ -1582,23 +1596,43 @@ export function EbookReaderPane({
             )}
 
             {loading && (
-              <div className="absolute inset-0 z-10 flex items-center justify-center bg-[var(--sheet)]/85">
+              <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-1.5 bg-[var(--sheet)]/85 px-6 text-center">
                 <p className="serif text-base text-[var(--muted)]">
                   Opening {book.ebookFileName || book.title}...
                 </p>
+                {loadProgress && loadProgress.total > 0 && (
+                  <p className="mono text-xs text-[var(--muted)]">
+                    Downloading {formatFileSize(loadProgress.loaded)} /{" "}
+                    {formatFileSize(loadProgress.total)} (
+                    {Math.min(
+                      100,
+                      Math.round((loadProgress.loaded / loadProgress.total) * 100)
+                    )}
+                    %)
+                  </p>
+                )}
               </div>
             )}
 
             {error && (
               <div className="m-auto max-w-md rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger-soft)] p-6 text-center">
                 <p className="text-sm text-[var(--danger)]">{error}</p>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="lbl box-btn mt-4"
-                >
-                  Attach another file
-                </button>
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReloadNonce((n) => n + 1)}
+                    className="lbl box-btn box-btn-solid"
+                  >
+                    Retry download
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="lbl box-btn"
+                  >
+                    Attach another file
+                  </button>
+                </div>
               </div>
             )}
 

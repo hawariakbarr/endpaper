@@ -10,18 +10,11 @@ import {
   saveEbookFile
 } from "@/lib/ebook-storage";
 import {
-  ZlibAuthError,
-  ZlibInvalidRefError,
-  ZlibQuotaError,
-  resolveZlibBuffer
-} from "@/lib/ebook-sources/zlib";
-import {
-  WeLibCookieExpiredError,
-  WeLibDownloadError,
-  WeLibInvalidRefError,
-  parseWelibSourceRef,
-  resolveWelibBuffer
-} from "@/lib/ebook-sources/welib";
+  getRemoteAttachJob,
+  mapAttachError,
+  sanitizeAttachFileName,
+  startRemoteAttachJob
+} from "@/lib/ebook-attach-jobs";
 import { getLibrarySnapshot, updateBook } from "@/lib/storage";
 import type { EbookFormat } from "@/types/library";
 
@@ -44,15 +37,6 @@ const remoteAttachSchema = z
       message: "Provide either remoteUrl or both source and sourceRef."
     }
   );
-
-function sanitizeFileName(raw: string, format: EbookFormat): string {
-  const clean = raw
-    .replace(/[^a-zA-Z0-9._\s-]/g, "")
-    .trim()
-    .slice(0, 140);
-  if (!clean) return `book.${format}`;
-  return clean.toLowerCase().endsWith(`.${format}`) ? clean : `${clean}.${format}`;
-}
 
 /**
  * RFC-7233 single-range parser supporting `bytes=start-end`, `bytes=start-`,
@@ -97,6 +81,20 @@ export async function GET(
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const { id } = await context.params;
+  const jobId = new URL(request.url).searchParams.get("jobId");
+  if (jobId) {
+    const job = getRemoteAttachJob(jobId, id);
+    if (!job) {
+      return NextResponse.json(
+        { error: "Attach job not found." },
+        { status: 404 }
+      );
+    }
+    return NextResponse.json(
+      { job },
+      { status: 200, headers: { "Cache-Control": "no-store" } }
+    );
+  }
   const snapshot = await getLibrarySnapshot();
   const book = snapshot.books.find((b) => b.id === id);
   if (!book || !book.ebookFormat) {
@@ -162,7 +160,7 @@ export async function GET(
       "Accept-Ranges": "bytes",
       ETag: etag,
       "X-Content-Type-Options": "nosniff",
-      "Content-Disposition": `inline; filename="${sanitizeFileName(book.ebookFileName || book.title, book.ebookFormat)}"`,
+      "Content-Disposition": `inline; filename="${sanitizeAttachFileName(book.ebookFileName || book.title, book.ebookFormat)}"`,
       "Cache-Control": "private, no-cache"
     }
   });
@@ -216,7 +214,7 @@ export async function POST(
         );
       }
       buffer = Buffer.from(await file.arrayBuffer());
-      fileName = sanitizeFileName(file.name || book.title, format);
+      fileName = sanitizeAttachFileName(file.name || book.title, format);
       sourceLabel = "Personal Upload";
     } else {
       const raw = await request.json();
@@ -227,25 +225,17 @@ export async function POST(
           { status: 400 }
         );
       }
-      if (parsed.data.source === "zlib") {
-        const resolved = await resolveZlibBuffer(parsed.data.sourceRef!);
-        format = resolved.format;
-        buffer = resolved.buffer;
-        fileName = sanitizeFileName(
-          parsed.data.fileName || resolved.filename || book.title,
-          format
-        );
-        sourceLabel = parsed.data.sourceLabel || "Z-Library";
-      } else if (parsed.data.source === "welib") {
-        const md5 = parseWelibSourceRef(parsed.data.sourceRef!);
-        const resolved = await resolveWelibBuffer(md5);
-        format = resolved.format;
-        buffer = resolved.buffer;
-        fileName = sanitizeFileName(
-          parsed.data.fileName || resolved.filename || book.title,
-          format
-        );
-        sourceLabel = parsed.data.sourceLabel || "WeLib";
+      if (parsed.data.source === "zlib" || parsed.data.source === "welib") {
+        const job = startRemoteAttachJob({
+          bookId: id,
+          bookTitle: book.title,
+          bookFormat: book.format,
+          source: parsed.data.source,
+          sourceRef: parsed.data.sourceRef!,
+          requestedFileName: parsed.data.fileName,
+          sourceLabel: parsed.data.sourceLabel
+        });
+        return NextResponse.json({ job }, { status: 202 });
       } else {
         const remoteUrl = parsed.data.remoteUrl!;
         if (
@@ -269,7 +259,7 @@ export async function POST(
           maxBytes: MAX_EBOOK_BYTES,
           timeoutMs: 25000
         });
-        fileName = sanitizeFileName(
+        fileName = sanitizeAttachFileName(
           parsed.data.fileName || book.title,
           format
         );
@@ -289,31 +279,8 @@ export async function POST(
 
     return NextResponse.json({ book: updated }, { status: 201 });
   } catch (err) {
-    if (err instanceof ZlibQuotaError) {
-      return NextResponse.json({ error: err.message }, { status: 429 });
-    }
-    if (err instanceof ZlibAuthError) {
-      return NextResponse.json({ error: err.message }, { status: 502 });
-    }
-    if (err instanceof WeLibCookieExpiredError) {
-      return NextResponse.json({ error: err.message }, { status: 503 });
-    }
-    if (err instanceof WeLibDownloadError) {
-      return NextResponse.json({ error: err.message }, { status: 502 });
-    }
-    if (
-      err instanceof ZlibInvalidRefError ||
-      err instanceof WeLibInvalidRefError
-    ) {
-      return NextResponse.json({ error: err.message }, { status: 400 });
-    }
-    const msg = err instanceof Error ? err.message : "Failed to attach ebook";
-    const status = msg.includes("approved")
-      ? 403
-      : msg.includes("50 MB")
-        ? 413
-        : 400;
-    return NextResponse.json({ error: msg }, { status });
+    const mapped = mapAttachError(err);
+    return NextResponse.json({ error: mapped.message }, { status: mapped.status });
   }
 }
 

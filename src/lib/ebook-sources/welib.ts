@@ -39,6 +39,11 @@ export type WelibSlowDownloadParseResult =
   | { type: "final"; url: string }
   | { type: "redirected_to_md5" };
 
+export type WelibProgressEvent =
+  | { stage: "fetching_token" }
+  | { stage: "waiting_countdown"; waitSeconds: number }
+  | { stage: "downloading" };
+
 export interface ResolvedWelibBuffer {
   buffer: Buffer;
   format: EbookFormat;
@@ -353,6 +358,15 @@ export async function searchWelib(
   }
 }
 
+export function parseWelibDownloadToken(html: string): string | null {
+  if (!html) return null;
+  const match = /document\.cookie\s*=\s*["']download_token=([^;"'\s]+)/i.exec(
+    html
+  );
+  const token = match?.[1]?.trim();
+  return token ? token : null;
+}
+
 export function parseWelibSlowDownloadPage(
   html: string
 ): WelibSlowDownloadParseResult {
@@ -433,21 +447,86 @@ function inferFilename(
   return `welib-${md5}.${format}`;
 }
 
+async function refreshWelibDownloadToken(
+  md5: string,
+  jar: Map<string, string>,
+  onProgress?: (event: WelibProgressEvent) => void
+): Promise<void> {
+  onProgress?.({ stage: "fetching_token" });
+  const md5Url = `${WELIB_BASE}/md5/${md5}`;
+  const res = await fetchWithTimeout(
+    md5Url,
+    {
+      method: "GET",
+      redirect: "manual",
+      headers: {
+        Cookie: serializeCookieJar(jar),
+        "User-Agent": BROWSER_UA,
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+      }
+    },
+    SLOW_DOWNLOAD_TIMEOUT_MS
+  );
+
+  updateCookieJarFromResponse(jar, res);
+
+  if (res.status >= 300 && res.status < 400) {
+    const loc = res.headers.get("location") || "";
+    if (loc.includes("/verify_captcha")) {
+      throw new WeLibCookieExpiredError(
+        "WeLib session cookie expired (captcha required). Solve hCaptcha on welib.gl and re-export WELIB_COOKIE in .env.local."
+      );
+    }
+    throw new WeLibDownloadError(
+      `Unexpected WeLib redirect on detail page (${loc || "missing location"}).`
+    );
+  }
+
+  if (!res.ok) {
+    throw new WeLibDownloadError(
+      `WeLib detail page request failed (HTTP ${res.status}).`
+    );
+  }
+
+  const html = await res.text();
+  if (isCaptchaHtml(html)) {
+    throw new WeLibCookieExpiredError(
+      "WeLib session cookie expired (captcha required). Solve hCaptcha on welib.gl and re-export WELIB_COOKIE in .env.local."
+    );
+  }
+
+  const token = parseWelibDownloadToken(html);
+  if (token) {
+    jar.set("download_token", token);
+  }
+}
+
 export async function resolveWelibBuffer(
   md5OrRef: string,
-  opts: { sleepFn?: (ms: number) => Promise<void> } = {}
+  opts: {
+    sleepFn?: (ms: number) => Promise<void>;
+    onProgress?: (event: WelibProgressEvent) => void;
+  } = {}
 ): Promise<ResolvedWelibBuffer> {
   const md5 = normalizeMd5Input(md5OrRef);
-  const jar = getCookieJar();
-  if (!jar) {
+  const sharedJar = getCookieJar();
+  if (!sharedJar) {
     throw new WeLibCookieExpiredError(
       "WeLib cookie is not configured. Log in to welib.gl, solve hCaptcha, and re-export WELIB_COOKIE in .env.local."
     );
   }
+  // Isolate download_token per concurrent download so parallel WeLib jobs never overwrite each other's token
+  const jar = new Map(sharedJar);
 
   const sleep = opts.sleepFn ?? defaultSleep;
+  const md5Url = `${WELIB_BASE}/md5/${md5}`;
   const slowUrl = `${WELIB_BASE}/slow_download/${md5}/0/0`;
   let finalUrl = "";
+
+  // Fetch /md5/<md5> first so inline JS download_token and Flask session are fresh
+  await refreshWelibDownloadToken(md5, jar, opts.onProgress);
+  const refreshedSession = jar.get("session");
+  if (refreshedSession) sharedJar.set("session", refreshedSession);
 
   // Happy path = 2 GETs (countdown -> final). 3rd consecutive non-final = failure.
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -459,7 +538,8 @@ export async function resolveWelibBuffer(
         headers: {
           Cookie: serializeCookieJar(jar),
           "User-Agent": BROWSER_UA,
-          Accept: "text/html,application/xhtml+xml"
+          Referer: md5Url,
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
         }
       },
       SLOW_DOWNLOAD_TIMEOUT_MS
@@ -477,6 +557,7 @@ export async function resolveWelibBuffer(
       if (loc.includes("/md5/")) {
         if (attempt < 2) {
           await sleep(MD5_RETRY_SLEEP_MS);
+          await refreshWelibDownloadToken(md5, jar, opts.onProgress);
           continue;
         }
         throw new WeLibDownloadError(
@@ -513,6 +594,7 @@ export async function resolveWelibBuffer(
           parsed.waitSeconds + 2,
           MAX_COUNTDOWN_SLEEP_SECONDS
         );
+        opts.onProgress?.({ stage: "waiting_countdown", waitSeconds: waitSec });
         await sleep(waitSec * 1000);
         continue;
       }
@@ -524,6 +606,7 @@ export async function resolveWelibBuffer(
     // redirected_to_md5 body
     if (attempt < 2) {
       await sleep(MD5_RETRY_SLEEP_MS);
+      await refreshWelibDownloadToken(md5, jar, opts.onProgress);
       continue;
     }
     throw new WeLibDownloadError(
@@ -551,6 +634,7 @@ export async function resolveWelibBuffer(
   }
 
   // GET 2: Plain GET on y-cdn-y.com with NO cookies
+  opts.onProgress?.({ stage: "downloading" });
   const fileRes = await fetchWithTimeout(
     parsedFinal.toString(),
     { method: "GET" },

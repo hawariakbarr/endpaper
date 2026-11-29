@@ -33,6 +33,13 @@ export class ZlibQuotaError extends Error {
   }
 }
 
+export class ZlibDownloadError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ZlibDownloadError";
+  }
+}
+
 export interface ZlibSourceRef {
   id: string;
   hash: string;
@@ -586,7 +593,7 @@ export async function resolveZlibBuffer(
     }
 
     if (!fileRes.ok || !payload || payload.success !== 1 || !payload.file?.downloadLink) {
-      throw new Error(
+      throw new ZlibDownloadError(
         payload?.error ||
           `Z-Library could not resolve download link (HTTP ${fileRes.status}).`
       );
@@ -602,23 +609,32 @@ export async function resolveZlibBuffer(
   try {
     parsedLink = new URL(downloadLink);
   } catch {
-    throw new Error("Z-Library returned an invalid download URL.");
+    throw new ZlibDownloadError("Z-Library returned an invalid download URL.");
   }
   if (
     (parsedLink.protocol !== "https:" && parsedLink.protocol !== "http:") ||
     isBlockedMetadataHost(parsedLink.hostname)
   ) {
-    throw new Error("Z-Library returned a disallowed download URL.");
+    throw new ZlibDownloadError("Z-Library returned a disallowed download URL.");
   }
 
   // Plain GET to the short-lived CDN URL with NO cookies
-  const cdnRes = await fetchWithTimeout(
-    parsedLink.toString(),
-    { method: "GET" },
-    CDN_TIMEOUT_MS
-  );
+  let cdnRes: Response;
+  try {
+    cdnRes = await fetchWithTimeout(
+      parsedLink.toString(),
+      { method: "GET" },
+      CDN_TIMEOUT_MS
+    );
+  } catch (err) {
+    throw new ZlibDownloadError(
+      `Z-Library CDN download failed: ${err instanceof Error ? err.message : "network error"}.`
+    );
+  }
   if (!cdnRes.ok) {
-    throw new Error(`Z-Library CDN download failed (HTTP ${cdnRes.status}).`);
+    throw new ZlibDownloadError(
+      `Z-Library CDN download failed (HTTP ${cdnRes.status}).`
+    );
   }
 
   const buffer = await readResponseBytesBounded(cdnRes, MAX_EBOOK_BYTES);

@@ -21,6 +21,7 @@ import type {
   BookStatus,
   Collection,
   CsvImportedBook,
+  EbookAttachJobSnapshot,
   EbookMatch,
   KindleImportBook
 } from "@/types/library";
@@ -31,6 +32,10 @@ import {
 import { CollectionChecklist } from "@/components/CollectionChecklist";
 import { ARCHIVAL_SPINE_SWATCHES, deterministicSpineColor } from "@/lib/spine";
 import { extractClosestArchivalSwatch } from "@/lib/color-extract";
+import {
+  formatAttachJobStatus,
+  startAttachJobPoll
+} from "@/lib/ebook-attach-poll";
 
 interface AddBookModalProps {
   open: boolean;
@@ -44,6 +49,11 @@ interface AddBookModalProps {
   }) => Promise<Collection>;
   onClose: () => void;
   onBookCreated: (book: Book) => void;
+  onBookUpdated?: (book: Book) => void;
+  onContinueAttachInBackground?: (
+    job: EbookAttachJobSnapshot,
+    bookTitle: string
+  ) => void;
   onKindleImported: () => Promise<void>;
 }
 
@@ -58,6 +68,8 @@ export function AddBookModal({
   onCreateCollection,
   onClose,
   onBookCreated,
+  onBookUpdated,
+  onContinueAttachInBackground,
   onKindleImported
 }: AddBookModalProps) {
   const [tab, setTab] = useState<IntakeTab>("search");
@@ -117,9 +129,49 @@ export function AddBookModal({
 
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [activeAttachJob, setActiveAttachJob] = useState<{
+    job: EbookAttachJobSnapshot;
+    book: Book;
+  } | null>(null);
+  const [clockNow, setClockNow] = useState(() => Date.now());
   const fileInputRef = useRef<HTMLInputElement>(null);
   const manualCoverRef = useRef<HTMLInputElement>(null);
   const resetAndCloseRef = useRef<() => void>(() => {});
+  const closeCleanlyRef = useRef<() => void>(() => {});
+  const onBookUpdatedRef = useRef(onBookUpdated);
+  onBookUpdatedRef.current = onBookUpdated;
+
+  // Poll active async attach job (202 Accepted) every 2 seconds while modal stays open
+  useEffect(() => {
+    if (!activeAttachJob) return;
+    const { book, job: initialJob } = activeAttachJob;
+
+    const tickTimer = window.setInterval(() => {
+      setClockNow(Date.now());
+    }, 1000);
+
+    const stopPoll = startAttachJobPoll(book.id, initialJob.id, {
+      onUpdate: (latest) => setActiveAttachJob({ book, job: latest }),
+      onCompleted: (latest) => {
+        if (latest.book) onBookUpdatedRef.current?.(latest.book);
+        closeCleanlyRef.current();
+      },
+      onFailed: (message) => {
+        setActiveAttachJob(null);
+        setDraft(null);
+        setError(message);
+      },
+      timeoutMessage:
+        "Book saved to shelf, but the remote ebook download timed out. You can attach a file from the Read tab.",
+      fallbackErrorMessage:
+        "Book saved to shelf, but fetching the remote ebook failed. You can attach a file from the Read tab."
+    });
+
+    return () => {
+      stopPoll();
+      window.clearInterval(tickTimer);
+    };
+  }, [activeAttachJob?.job.id, activeAttachJob?.book.id]);
 
   useEffect(() => {
     if (!open) return;
@@ -132,7 +184,8 @@ export function AddBookModal({
 
   if (!open) return null;
 
-  const resetAndClose = () => {
+  const closeCleanly = () => {
+    setActiveAttachJob(null);
     setError(null);
     setSearchNote(null);
     setDraft(null);
@@ -140,6 +193,17 @@ export function AddBookModal({
     setKindleBooks([]);
     setCsvBooks([]);
     onClose();
+  };
+  closeCleanlyRef.current = closeCleanly;
+
+  const resetAndClose = () => {
+    if (activeAttachJob) {
+      onContinueAttachInBackground?.(
+        activeAttachJob.job,
+        activeAttachJob.book.title
+      );
+    }
+    closeCleanly();
   };
   resetAndCloseRef.current = resetAndClose;
 
@@ -392,12 +456,22 @@ export function AddBookModal({
               })
             }
           );
-          const ebData = await ebRes.json().catch(() => ({}));
+          const ebData = (await ebRes.json().catch(() => ({}))) as {
+            book?: Book;
+            job?: EbookAttachJobSnapshot;
+            error?: string;
+          };
+          if (ebRes.status === 202 && ebData.job) {
+            onBookCreated(finalBook);
+            setActiveAttachJob({ job: ebData.job, book: finalBook });
+            setClockNow(Date.now());
+            return;
+          }
           if (ebRes.ok && ebData.book) {
             finalBook = ebData.book;
           } else {
             attachWarning =
-              (ebData as { error?: string }).error ||
+              ebData.error ||
               "Book saved to shelf, but fetching the remote ebook failed. You can attach a file from the Read tab.";
           }
         } catch {
@@ -568,8 +642,38 @@ export function AddBookModal({
             </div>
           )}
 
-          {/* Step 2: Review & Confirm Selected Book */}
-          {draft ? (
+          {/* Async Remote Ebook Attach Progress View */}
+          {activeAttachJob ? (
+            <div className="space-y-5 py-6 text-center">
+              <span className="lbl text-[var(--cobalt)]">
+                BOOK SAVED · ATTACHING EBOOK
+              </span>
+              <h3 className="serif text-2xl font-normal text-[var(--ink)]">
+                {activeAttachJob.book.title}
+              </h3>
+              <p
+                data-testid="attach-job-status"
+                className="mx-auto max-w-md text-sm text-[var(--muted)]"
+              >
+                {formatAttachJobStatus(activeAttachJob.job, clockNow)}
+              </p>
+              <div className="mx-auto max-w-xs border-t border-[var(--hairline)] pt-4">
+                <p className="text-xs text-[var(--muted)]">
+                  The book is already on your shelf. You can wait here or keep
+                  browsing while the server finishes attaching the file.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={resetAndClose}
+                  className="lbl box-btn box-btn-solid h-10 px-5"
+                >
+                  Finish in background
+                </button>
+              </div>
+            </div>
+          ) : draft ? (
             <form onSubmit={handleCommitBook} className="space-y-5">
               <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-3">
                 <span className="lbl text-[var(--cobalt)]">
