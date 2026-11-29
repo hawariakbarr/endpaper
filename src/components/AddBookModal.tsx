@@ -435,7 +435,10 @@ export function AddBookModal({
           progressMode: draft.format === "kindle" ? "percent" : "pages",
           currentPage: 0,
           percentComplete: 0,
-          source: draft.source
+          source: draft.source,
+          ...(draft.selectedRemoteEbook?.language
+            ? { language: draft.selectedRemoteEbook.language }
+            : {})
         })
       });
       const data = await res.json();
@@ -486,7 +489,10 @@ export function AddBookModal({
                   : {}),
                 format: draft.selectedRemoteEbook.format,
                 sourceLabel: draft.selectedRemoteEbook.label,
-                fileName: `${finalBook.title}.${draft.selectedRemoteEbook.format}`
+                fileName: `${finalBook.title}.${draft.selectedRemoteEbook.format}`,
+                ...(draft.selectedRemoteEbook.language
+                  ? { language: draft.selectedRemoteEbook.language }
+                  : {})
               })
             }
           );

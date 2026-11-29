@@ -506,4 +506,65 @@ describe("Async Ebook Attach Jobs Seam", () => {
       status: 413
     });
   });
+
+  it("forwards optional language to updateBook and omits it when unset", async () => {
+    const fakeEpub = Buffer.concat([
+      Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+      Buffer.from("valid-epub-lang-test")
+    ]);
+    const saveFile = vi.fn(async () => ({ sizeBytes: fakeEpub.length }));
+    const updateBook = vi.fn(async (id: string, patch: Partial<Book>) => ({
+      ...makeBook(id),
+      ...patch
+    }));
+
+    const withLang = startRemoteAttachJob({
+      bookId: "book-lang-de",
+      bookTitle: "Der Alchemist",
+      bookFormat: "kindle",
+      source: "zlib",
+      sourceRef: "zlib:111111:aaaaaa",
+      language: "de",
+      deps: {
+        resolveZlib: async () => ({
+          buffer: fakeEpub,
+          format: "epub",
+          filename: "alchemist.epub"
+        }),
+        saveFile,
+        updateBook
+      }
+    });
+    const doneWithLang = await waitForTerminalJob(withLang.id, "book-lang-de");
+    expect(doneWithLang.status).toBe("completed");
+    expect(updateBook).toHaveBeenCalledWith(
+      "book-lang-de",
+      expect.objectContaining({ language: "de" })
+    );
+
+    updateBook.mockClear();
+    const withoutLang = startRemoteAttachJob({
+      bookId: "book-lang-none",
+      bookTitle: "Mystery",
+      bookFormat: "kindle",
+      source: "zlib",
+      sourceRef: "zlib:222222:bbbbbb",
+      deps: {
+        resolveZlib: async () => ({
+          buffer: fakeEpub,
+          format: "epub",
+          filename: "mystery.epub"
+        }),
+        saveFile,
+        updateBook
+      }
+    });
+    const doneWithoutLang = await waitForTerminalJob(
+      withoutLang.id,
+      "book-lang-none"
+    );
+    expect(doneWithoutLang.status).toBe("completed");
+    const patchArg = updateBook.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect("language" in patchArg).toBe(false);
+  });
 });

@@ -28,7 +28,8 @@ const remoteAttachSchema = z
     sourceRef: z.string().min(1).max(120).optional(),
     format: z.enum(["epub", "pdf"]),
     sourceLabel: z.string().max(120).optional(),
-    fileName: z.string().max(180).optional()
+    fileName: z.string().max(180).optional(),
+    language: z.string().max(16).optional()
   })
   .refine(
     (data) =>
@@ -186,6 +187,7 @@ export async function POST(
     let buffer: Buffer;
     let fileName: string;
     let sourceLabel: string;
+    let attachedLanguage: string | undefined;
 
     if (contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
@@ -237,7 +239,8 @@ export async function POST(
           source: parsed.data.source,
           sourceRef: parsed.data.sourceRef!,
           requestedFileName: parsed.data.fileName,
-          sourceLabel: parsed.data.sourceLabel
+          sourceLabel: parsed.data.sourceLabel,
+          language: parsed.data.language
         });
         return NextResponse.json({ job }, { status: 202 });
       } else {
@@ -268,6 +271,7 @@ export async function POST(
           format
         );
         sourceLabel = parsed.data.sourceLabel || "Open-Access Library";
+        attachedLanguage = parsed.data.language;
       }
     }
 
@@ -278,7 +282,8 @@ export async function POST(
       ebookSizeBytes: sizeBytes,
       ebookBookmark: undefined,
       ebookSourceLabel: sourceLabel,
-      format: book.format === "physical" ? "both" : book.format
+      format: book.format === "physical" ? "both" : book.format,
+      ...(attachedLanguage ? { language: attachedLanguage } : {})
     });
 
     return NextResponse.json({ book: updated }, { status: 201 });

@@ -117,6 +117,7 @@ export interface StartRemoteAttachJobParams {
   sourceRef: string;
   requestedFileName?: string;
   sourceLabel?: string;
+  language?: string;
   deps?: {
     resolveZlib?: typeof resolveZlibBuffer;
     resolveWelib?: typeof resolveWelibBuffer;
@@ -293,7 +294,8 @@ export function startRemoteAttachJob(
         ebookSizeBytes: sizeBytes,
         ebookBookmark: undefined,
         ebookSourceLabel: sourceLabel,
-        format: params.bookFormat === "physical" ? "both" : params.bookFormat
+        format: params.bookFormat === "physical" ? "both" : params.bookFormat,
+        ...(params.language ? { language: params.language } : {})
       });
 
       if (!updated) {
