@@ -1224,8 +1224,8 @@ export function EbookReaderPane({
 
       {!book.ebookFormat ? (
         /* Warm Tactile Empty State: Attach EPUB or PDF for built-in reading */
-        <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center px-4 py-12">
-          <div className="stationery-card flex w-full flex-col items-center p-6 text-center sm:p-10">
+        <div className="flex h-full w-full flex-1 overflow-y-auto overscroll-contain px-4 py-8">
+          <div className="stationery-card m-auto flex w-full max-w-2xl flex-col items-center p-6 text-center sm:p-10">
             <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--sage-soft)] text-[var(--sage)]">
               <BookOpenText size={26} />
             </div>
@@ -1552,14 +1552,14 @@ export function EbookReaderPane({
                   </button>
                 </div>
 
-                {/* Mobile Collapsible Reader Settings Toggle (<768px) */}
+                {/* Mobile & Tablet Collapsible Reader Settings Toggle (<1280px) */}
                 <button
                   type="button"
                   data-testid="reader-settings-toggle"
                   onClick={() => setMobileSettingsOpen((v) => !v)}
                   aria-label="Reader settings"
                   aria-expanded={mobileSettingsOpen}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors md:hidden ${
+                  className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors xl:hidden ${
                     mobileSettingsOpen
                       ? "border-transparent bg-[var(--ink)] text-[var(--sheet)]"
                       : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)]"
@@ -1605,11 +1605,11 @@ export function EbookReaderPane({
               </div>
             </div>
 
-            {/* Mobile Collapsible Settings Panel (<768px) */}
+            {/* Mobile & Tablet Collapsible Settings Panel (<1280px) */}
             {mobileSettingsOpen && (
               <div
                 data-testid="reader-settings-panel"
-                className="mt-2.5 flex flex-col gap-2.5 border-t border-[var(--hairline)] pt-2.5 md:hidden"
+                className="mt-2.5 flex flex-col gap-2.5 border-t border-[var(--hairline)] pt-2.5 xl:hidden"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="lbl rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10px] text-[var(--sage)]">
@@ -1940,17 +1940,23 @@ export function EbookReaderPane({
               </div>
             )}
 
-            {/* Kindle Distraction-Free Tap-Edge Overlay (20% prev / 60% wake UI / 20% next) */}
+            {/* Kindle Distraction-Free Tap-Edge Overlay (EPUB: 20/60/20; PDF: edge strips + top bar so scroll/zoom/text stay interactive) */}
             {kindleMode && !tocOpen && !selectedPassage && (
               <div
                 data-testid="kindle-tap-overlay"
-                className="absolute inset-0 z-20 flex"
+                className={`absolute inset-0 z-20 flex ${
+                  book.ebookFormat === "pdf" ? "pointer-events-none" : ""
+                }`}
               >
                 <button
                   type="button"
                   aria-label="Previous page"
                   onClick={() => handlePrevPage()}
-                  className="h-full w-[20%] cursor-default bg-transparent outline-none"
+                  className={`h-full cursor-default bg-transparent focus-visible:outline-2 focus-visible:outline-[var(--cobalt)] ${
+                    book.ebookFormat === "pdf"
+                      ? "pointer-events-auto w-[14%]"
+                      : "w-[20%]"
+                  }`}
                 />
                 <button
                   type="button"
@@ -1959,13 +1965,21 @@ export function EbookReaderPane({
                     setShowKindleUi((v) => !v);
                     setShowKindleAa(false);
                   }}
-                  className="h-full w-[60%] cursor-default bg-transparent outline-none"
+                  className={`cursor-default bg-transparent focus-visible:outline-2 focus-visible:outline-[var(--cobalt)] ${
+                    book.ebookFormat === "pdf"
+                      ? "pointer-events-auto h-12 w-[72%] self-start"
+                      : "h-full w-[60%]"
+                  }`}
                 />
                 <button
                   type="button"
                   aria-label="Next page"
                   onClick={() => handleNextPage()}
-                  className="h-full w-[20%] cursor-default bg-transparent outline-none"
+                  className={`h-full cursor-default bg-transparent focus-visible:outline-2 focus-visible:outline-[var(--cobalt)] ${
+                    book.ebookFormat === "pdf"
+                      ? "pointer-events-auto w-[14%]"
+                      : "w-[20%]"
+                  }`}
                 />
               </div>
             )}

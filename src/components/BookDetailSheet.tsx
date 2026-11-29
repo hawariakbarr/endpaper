@@ -238,11 +238,11 @@ export function BookDetailSheet({
     return () => {
       alive = false;
     };
-  }, [book?.coverUrl, book?.isPersonalJournal]);
+  }, [book?.coverUrl]);
 
-  // Subtle ink-bleed reveal on cover when switching to Overview
+  // Subtle ink-bleed reveal on cover when switching to Overview or exiting Edit Details
   useEffect(() => {
-    if (!book || activeView !== "overview" || !coverReady) return;
+    if (!book || activeView !== "overview" || !coverReady || editingDetails) return;
     const reduced = window.matchMedia(
       "(prefers-reduced-motion: reduce)"
     ).matches;
@@ -263,7 +263,7 @@ export function BookDetailSheet({
     };
     rafId = requestAnimationFrame(animateInk);
     return () => cancelAnimationFrame(rafId);
-  }, [book, activeView, coverReady]);
+  }, [book, activeView, coverReady, editingDetails]);
 
   // Tick live reading timer every 500ms while running
   useEffect(() => {
@@ -316,13 +316,24 @@ export function BookDetailSheet({
       if (res.ok && data.page) {
         onPageSaved(data.page);
         if (activeBookIdRef.current === pageToSave.bookId) {
-          if (dirtyPageRef.current === pageToSave) {
+          const isStillLatest = dirtyPageRef.current === pageToSave;
+          if (isStillLatest) {
             dirtyPageRef.current = null;
             setSaveStatus("saved");
           }
           if (isDraft) {
             setSelectedPageId(data.page.id);
-            setLocalPage(data.page);
+            if (isStillLatest) {
+              setLocalPage(data.page);
+            } else {
+              // Adopt the persisted server id onto newer in-flight edits without clobbering active typing
+              if (dirtyPageRef.current && dirtyPageRef.current.id === pageToSave.id) {
+                dirtyPageRef.current = { ...dirtyPageRef.current, id: data.page.id };
+              }
+              setLocalPage((prev) =>
+                prev && prev.id === pageToSave.id ? { ...prev, id: data.page.id } : prev
+              );
+            }
           }
         }
         return data.page as JournalPage;
@@ -421,7 +432,12 @@ export function BookDetailSheet({
   };
 
   const patchBook = async (
-    patch: Partial<Book> & { logSession?: boolean }
+    patch: Omit<Partial<Book>, "rating" | "startedAt" | "finishedAt"> & {
+      rating?: number | null;
+      startedAt?: string | null;
+      finishedAt?: string | null;
+      logSession?: boolean;
+    }
   ): Promise<boolean> => {
     setSavingBook(true);
     try {
@@ -1686,7 +1702,7 @@ export function BookDetailSheet({
                           type="button"
                           onClick={() =>
                             void patchBook({
-                              rating: book.rating === n ? undefined : n
+                              rating: book.rating === n ? null : n
                             })
                           }
                           aria-label={`Rate ${n} out of 5`}
@@ -1721,7 +1737,7 @@ export function BookDetailSheet({
                         value={book.startedAt || ""}
                         onChange={(e) =>
                           void patchBook({
-                            startedAt: e.target.value || undefined
+                            startedAt: e.target.value || null
                           })
                         }
                         className="mono mt-1.5 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-xs"
@@ -1736,7 +1752,7 @@ export function BookDetailSheet({
                         value={book.finishedAt || ""}
                         onChange={(e) =>
                           void patchBook({
-                            finishedAt: e.target.value || undefined
+                            finishedAt: e.target.value || null
                           })
                         }
                         className="mono mt-1.5 h-9 w-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-xs"
