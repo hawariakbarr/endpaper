@@ -865,19 +865,54 @@ export function attachEbookMatchesToCandidates(
   });
 }
 
+function withSourceDeadline<T>(
+  promise: Promise<T>,
+  ms: number,
+  fallback: T
+): Promise<T> {
+  return new Promise<T>((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(fallback);
+      }
+    }, ms);
+    promise
+      .then((val) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(val);
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(fallback);
+        }
+      });
+  });
+}
+
 export async function discoverLegalEbooks(
   query: string,
-  opdsUrl?: string
+  opdsUrl?: string,
+  deadlineMs = 4500
 ): Promise<EbookMatch[]> {
+  const cap = (ms: number) => Math.max(100, Math.min(ms, deadlineMs));
   const [gutendex, standard, doab, personal, zlib, welib, libgen] =
     await Promise.all([
-      searchGutendex(query, 2400),
-      searchStandardEbooks(query, 2400),
-      searchDoab(query, 2500),
-      opdsUrl ? searchPersonalOpds(opdsUrl, query, 2600) : Promise.resolve([]),
-      searchZlib(query, 2500),
-      searchWelib(query, 2500),
-      searchLibgen(query, 4000)
+      withSourceDeadline(searchGutendex(query, cap(2400)), deadlineMs, []),
+      withSourceDeadline(searchStandardEbooks(query, cap(2400)), deadlineMs, []),
+      withSourceDeadline(searchDoab(query, cap(2500)), deadlineMs, []),
+      opdsUrl
+        ? withSourceDeadline(searchPersonalOpds(opdsUrl, query, cap(2600)), deadlineMs, [])
+        : Promise.resolve([]),
+      withSourceDeadline(searchZlib(query, cap(2500)), deadlineMs, []),
+      withSourceDeadline(searchWelib(query, cap(2500)), deadlineMs, []),
+      withSourceDeadline(searchLibgen(query, cap(4000)), deadlineMs, [])
     ]);
 
   // Prioritize Personal OPDS first (user's own library), then Standard Ebooks, then DOAB,

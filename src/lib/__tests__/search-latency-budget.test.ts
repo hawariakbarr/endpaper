@@ -100,4 +100,77 @@ describe("searchBooksHybrid latency budget seam", () => {
     expect(pride).toBeDefined();
     expect(pride?.ebookMatches?.some((m) => m.source === "gutendex")).toBe(true);
   });
+
+  it("preserves fast ebook source matches when another ebook source stalls beyond budget", async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+
+      // Simulate one slow ebook source (libgen) hanging past the search budget
+      if (url.includes("libgen.li")) {
+        return await new Promise<Response>((_resolve, reject) => {
+          const timer = setTimeout(() => {
+            reject(new Error("stalled"));
+          }, 15_000);
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              reject(new DOMException("Aborted", "AbortError"));
+            },
+            { once: true }
+          );
+        });
+      }
+
+      if (url.includes("openlibrary.org/search.json")) {
+        return new Response(
+          JSON.stringify({
+            docs: [
+              {
+                key: "/works/OL2W",
+                title: "Norwegian Wood",
+                author_name: ["Haruki Murakami"],
+                first_publish_year: 1987
+              }
+            ]
+          }),
+          { status: 200 }
+        );
+      }
+
+      if (url.includes("gutendex.com/books")) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                id: 9999,
+                title: "Norwegian Wood",
+                authors: [{ name: "Murakami, Haruki" }],
+                languages: ["en"],
+                formats: {
+                  "application/epub+zip":
+                    "https://www.gutenberg.org/ebooks/9999.epub.images"
+                }
+              }
+            ]
+          }),
+          { status: 200 }
+        );
+      }
+
+      return new Response("", { status: 404 });
+    }) as typeof fetch;
+
+    const start = Date.now();
+    const res = await searchBooksHybrid("Norwegian Wood", undefined, {
+      totalBudgetMs: 400,
+      aiTimeoutMs: 120
+    });
+    const elapsed = Date.now() - start;
+
+    expect(elapsed).toBeLessThan(1000);
+    const wood = res.candidates.find((c) => c.title === "Norwegian Wood");
+    expect(wood).toBeDefined();
+    expect(wood?.ebookMatches?.some((m) => m.source === "gutendex")).toBe(true);
+  });
 });

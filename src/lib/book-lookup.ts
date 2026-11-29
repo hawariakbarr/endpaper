@@ -393,7 +393,11 @@ export async function searchBooksHybrid(
       fanoutBudgetMs,
       []
     ),
-    withDeadline(discoverLegalEbooks(query, opdsUrl), fanoutBudgetMs, [])
+    withDeadline(
+      discoverLegalEbooks(query, opdsUrl, Math.max(120, fanoutBudgetMs - 150)),
+      fanoutBudgetMs,
+      []
+    )
   ]);
 
   const directCatalog = [...directGoogle, ...directOpenLib];
