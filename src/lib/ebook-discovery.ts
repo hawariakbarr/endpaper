@@ -215,21 +215,22 @@ export async function searchGutendex(
   timeoutMs = 2400
 ): Promise<EbookMatch[]> {
   if (!query.trim()) return [];
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(
-      `https://gutendex.com/books/?search=${encodeURIComponent(query.trim())}`,
-      { signal: controller.signal }
-    );
-    if (!res.ok) return [];
-    const data = (await res.json()) as { results?: GutendexBook[] };
-    return parseGutendexPayload(data).slice(0, 6);
-  } catch {
-    return [];
-  } finally {
-    clearTimeout(timer);
+  const url = `https://gutendex.com/books/?search=${encodeURIComponent(query.trim())}`;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) continue;
+      const data = (await res.json()) as { results?: GutendexBook[] };
+      return parseGutendexPayload(data).slice(0, 6);
+    } catch {
+      continue;
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  return [];
 }
 
 /**

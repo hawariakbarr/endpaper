@@ -5,6 +5,7 @@ import {
   parseStandardEbooksCatalogHtml,
   promoteUnmatchedLegalMatches,
   searchDoab,
+  searchGutendex,
   searchStandardEbooks
 } from "@/lib/ebook-discovery";
 import { isApprovedRemoteEbookUrl } from "@/lib/ebook-storage";
@@ -513,5 +514,54 @@ describe("Standard Ebooks OPDS auth and public catalog fallback", () => {
     expect(calls[0].headers.Authorization).toBeUndefined();
     expect(matches).toHaveLength(2);
     expect(matches[0].downloadUrl).toContain("?source=download");
+  });
+});
+
+describe("searchGutendex retry resilience", () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it("retries once after a non-ok response and returns matches from attempt 2", async () => {
+    const calls: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      if (calls.length === 1) return new Response("", { status: 503 });
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              id: 1342,
+              title: "Pride and Prejudice",
+              authors: [{ name: "Austen, Jane" }],
+              formats: {
+                "application/epub+zip":
+                  "https://www.gutenberg.org/ebooks/1342.epub3.images"
+              }
+            }
+          ]
+        }),
+        { status: 200 }
+      );
+    });
+
+    const matches = await searchGutendex("pride and prejudice", 2400);
+    expect(calls).toHaveLength(2);
+    expect(matches).toHaveLength(1);
+    expect(matches[0].source).toBe("gutendex");
+  });
+
+  it("retries once after a network error and returns [] cleanly when both attempts fail", async () => {
+    const calls: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      throw new Error("timeout");
+    });
+
+    expect(await searchGutendex("pride and prejudice", 2400)).toEqual([]);
+    expect(calls).toHaveLength(2);
   });
 });
