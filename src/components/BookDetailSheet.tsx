@@ -939,17 +939,17 @@ export function BookDetailSheet({
       {!hideSheetHeader && (
         <header
           data-testid="book-detail-header"
-          className="flex shrink-0 items-center justify-between gap-1.5 border-b border-[var(--hairline)] bg-[var(--sheet)] px-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 sm:gap-3 sm:px-7 sm:pt-[max(0.75rem,env(safe-area-inset-top))] sm:pb-3"
+          className="flex shrink-0 items-center justify-between gap-1.5 border-b border-[var(--hairline)] bg-[var(--sheet)] px-2 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 sm:gap-3 sm:px-7 sm:pt-[max(0.75rem,env(safe-area-inset-top))] sm:pb-3"
         >
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3 md:min-w-0 md:shrink">
             <button
               type="button"
               onClick={handleCloseSheet}
-              className="lbl box-btn h-8 shrink-0 px-2.5 sm:h-9 sm:px-3.5"
+              className="lbl box-btn h-8 w-8 shrink-0 px-0 min-[380px]:w-auto min-[380px]:px-2.5 sm:h-9 sm:px-3.5"
               aria-label="Close book sheet"
             >
               <X size={13} weight="bold" />
-              Shelf
+              <span className="hidden min-[380px]:inline">Shelf</span>
             </button>
 
             <div className="hidden min-w-0 md:block">

@@ -1692,12 +1692,12 @@ export function EbookReaderPane({
                 : "flex shrink-0 flex-col"
             }
           >
-          {/* Reader Control Toolbar (compact single row on phones; full inline bar on >=768px) */}
+          {/* Reader Control Toolbar (container-responsive single row: zero overlap from 320px phones to desktop) */}
           {(!activeKindleMode || showKindleUi) && (
           <div
             data-testid="reader-toolbar"
             data-kindle-chrome="true"
-            className={`relative shrink-0 border-b border-[var(--hairline)] px-3 sm:px-4 ${
+            className={`@container relative shrink-0 border-b border-[var(--hairline)] px-2 sm:px-4 ${
               activeKindleMode
                 ? "bg-[var(--sheet)]/95 shadow-md backdrop-blur-md"
                 : "bg-[var(--sheet)]"
@@ -1707,18 +1707,18 @@ export function EbookReaderPane({
                 : "py-2 sm:py-2.5"
             }`}
           >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
+            <div className="tabs-scroll flex min-w-0 items-center justify-between gap-1.5 overflow-x-auto @min-[480px]:gap-2">
+              <div className="flex shrink-0 items-center gap-1 @min-[480px]:gap-2">
                 {onCloseSheet && (focusMode || activeKindleMode) && (
                   <button
                     type="button"
                     data-testid="reader-close-sheet"
                     onClick={onCloseSheet}
-                    className="lbl box-btn h-9 shrink-0 px-2.5 sm:h-8 sm:px-3"
+                    className="lbl box-btn h-8 w-8 shrink-0 px-0 @min-[480px]:w-auto @min-[480px]:px-2.5"
                     aria-label="Return to shelf"
                   >
                     <CaretLeft size={13} weight="bold" />
-                    <span>Shelf</span>
+                    <span className="hidden @min-[480px]:inline">Shelf</span>
                   </button>
                 )}
 
@@ -1735,12 +1735,12 @@ export function EbookReaderPane({
                     }
                     setTocOpen((v) => !v);
                   }}
-                  className="lbl box-btn h-9 shrink-0 px-2.5 sm:px-3"
+                  className="lbl box-btn h-8 w-8 shrink-0 px-0 @min-[480px]:w-auto @min-[480px]:px-3"
                   aria-label="Toggle reader drawer"
                   aria-expanded={tocOpen}
                 >
                   <List size={14} />
-                  <span>
+                  <span className="hidden @min-[480px]:inline">
                     {book.ebookFormat === "epub" ? "Contents" : "Notes"}
                   </span>
                 </button>
@@ -1761,7 +1761,7 @@ export function EbookReaderPane({
                       ? "Remove bookmark"
                       : "Bookmark this page"
                   }
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-colors sm:h-8 sm:w-8 ${
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors ${
                     currentBookmarkMatch
                       ? "border-transparent bg-[var(--cobalt)] text-white"
                       : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--cobalt)]"
@@ -1773,25 +1773,27 @@ export function EbookReaderPane({
                   />
                 </button>
 
-                <span className="lbl hidden rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10.5px] text-[var(--sage)] md:inline-flex">
+                <span className="lbl hidden shrink-0 rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10.5px] text-[var(--sage)] @min-[720px]:inline-flex">
                   {book.ebookFormat.toUpperCase()}
                   {book.ebookSizeBytes
                     ? ` · ${formatFileSize(book.ebookSizeBytes)}`
                     : ""}
-                  {fromCache ? " · Offline ready" : ""}
+                  <span className="hidden @min-[1160px]:inline">
+                    {fromCache ? " · Offline ready" : ""}
+                  </span>
                 </span>
 
                 {chapterLabel && (
-                  <span className="hidden max-w-[200px] truncate text-xs text-[var(--muted)] lg:inline">
+                  <span className="hidden max-w-[180px] truncate text-xs text-[var(--muted)] @min-[1320px]:inline">
                     {chapterLabel}
                   </span>
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1 @min-[480px]:gap-1.5">
                 {/* Typography / Zoom controls */}
                 {book.ebookFormat === "epub" ? (
-                  <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-1">
+                  <div className="flex shrink-0 items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-0.5 @min-[480px]:px-1">
                     <button
                       type="button"
                       onClick={() =>
@@ -1799,12 +1801,12 @@ export function EbookReaderPane({
                           fontSizePct: Math.max(85, fontSizePct - 10)
                         })
                       }
-                      className="h-9 px-2.5 text-xs text-[var(--ink)] sm:h-8"
+                      className="h-8 px-2 text-xs text-[var(--ink)] @min-[480px]:px-2.5"
                       aria-label="Decrease font size"
                     >
                       A-
                     </button>
-                    <span className="mono px-1 text-[10px] text-[var(--muted)]">
+                    <span className="mono px-0.5 text-[10px] text-[var(--muted)] @min-[480px]:px-1">
                       {fontSizePct}%
                     </span>
                     <button
@@ -1814,14 +1816,14 @@ export function EbookReaderPane({
                           fontSizePct: Math.min(155, fontSizePct + 10)
                         })
                       }
-                      className="h-9 px-2.5 text-xs text-[var(--ink)] sm:h-8"
+                      className="h-8 px-2 text-xs text-[var(--ink)] @min-[480px]:px-2.5"
                       aria-label="Increase font size"
                     >
                       A+
                     </button>
                   </div>
                 ) : (
-                  <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-1">
+                  <div className="flex shrink-0 items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-0.5 @min-[480px]:px-1">
                     <button
                       type="button"
                       disabled={pdfZoomMultiplier <= PDF_ZOOM_MIN}
@@ -1831,10 +1833,10 @@ export function EbookReaderPane({
                           clampPdfZoomMultiplier(z - PDF_ZOOM_STEP)
                         );
                       }}
-                      className="flex h-9 w-9 items-center justify-center text-[var(--ink)] disabled:opacity-35 sm:h-8 sm:w-8"
+                      className="flex h-8 w-6 items-center justify-center text-[var(--ink)] disabled:opacity-35 @min-[480px]:w-8"
                       aria-label="Zoom out PDF"
                     >
-                      <MagnifyingGlassMinus size={15} />
+                      <MagnifyingGlassMinus size={14} />
                     </button>
                     <button
                       type="button"
@@ -1842,13 +1844,13 @@ export function EbookReaderPane({
                         pendingPinchScrollRef.current = null;
                         setPdfZoomMultiplier(PDF_ZOOM_DEFAULT);
                       }}
-                      className="mono flex h-9 items-center gap-1 px-1.5 text-[10.5px] text-[var(--ink)] hover:text-[var(--cobalt)] sm:h-8"
+                      className="mono flex h-8 items-center gap-1 px-1 text-[10.5px] text-[var(--ink)] hover:text-[var(--cobalt)] @min-[480px]:px-1.5"
                       aria-label="Reset PDF zoom to fit width"
                       title="Reset zoom to Fit Width"
                     >
                       <span>{Math.round(pdfZoomMultiplier * 100)}%</span>
                       {Math.abs(pdfZoomMultiplier - PDF_ZOOM_DEFAULT) > 0.02 && (
-                        <span className="lbl rounded-full bg-[var(--cobalt-soft)] px-1.5 py-0.5 text-[9px] text-[var(--cobalt)]">
+                        <span className="lbl hidden rounded-full bg-[var(--cobalt-soft)] px-1.5 py-0.5 text-[9px] text-[var(--cobalt)] @min-[480px]:inline">
                           Fit
                         </span>
                       )}
@@ -1862,20 +1864,20 @@ export function EbookReaderPane({
                           clampPdfZoomMultiplier(z + PDF_ZOOM_STEP)
                         );
                       }}
-                      className="flex h-9 w-9 items-center justify-center text-[var(--ink)] disabled:opacity-35 sm:h-8 sm:w-8"
+                      className="flex h-8 w-6 items-center justify-center text-[var(--ink)] disabled:opacity-35 @min-[480px]:w-8"
                       aria-label="Zoom in PDF"
                     >
-                      <MagnifyingGlassPlus size={15} />
+                      <MagnifyingGlassPlus size={14} />
                     </button>
                   </div>
                 )}
 
-                {/* Desktop & Tablet Inline Controls (>=768px) */}
-                <div className="hidden items-center gap-1.5 md:flex">
+                {/* Container-Responsive Inline Controls (progressive disclosure based on actual toolbar width) */}
+                <div className="hidden shrink-0 items-center gap-1.5 @min-[680px]:flex">
                   {book.ebookFormat === "epub" && (
                     <>
                       <div
-                        className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
+                        className="hidden items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5 @min-[1200px]:flex"
                         role="group"
                         aria-label="Font family"
                       >
@@ -1897,7 +1899,7 @@ export function EbookReaderPane({
                       </div>
 
                       <div
-                        className="hidden items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5 xl:flex"
+                        className="hidden items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5 @min-[1200px]:flex"
                         role="group"
                         aria-label="Line spacing"
                       >
@@ -1925,7 +1927,7 @@ export function EbookReaderPane({
                       </div>
 
                       <div
-                        className="hidden items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5 xl:flex"
+                        className="hidden items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5 @min-[1200px]:flex"
                         role="group"
                         aria-label="Page margins"
                       >
@@ -1980,7 +1982,7 @@ export function EbookReaderPane({
                       setAutoTimerEnabled(next);
                       if (next && !timerRunning) onStartTimer();
                     }}
-                    className={`lbl h-8 rounded-full border px-3 text-[10.5px] transition-colors ${
+                    className={`lbl hidden h-8 rounded-full border px-3 text-[10.5px] transition-colors @min-[920px]:inline-flex items-center ${
                       autoTimerEnabled || timerRunning
                         ? "border-transparent bg-[var(--cobalt-soft)] text-[var(--cobalt)]"
                         : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)]"
@@ -2004,7 +2006,7 @@ export function EbookReaderPane({
                       }
                       onToggleSplitView();
                     }}
-                    className={`lbl hidden h-8 items-center gap-1.5 rounded-full border px-3 text-[10.5px] transition-colors lg:inline-flex ${
+                    className={`lbl hidden h-8 items-center gap-1.5 rounded-full border px-3 text-[10.5px] transition-colors lg:@min-[880px]:inline-flex ${
                       splitView
                         ? "border-transparent bg-[var(--sage)] text-white"
                         : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)]"
@@ -2019,7 +2021,7 @@ export function EbookReaderPane({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="lbl box-btn h-8 px-2.5"
+                    className="lbl box-btn hidden h-8 px-2.5 @min-[1200px]:inline-flex"
                     title="Replace attached EPUB or PDF"
                     aria-label="Replace attached ebook"
                   >
@@ -2028,7 +2030,7 @@ export function EbookReaderPane({
                   <button
                     type="button"
                     onClick={() => void handleRemoveEbook()}
-                    className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--hairline)] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                    className="hidden h-8 w-8 items-center justify-center rounded-full border border-[var(--hairline)] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)] @min-[1200px]:flex"
                     title="Remove attached ebook file"
                     aria-label="Remove attached ebook"
                   >
@@ -2036,14 +2038,14 @@ export function EbookReaderPane({
                   </button>
                 </div>
 
-                {/* Mobile & Tablet Collapsible Reader Settings Toggle (<1280px) */}
+                {/* Mobile, Tablet & Split-View Collapsible Reader Settings Toggle (<1200px container) */}
                 <button
                   type="button"
                   data-testid="reader-settings-toggle"
                   onClick={() => setMobileSettingsOpen((v) => !v)}
                   aria-label="Reader settings"
                   aria-expanded={mobileSettingsOpen}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors xl:hidden ${
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors @min-[1200px]:hidden ${
                     mobileSettingsOpen
                       ? "border-transparent bg-[var(--ink)] text-[var(--sheet)]"
                       : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)]"
@@ -2058,7 +2060,7 @@ export function EbookReaderPane({
                   data-testid="kindle-mode-toggle"
                   aria-pressed={kindleMode}
                   onClick={toggleKindleMode}
-                  className={`lbl h-9 rounded-full border px-2.5 text-[10.5px] transition-colors sm:h-8 ${
+                  className={`lbl h-8 shrink-0 rounded-full border px-2 text-[10.5px] transition-colors @min-[480px]:px-2.5 ${
                     kindleMode
                       ? "border-transparent bg-[var(--ink)] text-[var(--sheet)]"
                       : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--ink)]/40"
@@ -2069,14 +2071,23 @@ export function EbookReaderPane({
                       : "Kindle distraction-free mode (tap edges to turn pages)"
                   }
                 >
-                  {kindleMode ? "Exit Kindle" : "Kindle"}
+                  {kindleMode ? (
+                    <>
+                      <span className="@min-[480px]:hidden">Exit</span>
+                      <span className="hidden @min-[480px]:inline">
+                        Exit Kindle
+                      </span>
+                    </>
+                  ) : (
+                    "Kindle"
+                  )}
                 </button>
 
                 {/* Full-screen focus toggle */}
                 <button
                   type="button"
                   onClick={onToggleFocusMode}
-                  className="lbl box-btn h-9 w-9 px-0 sm:h-8 sm:w-auto sm:px-2.5"
+                  className="lbl box-btn h-8 w-8 shrink-0 px-0 @min-[480px]:w-auto @min-[480px]:px-2.5"
                   aria-label={
                     focusMode
                       ? "Exit focus reading mode"
@@ -2089,11 +2100,11 @@ export function EbookReaderPane({
               </div>
             </div>
 
-            {/* Mobile & Tablet Collapsible Settings Panel (<1280px) */}
+            {/* Mobile, Tablet & Split-View Collapsible Settings Panel (<1200px container) */}
             {mobileSettingsOpen && (
               <div
                 data-testid="reader-settings-panel"
-                className="mt-2.5 flex flex-col gap-2.5 border-t border-[var(--hairline)] pt-2.5 xl:hidden"
+                className="mt-2.5 flex flex-col gap-2.5 border-t border-[var(--hairline)] pt-2.5 @min-[1200px]:hidden"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="lbl rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10px] text-[var(--sage)]">
