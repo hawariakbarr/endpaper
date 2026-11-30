@@ -65,12 +65,18 @@ describe("reader prefs (localStorage)", () => {
       fontFamily: "sans",
       lineHeight: "relaxed",
       margins: "wide",
-      distractFree: true
+      distractFree: true,
+      showAnnotations: false,
+      defaultHighlightColor: "sage"
     };
     saveReaderPrefs("book-123", prefs);
     expect(loadReaderPrefs("book-123", "paper")).toEqual(prefs);
     // Different book -> still defaults
     expect(loadReaderPrefs("book-456", "paper").theme).toBe("paper");
+    expect(loadReaderPrefs("book-456", "paper").showAnnotations).toBe(true);
+    expect(loadReaderPrefs("book-456", "paper").defaultHighlightColor).toBe(
+      "amber"
+    );
   });
 
   it("falls back to defaults on corrupt JSON", () => {
@@ -104,6 +110,8 @@ describe("reader prefs (localStorage)", () => {
     expect(prefs.lineHeight).toBe("normal");
     expect(prefs.margins).toBe("medium");
     expect(prefs.distractFree).toBe(false);
+    expect(prefs.showAnnotations).toBe(true);
+    expect(prefs.defaultHighlightColor).toBe("amber");
   });
 
   it("tolerates missing storage without throwing", () => {

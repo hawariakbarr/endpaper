@@ -19,6 +19,7 @@ import {
   X
 } from "@phosphor-icons/react";
 import type {
+  AnnotationColor,
   Book,
   BookFormat,
   BookGenre,
@@ -26,7 +27,9 @@ import type {
   BookStatus,
   Collection,
   JournalPage,
-  ProgressMode
+  PdfNormalizedRect,
+  ProgressMode,
+  ReaderAnnotation
 } from "@/types/library";
 import {
   BOOK_GENRES,
@@ -60,10 +63,30 @@ interface BookDetailSheetProps {
   book: Book | null;
   collections: Collection[];
   pages: JournalPage[];
+  annotations?: ReaderAnnotation[];
   initialPageId?: string;
   aiConfigured: boolean;
   theme: "paper" | "night";
   onClose: () => void;
+  onUpsertAnnotation?: (
+    bookId: string,
+    input: {
+      format: "epub" | "pdf";
+      color: AnnotationColor;
+      text: string;
+      note?: string;
+      location?: string;
+      cfiRange?: string;
+      pageNumber?: number;
+      rects?: PdfNormalizedRect[];
+    }
+  ) => Promise<ReaderAnnotation>;
+  onUpdateAnnotation?: (
+    bookId: string,
+    annotationId: string,
+    patch: { color?: AnnotationColor; note?: string }
+  ) => Promise<ReaderAnnotation>;
+  onDeleteAnnotation?: (bookId: string, annotationId: string) => Promise<void>;
   onCreateCollection: (input: {
     name: string;
     color?: string;
@@ -98,10 +121,14 @@ export function BookDetailSheet({
   book,
   collections,
   pages,
+  annotations = [],
   initialPageId,
   aiConfigured,
   theme,
   onClose,
+  onUpsertAnnotation,
+  onUpdateAnnotation,
+  onDeleteAnnotation,
   onCreateCollection,
   onBookUpdated,
   onBookDeleted,
@@ -1117,6 +1144,10 @@ export function BookDetailSheet({
                 onProgressSync={(u) => void handleReaderProgressSync(u)}
                 onSaveQuote={handleSaveReaderQuote}
                 savedQuotes={bookQuotes}
+                annotations={annotations}
+                onUpsertAnnotation={onUpsertAnnotation}
+                onUpdateAnnotation={onUpdateAnnotation}
+                onDeleteAnnotation={onDeleteAnnotation}
               />
             </div>
 

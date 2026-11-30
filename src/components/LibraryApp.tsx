@@ -14,12 +14,14 @@ import {
 } from "@phosphor-icons/react";
 import { BIRTHDAY_CONFIG } from "@/config/birthday";
 import type {
+  AnnotationColor,
   Book,
   BookStatus,
   Collection,
   EbookAttachJobSnapshot,
   JournalPage,
   LibrarySnapshot,
+  PdfNormalizedRect,
   ShelfScope,
   ShelfTabId
 } from "@/types/library";
@@ -307,6 +309,111 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
         ? snapshot.journalPages.filter((p) => p.bookId === activeBook.id)
         : [],
     [snapshot.journalPages, activeBook]
+  );
+
+  const activeBookAnnotations = useMemo(
+    () =>
+      activeBook
+        ? (snapshot.readerAnnotations || []).filter(
+            (a) => a.bookId === activeBook.id
+          )
+        : [],
+    [snapshot.readerAnnotations, activeBook]
+  );
+
+  const handleUpsertAnnotation = useCallback(
+    async (
+      bookId: string,
+      input: {
+        format: "epub" | "pdf";
+        color: AnnotationColor;
+        text: string;
+        note?: string;
+        location?: string;
+        cfiRange?: string;
+        pageNumber?: number;
+        rects?: PdfNormalizedRect[];
+      }
+    ) => {
+      const res = await fetch(
+        `/api/books/${encodeURIComponent(bookId)}/annotations`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input)
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.annotation) {
+        throw new Error(
+          (data as { error?: string }).error || "Could not save highlight."
+        );
+      }
+      const saved = data.annotation;
+      setSnapshot((prev) => {
+        const list = prev.readerAnnotations || [];
+        const exists = list.some((a) => a.id === saved.id);
+        return {
+          ...prev,
+          readerAnnotations: exists
+            ? list.map((a) => (a.id === saved.id ? saved : a))
+            : [...list, saved]
+        };
+      });
+      return saved;
+    },
+    []
+  );
+
+  const handleUpdateAnnotation = useCallback(
+    async (
+      bookId: string,
+      annotationId: string,
+      patch: { color?: AnnotationColor; note?: string }
+    ) => {
+      const res = await fetch(
+        `/api/books/${encodeURIComponent(bookId)}/annotations/${encodeURIComponent(annotationId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch)
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.annotation) {
+        throw new Error(
+          (data as { error?: string }).error || "Could not update highlight."
+        );
+      }
+      const saved = data.annotation;
+      setSnapshot((prev) => ({
+        ...prev,
+        readerAnnotations: (prev.readerAnnotations || []).map((a) =>
+          a.id === saved.id ? saved : a
+        )
+      }));
+      return saved;
+    },
+    []
+  );
+
+  const handleDeleteAnnotation = useCallback(
+    async (bookId: string, annotationId: string) => {
+      const res = await fetch(
+        `/api/books/${encodeURIComponent(bookId)}/annotations/${encodeURIComponent(annotationId)}`,
+        { method: "DELETE" }
+      );
+      if (!res.ok) {
+        throw new Error("Could not delete highlight.");
+      }
+      setSnapshot((prev) => ({
+        ...prev,
+        readerAnnotations: (prev.readerAnnotations || []).filter(
+          (a) => a.id !== annotationId
+        )
+      }));
+    },
+    []
   );
 
   const personalJournalBook = useMemo(
@@ -852,10 +959,14 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
         book={activeBook}
         collections={snapshot.collections}
         pages={activeBookPages}
+        annotations={activeBookAnnotations}
         initialPageId={openBookState?.pageId}
         aiConfigured={snapshot.aiConfigured}
         theme={snapshot.settings.theme}
         onClose={() => setOpenBookState(null)}
+        onUpsertAnnotation={handleUpsertAnnotation}
+        onUpdateAnnotation={handleUpdateAnnotation}
+        onDeleteAnnotation={handleDeleteAnnotation}
         onCreateCollection={handleCreateCollection}
         onBookUpdated={(updated) => {
           setSnapshot((prev) => ({

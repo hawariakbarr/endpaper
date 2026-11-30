@@ -110,6 +110,31 @@ const backupSessionSchema = z.object({
   createdAt: z.string().optional()
 });
 
+const backupAnnotationSchema = z.object({
+  id: z.string().min(1),
+  bookId: z.string().min(1),
+  format: z.enum(["epub", "pdf"]),
+  color: z.enum(["amber", "sage", "terracotta", "cobalt", "rose"]),
+  text: z.string().min(1).max(8000),
+  note: z.string().max(2000).optional(),
+  location: z.string().max(240).optional(),
+  cfiRange: z.string().max(500).optional(),
+  pageNumber: z.number().int().min(1).max(10000).optional(),
+  rects: z
+    .array(
+      z.object({
+        x: z.number().min(0).max(1),
+        y: z.number().min(0).max(1),
+        w: z.number().min(0).max(1),
+        h: z.number().min(0).max(1)
+      })
+    )
+    .max(200)
+    .optional(),
+  createdAt: z.string().optional(),
+  updatedAt: z.string().optional()
+});
+
 const backupSchema = z.object({
   version: z.union([z.literal(1), z.literal(2)]),
   exportedAt: z.string(),
@@ -117,6 +142,7 @@ const backupSchema = z.object({
   collections: z.array(backupCollectionSchema).max(200).optional(),
   journalPages: z.array(backupJournalPageSchema).max(5000),
   readingSessions: z.array(backupSessionSchema).max(10000),
+  readerAnnotations: z.array(backupAnnotationSchema).max(15000).optional(),
   settings:
     z
       .object({

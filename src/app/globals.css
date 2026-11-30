@@ -725,6 +725,33 @@
   background-position: 0 28px;
 }
 
+/* Transparent pdf.js TextLayer overlay positioned cleanly above pdf-canvas */
+.pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  line-height: 1;
+  text-size-adjust: none;
+  -webkit-text-size-adjust: none;
+  forced-color-adjust: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.pdf-text-layer span,
+.pdf-text-layer br {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.pdf-text-layer ::selection {
+  background: rgba(184, 93, 59, 0.28);
+  color: transparent;
+}
+
 /* Subtle cloth weave for generated book spines */
 .cloth-texture {
   background-image:

@@ -1,3 +1,5 @@
+import type { AnnotationColor } from "@/types/library";
+
 /**
  * Per-book reader preferences, persisted in localStorage.
  * Operator decision (2026-11-29): localStorage-only (no DB migration);
@@ -15,6 +17,8 @@ export interface ReaderPrefs {
   lineHeight: ReaderLineHeight;
   margins: ReaderMargins;
   distractFree: boolean;
+  showAnnotations: boolean;
+  defaultHighlightColor: AnnotationColor;
 }
 
 export const DEFAULT_READER_PREFS: ReaderPrefs = {
@@ -23,7 +27,9 @@ export const DEFAULT_READER_PREFS: ReaderPrefs = {
   fontFamily: "serif",
   lineHeight: "normal",
   margins: "medium",
-  distractFree: false
+  distractFree: false,
+  showAnnotations: true,
+  defaultHighlightColor: "amber"
 };
 
 const KEY_PREFIX = "exlibris_reader_prefs:";
@@ -32,6 +38,13 @@ const THEMES: ReaderTheme[] = ["paper", "sepia", "night"];
 const FAMILIES: ReaderFontFamily[] = ["serif", "sans"];
 const LINE_HEIGHTS: ReaderLineHeight[] = ["compact", "normal", "relaxed"];
 const MARGINS: ReaderMargins[] = ["narrow", "medium", "wide"];
+const HIGHLIGHT_COLORS: AnnotationColor[] = [
+  "amber",
+  "sage",
+  "terracotta",
+  "cobalt",
+  "rose"
+];
 
 function keyFor(bookId: string): string {
   return `${KEY_PREFIX}${bookId}`;
@@ -94,7 +107,16 @@ export function loadReaderPrefs(
       distractFree:
         typeof parsed.distractFree === "boolean"
           ? parsed.distractFree
-          : defaults.distractFree
+          : defaults.distractFree,
+      showAnnotations:
+        typeof parsed.showAnnotations === "boolean"
+          ? parsed.showAnnotations
+          : defaults.showAnnotations,
+      defaultHighlightColor: HIGHLIGHT_COLORS.includes(
+        parsed.defaultHighlightColor as AnnotationColor
+      )
+        ? (parsed.defaultHighlightColor as AnnotationColor)
+        : defaults.defaultHighlightColor
     };
   } catch {
     return defaults;

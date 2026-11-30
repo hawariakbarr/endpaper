@@ -111,3 +111,89 @@ export function isHorizontalSwipePageTurn(params: {
   if (Math.abs(params.dx) <= Math.abs(params.dy) * 1.4) return null;
   return params.dx > 0 ? "prev" : "next";
 }
+
+export interface PdfClientRectInput {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface PdfNormalizedBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Normalizes DOM selection ClientRects relative to the PDF canvas box (0..1)
+ * and merges adjacent same-line boxes so highlights render cleanly without gaps.
+ */
+export function normalizePdfClientRects(
+  clientRects: PdfClientRectInput[],
+  canvasBounds: PdfClientRectInput
+): PdfNormalizedBox[] {
+  if (
+    !Number.isFinite(canvasBounds.width) ||
+    !Number.isFinite(canvasBounds.height) ||
+    canvasBounds.width <= 1 ||
+    canvasBounds.height <= 1
+  ) {
+    return [];
+  }
+
+  const normalized: PdfNormalizedBox[] = [];
+  for (const r of clientRects) {
+    if (!Number.isFinite(r.left) || !Number.isFinite(r.top)) continue;
+    if (r.width < 1.5 || r.height < 1.5) continue;
+
+    const rawX = (r.left - canvasBounds.left) / canvasBounds.width;
+    const rawY = (r.top - canvasBounds.top) / canvasBounds.height;
+    const rawRight = (r.left + r.width - canvasBounds.left) / canvasBounds.width;
+    const rawBottom =
+      (r.top + r.height - canvasBounds.top) / canvasBounds.height;
+
+    const x = Math.max(0, Math.min(1, rawX));
+    const y = Math.max(0, Math.min(1, rawY));
+    const right = Math.max(0, Math.min(1, rawRight));
+    const bottom = Math.max(0, Math.min(1, rawBottom));
+    const w = right - x;
+    const h = bottom - y;
+    if (w <= 0.001 || h <= 0.001) continue;
+
+    normalized.push({
+      x: Math.round(x * 10000) / 10000,
+      y: Math.round(y * 10000) / 10000,
+      w: Math.round(w * 10000) / 10000,
+      h: Math.round(h * 10000) / 10000
+    });
+  }
+
+  if (normalized.length <= 1) return normalized;
+
+  normalized.sort((a, b) => a.y - b.y || a.x - b.x);
+  const merged: PdfNormalizedBox[] = [];
+  for (const box of normalized) {
+    const prev = merged[merged.length - 1];
+    if (prev) {
+      const midYPrev = prev.y + prev.h / 2;
+      const midYCur = box.y + box.h / 2;
+      const sameLine = Math.abs(midYPrev - midYCur) <= Math.max(prev.h, box.h) * 0.55;
+      const horizontallyClose = box.x <= prev.x + prev.w + 0.012;
+      if (sameLine && horizontallyClose) {
+        const nextX = Math.min(prev.x, box.x);
+        const nextY = Math.min(prev.y, box.y);
+        const nextRight = Math.max(prev.x + prev.w, box.x + box.w);
+        const nextBottom = Math.max(prev.y + prev.h, box.y + box.h);
+        prev.x = Math.round(nextX * 10000) / 10000;
+        prev.y = Math.round(nextY * 10000) / 10000;
+        prev.w = Math.round((nextRight - nextX) * 10000) / 10000;
+        prev.h = Math.round((nextBottom - nextY) * 10000) / 10000;
+        continue;
+      }
+    }
+    merged.push({ ...box });
+  }
+  return merged;
+}
