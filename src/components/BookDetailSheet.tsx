@@ -13,6 +13,7 @@ import {
   PencilSimple,
   Play,
   Plus,
+  Sparkle,
   Star,
   Stop,
   Timer,
@@ -46,6 +47,7 @@ import { formatLocalIsoDate } from "@/lib/reading-metrics";
 import { formatAnnotationForJournal } from "@/lib/reader-annotations";
 import { deleteCachedEbook } from "@/lib/ebook-cache";
 import { BookCoverGraphic } from "@/components/BookArtwork";
+import { BirthdayStoryStudio } from "@/components/BirthdayStoryStudio";
 import { BookNotesTab } from "@/components/BookNotesTab";
 import { CollectionChecklist } from "@/components/CollectionChecklist";
 import { HybridJournalCanvas } from "@/components/HybridJournalCanvas";
@@ -149,7 +151,7 @@ export function BookDetailSheet({
   onSessionLogged
 }: BookDetailSheetProps) {
   const [activeView, setActiveView] = useState<
-    "read" | "notes" | "journal" | "overview"
+    "story" | "read" | "notes" | "journal" | "overview"
   >("journal");
   const [pendingJumpAnnotation, setPendingJumpAnnotation] = useState<{
     annotationId: string;
@@ -262,7 +264,7 @@ export function BookDetailSheet({
     setKindleModeActive(false);
     setPendingJumpAnnotation(null);
     setLastSessionToast(null);
-    setActiveView("journal");
+    setActiveView(book.isBirthdayEdition ? "story" : "journal");
     setProgressInput(
       book.progressMode === "percent"
         ? String(book.percentComplete)
@@ -556,7 +558,11 @@ export function BookDetailSheet({
   };
 
   const patchBook = async (
-    patch: Omit<Partial<Book>, "rating" | "startedAt" | "finishedAt"> & {
+    patch: Omit<
+      Partial<Book>,
+      "rating" | "startedAt" | "finishedAt" | "coverUrl"
+    > & {
+      coverUrl?: string | null;
       rating?: number | null;
       startedAt?: string | null;
       finishedAt?: string | null;
@@ -565,11 +571,15 @@ export function BookDetailSheet({
   ): Promise<boolean> => {
     setSavingBook(true);
     try {
+      const bodyStr = JSON.stringify(patch);
+      // Browsers reject fetch(..., { keepalive: true }) when body > 64 KiB (e.g. uploaded portrait covers)
+      const useKeepalive =
+        patch.coverUrl === undefined && bodyStr.length < 48_000;
       const res = await fetch(`/api/books/${encodeURIComponent(book.id)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
-        keepalive: true
+        body: bodyStr,
+        ...(useKeepalive ? { keepalive: true } : {})
       });
       const data = await res.json();
       if (res.ok && data.book) {
@@ -1070,9 +1080,34 @@ export function BookDetailSheet({
             </div>
           </div>
 
-          {/* Segmented Pill Toggle: Read / Notes / Journal / Book & Progress */}
+          {/* Segmented Pill Toggle: Birthday Story / Read / Notes / Journal / Book & Progress */}
           <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5 sm:gap-1 sm:p-1">
-            {!book.isPersonalJournal && (
+            {book.isBirthdayEdition && (
+              <button
+                type="button"
+                data-testid="book-story-tab-btn"
+                onClick={() => {
+                  flushPendingSave();
+                  setFocusMode(false);
+                  setActiveView("story");
+                }}
+                className={`lbl flex h-8 items-center gap-1 rounded-full px-2 transition-colors sm:gap-1.5 sm:px-3.5 ${
+                  activeView === "story"
+                    ? "bg-[var(--terracotta,#B85D3B)] text-white"
+                    : "text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                <Sparkle
+                  size={14}
+                  weight="fill"
+                  className="hidden min-[440px]:inline"
+                />
+                <span className="sm:hidden">Story</span>
+                <span className="hidden sm:inline">Birthday Story</span>
+              </button>
+            )}
+            {!book.isPersonalJournal &&
+              (!book.isBirthdayEdition || Boolean(book.ebookFormat)) && (
               <button
                 type="button"
                 onClick={() => {
@@ -1211,7 +1246,17 @@ export function BookDetailSheet({
             : "flex-1 overflow-y-auto"
         }
       >
-        {activeView === "read" && !book.isPersonalJournal ? (
+        {activeView === "story" && book.isBirthdayEdition ? (
+          <BirthdayStoryStudio
+            book={book}
+            onPatchBook={async (patch) => {
+              const ok = await patchBook(patch);
+              if (!ok) {
+                throw new Error("Could not save changes to server.");
+              }
+            }}
+          />
+        ) : activeView === "read" && !book.isPersonalJournal ? (
           <div
             className={
               effectiveSplitView

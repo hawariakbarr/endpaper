@@ -1,17 +1,19 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { X } from "@phosphor-icons/react";
+import { Sparkle, X } from "@phosphor-icons/react";
 import { BIRTHDAY_CONFIG } from "@/config/birthday";
 
 interface BirthdayLetterModalProps {
   open: boolean;
   onClose: () => void;
+  onOpenStoryStudio?: () => void;
 }
 
 export function BirthdayLetterModal({
   open,
-  onClose
+  onClose,
+  onOpenStoryStudio
 }: BirthdayLetterModalProps) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -85,17 +87,30 @@ export function BirthdayLetterModal({
           </p>
         </div>
 
-        <div className="mt-6 flex items-center justify-between gap-4">
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
           <span className="lbl text-[var(--muted)]">
             {BIRTHDAY_CONFIG.libraryTitle}
           </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="lbl box-btn box-btn-solid h-10 px-5"
-          >
-            Enter Your Library
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenStoryStudio && (
+              <button
+                type="button"
+                data-testid="open-birthday-story-studio-btn"
+                onClick={onOpenStoryStudio}
+                className="lbl box-btn h-10 px-4"
+              >
+                <Sparkle size={13} weight="fill" />
+                Birthday Story Studio
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="lbl box-btn box-btn-solid h-10 px-5"
+            >
+              Enter Your Library
+            </button>
+          </div>
         </div>
         </div>
       </div>

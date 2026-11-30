@@ -159,10 +159,18 @@ export function BookCoverGraphic({
       {!compact && (
         <div className="relative z-10 flex items-center justify-between pt-1">
           <span className="lbl text-[8.5px] opacity-80">
-            {book.isPersonalJournal ? "ENDPAPER" : book.publishedYear || "EDITION"}
+            {book.isPersonalJournal
+              ? "ENDPAPER"
+              : book.isBirthdayEdition
+                ? "EX LIBRIS"
+                : book.publishedYear || "EDITION"}
           </span>
           <span className="lbl text-[8.5px] opacity-70">
-            {book.isPersonalJournal ? "VOL. I" : book.format.toUpperCase()}
+            {book.isPersonalJournal
+              ? "VOL. I"
+              : book.isBirthdayEdition
+                ? "DEC 01"
+                : book.format.toUpperCase()}
           </span>
         </div>
       )}
@@ -218,10 +226,25 @@ export function BookCoverGraphic({
             }
           }}
           onError={() => setImgFailed(true)}
+          style={
+            book.isBirthdayEdition && book.birthdayStoryMeta
+              ? {
+                  objectPosition: `${book.birthdayStoryMeta.photoFocusX}% ${book.birthdayStoryMeta.photoFocusY}%`,
+                  transform: `scale(${book.birthdayStoryMeta.photoZoom})`
+                }
+              : undefined
+          }
           className={`absolute inset-0 z-20 h-full w-full object-cover transition-opacity duration-300 ${
             imgLoaded ? "opacity-100" : "opacity-0"
           }`}
         />
+      )}
+
+      {/* Subtle DEC 01 archival ribbon pill on Mila's Birthday Edition cover */}
+      {!compact && book.isBirthdayEdition && (
+        <span className="lbl pointer-events-none absolute top-2.5 right-2.5 z-30 rounded-full bg-[var(--sheet)]/90 px-2 py-0.5 text-[8.5px] font-semibold tracking-wider text-[var(--terracotta,#B85D3B)] shadow-xs ring-1 ring-black/10">
+          DEC 01
+        </span>
       )}
 
       {/* Subtle book-hinge crease on left edge */}

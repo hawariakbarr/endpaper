@@ -1,4 +1,5 @@
 import type {
+  BirthdayStoryMeta,
   Book,
   Collection,
   JournalPage,
@@ -43,6 +44,85 @@ export const BIRTHDAY_CONFIG: BirthdayConfig = {
   letterSignoff: "Dengan sayang,",
   letterSender: "Untuk Mila."
 };
+
+export const BIRTHDAY_EDITION_BOOK_ID = "milas-birthday-edition";
+
+export const BIRTHDAY_CLOTH_SWATCHES: Array<{
+  id: string;
+  label: string;
+  color: string;
+  textColor: string;
+}> = [
+  { id: "terracotta", label: "Terracotta", color: "#B85D3B", textColor: "#FAF8F3" },
+  { id: "cobalt", label: "Deep Cobalt", color: "#263B59", textColor: "#F4F2ED" },
+  { id: "sage", label: "Sage Linen", color: "#4D6B57", textColor: "#F4F2ED" },
+  { id: "charcoal", label: "Warm Charcoal", color: "#2D2824", textColor: "#F4F0E8" },
+  { id: "cream", label: "Archival Cream", color: "#E6DCCB", textColor: "#231F1B" }
+];
+
+export const BIRTHDAY_STORY_PRESET_QUOTES: Array<{
+  label: string;
+  text: string;
+}> = [
+  {
+    label: "Ceritamu Sendiri",
+    text: "Semoga di antara banyak cerita yang sedang kita jalani sekarang, kamu tetap punya waktu untuk membaca ceritamu sendiri."
+  },
+  {
+    label: "Ruang Untukmu",
+    text: "Selamat ulang tahun. Semoga selalu ada waktu untuk dirimu sendiri, bahkan ketika dunia sedang begitu sibuk membutuhkanmu."
+  },
+  {
+    label: "Rak Kecil Ini",
+    text: "Aku percaya, menjadi Ibu memang akan selalu menjadi bagian besar dari dirimu, tapi bukan berarti bagian dirimu yang lain harus ikut tertinggal."
+  }
+];
+
+export const DEFAULT_BIRTHDAY_STORY_META: BirthdayStoryMeta = {
+  editionSubtitle: "1st December · Birthday Edition",
+  byline: "A Story of You",
+  chapterNumber: "",
+  specDate: "1 DECEMBER",
+  specEdition: "LIMITED EDITION",
+  specGenre: "WIFE · MOTHER · READER",
+  dedicationQuote: BIRTHDAY_STORY_PRESET_QUOTES[0].text,
+  photoFocusX: 50,
+  photoFocusY: 38,
+  photoZoom: 1,
+  preferredTemplate: "cover",
+  preferredCardTheme: "paper"
+};
+
+export function buildBirthdayEditionBook(now = new Date().toISOString()): Book {
+  return {
+    id: BIRTHDAY_EDITION_BOOK_ID,
+    title: "For Mila",
+    subtitle: DEFAULT_BIRTHDAY_STORY_META.editionSubtitle,
+    authors: [DEFAULT_BIRTHDAY_STORY_META.byline],
+    synopsis:
+      "A collector's hardcover keepsake bound for December 1. Upload Mila's portrait, customize her birthday edition details, and export 1080×1920 editorial cards ready for Instagram Stories.",
+    publishedYear: 2026,
+    pageCount: 1,
+    language: "id",
+    categories: ["Birthday Edition"],
+    collectionIds: [],
+    coverUrl: undefined,
+    spineColor: "#B85D3B",
+    spineTextColor: "#FAF8F3",
+    status: "reading",
+    format: "physical",
+    isFavorite: true,
+    isPersonalJournal: false,
+    isBirthdayEdition: true,
+    birthdayStoryMeta: { ...DEFAULT_BIRTHDAY_STORY_META },
+    progressMode: "pages",
+    currentPage: 1,
+    percentComplete: 100,
+    source: "starter",
+    createdAt: now,
+    updatedAt: now
+  };
+}
 
 const SEED_TS = "2026-11-24T00:00:00.000Z";
 
