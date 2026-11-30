@@ -120,3 +120,37 @@ export function clearReaderPrefs(bookId: string): void {
     // best effort
   }
 }
+
+export type KindleTapZone = "prev" | "center" | "next";
+
+/**
+ * Classifies a tap across the reader surface into Kindle-style 22% / 56% / 22% zones.
+ */
+export function classifyKindleTapZone(
+  viewportX: number,
+  surfaceLeft: number,
+  surfaceWidth: number
+): KindleTapZone {
+  if (!Number.isFinite(surfaceWidth) || surfaceWidth <= 0) return "center";
+  const relX = (viewportX - surfaceLeft) / surfaceWidth;
+  if (relX < 0.22) return "prev";
+  if (relX > 0.78) return "next";
+  return "center";
+}
+
+/**
+ * Maps an epub.js iframe click clientX back into the parent viewport X.
+ * In epub.js horizontal multi-column mode, the iframe expands to the full chapter width
+ * while its container scrolls horizontally, shifting iframe.getBoundingClientRect().left
+ * by -scrollLeft and iframe MouseEvent.clientX by +scrollLeft. Summing them cancels scrollLeft.
+ */
+export function resolveIframeViewportX(
+  iframeClientX: number,
+  iframeRectLeft?: number | null
+): number {
+  if (typeof iframeRectLeft === "number" && Number.isFinite(iframeRectLeft)) {
+    return iframeRectLeft + iframeClientX;
+  }
+  return iframeClientX;
+}
+

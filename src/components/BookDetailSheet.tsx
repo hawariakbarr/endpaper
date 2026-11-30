@@ -114,6 +114,7 @@ export function BookDetailSheet({
   );
   const [splitView, setSplitView] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
+  const [kindleModeActive, setKindleModeActive] = useState(false);
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
   const [localPage, setLocalPage] = useState<JournalPage | null>(null);
   const [saveStatus, setSaveStatus] = useState<"saved" | "saving" | "dirty">(
@@ -185,6 +186,7 @@ export function BookDetailSheet({
       setTimerState({ phase: "idle" });
       setSplitView(false);
       setFocusMode(false);
+      setKindleModeActive(false);
       setEditingDetails(false);
       setEditDraft(null);
       setEditError(null);
@@ -197,6 +199,7 @@ export function BookDetailSheet({
     setTimerState({ phase: "idle" });
     setSplitView(false);
     setFocusMode(false);
+    setKindleModeActive(false);
     setLastSessionToast(null);
     setActiveView("journal");
     setProgressInput(
@@ -883,6 +886,9 @@ export function BookDetailSheet({
         ? Math.min(100, Math.round((book.currentPage / book.pageCount) * 100))
         : 0;
 
+  const hideSheetHeader = (focusMode || kindleModeActive) && activeView === "read";
+  const effectiveSplitView = splitView && !kindleModeActive;
+
   return (
     <div
       data-modal="true"
@@ -892,7 +898,7 @@ export function BookDetailSheet({
       className="fixed inset-0 z-[70] flex h-[100dvh] flex-col overflow-hidden bg-[var(--sheet)]"
     >
       {/* Warm Tactile Stationery Sheet Top Bar */}
-      {!(focusMode && activeView === "read") && (
+      {!hideSheetHeader && (
         <header
           data-testid="book-detail-header"
           className="flex shrink-0 items-center justify-between gap-1.5 border-b border-[var(--hairline)] bg-[var(--sheet)] px-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 sm:gap-3 sm:px-7 sm:pt-[max(0.75rem,env(safe-area-inset-top))] sm:pb-3"
@@ -1035,14 +1041,14 @@ export function BookDetailSheet({
         {activeView === "read" && !book.isPersonalJournal ? (
           <div
             className={
-              splitView
+              effectiveSplitView
                 ? "grid h-full min-h-0 grid-cols-1 lg:grid-cols-2"
                 : "h-full min-h-0"
             }
           >
             <div
               className={
-                splitView
+                effectiveSplitView
                   ? "h-full min-h-0 border-r border-[var(--hairline)]"
                   : "h-full min-h-0"
               }
@@ -1050,11 +1056,13 @@ export function BookDetailSheet({
               <EbookReaderPane
                 book={book}
                 defaultTheme={theme}
-                splitView={splitView}
+                splitView={effectiveSplitView}
                 focusMode={focusMode}
                 timerRunning={timerState.phase === "running"}
                 onToggleSplitView={() => setSplitView((v) => !v)}
                 onToggleFocusMode={() => setFocusMode((v) => !v)}
+                onKindleModeChange={setKindleModeActive}
+                onCloseSheet={handleCloseSheet}
                 onStartTimer={() =>
                   setTimerState((prev) =>
                     prev.phase === "running"
@@ -1074,7 +1082,7 @@ export function BookDetailSheet({
               />
             </div>
 
-            {splitView && localPage && (
+            {effectiveSplitView && localPage && (
               <div
                 data-testid="split-journal-pane"
                 className="hidden h-full min-h-0 overflow-y-auto bg-[var(--paper)]/60 p-4 sm:p-5 lg:block"

@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  classifyKindleTapZone,
   clearReaderPrefs,
   DEFAULT_READER_PREFS,
   loadReaderPrefs,
+  resolveIframeViewportX,
   saveReaderPrefs,
   type ReaderPrefs
 } from "@/lib/reader-prefs";
@@ -116,3 +118,36 @@ describe("reader prefs (localStorage)", () => {
     expect(() => clearReaderPrefs("book-z")).not.toThrow();
   });
 });
+
+describe("Kindle tap-zone geometry & epub.js multi-column coordinate mapping", () => {
+  it("splits surface width into 22% prev / 56% center / 22% next", () => {
+    // 1000px surface starting at x=100
+    expect(classifyKindleTapZone(100, 100, 1000)).toBe("prev");
+    expect(classifyKindleTapZone(319, 100, 1000)).toBe("prev");
+    expect(classifyKindleTapZone(320, 100, 1000)).toBe("center");
+    expect(classifyKindleTapZone(600, 100, 1000)).toBe("center");
+    expect(classifyKindleTapZone(880, 100, 1000)).toBe("center");
+    expect(classifyKindleTapZone(881, 100, 1000)).toBe("next");
+    expect(classifyKindleTapZone(1100, 100, 1000)).toBe("next");
+  });
+
+  it("falls back safely to center on degenerate zero/negative width", () => {
+    expect(classifyKindleTapZone(200, 0, 0)).toBe("center");
+    expect(classifyKindleTapZone(200, 0, -50)).toBe("center");
+  });
+
+  it("cancels epub.js horizontal multi-column scrollLeft when mapping iframe clientX to viewportX", () => {
+    // Page 1: margin left = 48px, scrollLeft = 0 -> iframeRect.left = 48
+    expect(resolveIframeViewportX(80, 48)).toBe(128);
+    // Page 8: margin left = 48px, scrollLeft = 5280 -> iframeRect.left = -5232, iframe clientX = 5360
+    const viewportX = resolveIframeViewportX(5360, -5232);
+    expect(viewportX).toBe(128);
+    expect(classifyKindleTapZone(viewportX, 0, 820)).toBe("prev");
+
+    // Center tap on Page 8: localX = 360 -> iframe clientX = 5640
+    const centerViewportX = resolveIframeViewportX(5640, -5232);
+    expect(centerViewportX).toBe(408);
+    expect(classifyKindleTapZone(centerViewportX, 0, 820)).toBe("center");
+  });
+});
+

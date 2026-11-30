@@ -1,5 +1,6 @@
 "use client";
 
+import type { CSSProperties } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowsIn,
@@ -35,7 +36,9 @@ import {
   isHorizontalSwipePageTurn
 } from "@/lib/pdf-zoom";
 import {
+  classifyKindleTapZone,
   loadReaderPrefs,
+  resolveIframeViewportX,
   saveReaderPrefs,
   type ReaderFontFamily,
   type ReaderLineHeight,
@@ -77,6 +80,8 @@ interface EbookReaderPaneProps {
   timerRunning: boolean;
   onToggleSplitView: () => void;
   onToggleFocusMode: () => void;
+  onKindleModeChange?: (active: boolean) => void;
+  onCloseSheet?: () => void;
   onStartTimer: () => void;
   onBookUpdated: (book: Book) => void;
   onProgressSync: (update: ReaderProgressUpdate) => void;
@@ -112,6 +117,16 @@ const READER_THEMES: Record<
     label: "Night"
   }
 };
+
+const SEPIA_CHROME_STYLE: CSSProperties = {
+  "--paper": "#EADEC2",
+  "--sheet": "#F3E9D2",
+  "--surface": "#EBDFC4",
+  "--ink": "#382B1E",
+  "--muted": "#7D684E",
+  "--hairline": "rgba(56, 43, 30, 0.11)",
+  "--rule": "rgba(56, 43, 30, 0.16)"
+} as CSSProperties;
 
 function formatFileSize(bytes?: number): string {
   if (!bytes) return "";
@@ -189,6 +204,8 @@ export function EbookReaderPane({
   timerRunning,
   onToggleSplitView,
   onToggleFocusMode,
+  onKindleModeChange,
+  onCloseSheet,
   onStartTimer,
   onBookUpdated,
   onProgressSync,
@@ -203,11 +220,15 @@ export function EbookReaderPane({
   const readerTheme = readerPrefs.theme;
   const fontSizePct = readerPrefs.fontSizePct;
   const kindleMode = readerPrefs.distractFree;
+  const activeKindleMode = Boolean(book.ebookFormat) && kindleMode;
   const [showKindleUi, setShowKindleUi] = useState(false);
   const [showKindleAa, setShowKindleAa] = useState(false);
 
   useEffect(() => {
     setReaderPrefs(loadReaderPrefs(book.id, defaultTheme));
+  }, [book.id, defaultTheme]);
+
+  useEffect(() => {
     setBookmarks(loadReaderBookmarks(book.id));
     setCurrentEpubCfi(
       book.ebookFormat === "epub" && book.ebookBookmark ? book.ebookBookmark : ""
@@ -217,7 +238,13 @@ export function EbookReaderPane({
     setEpubSearchDone(false);
     setShowKindleUi(false);
     setShowKindleAa(false);
-  }, [book.id, book.ebookFormat, book.ebookBookmark, defaultTheme]);
+    setMobileSettingsOpen(false);
+  }, [book.id, book.ebookFormat]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    onKindleModeChange?.(activeKindleMode);
+    return () => onKindleModeChange?.(false);
+  }, [activeKindleMode, onKindleModeChange]);
 
   const updatePrefs = useCallback(
     (patch: Partial<ReaderPrefs>) => {
@@ -235,6 +262,7 @@ export function EbookReaderPane({
     updatePrefs({ distractFree: next });
     setShowKindleUi(false);
     setShowKindleAa(false);
+    setMobileSettingsOpen(false);
   }, [updatePrefs]);
   const [pdfZoomMultiplier, setPdfZoomMultiplier] = useState(PDF_ZOOM_DEFAULT);
   const [pdfContainerWidth, setPdfContainerWidth] = useState(0);
@@ -330,6 +358,29 @@ export function EbookReaderPane({
   progressPctRef.current = progressPct;
   const bookPageCountRef = useRef(book.pageCount);
   bookPageCountRef.current = book.pageCount;
+  const currentEpubCfiRef = useRef(currentEpubCfi);
+  currentEpubCfiRef.current = currentEpubCfi;
+  const loadingRef = useRef(loading);
+  loadingRef.current = loading;
+  const errorRef = useRef(error);
+  errorRef.current = error;
+  const showKindleUiRef = useRef(showKindleUi);
+  showKindleUiRef.current = showKindleUi;
+  const showKindleAaRef = useRef(showKindleAa);
+  showKindleAaRef.current = showKindleAa;
+  const tocOpenRef = useRef(tocOpen);
+  tocOpenRef.current = tocOpen;
+  const focusModeRef = useRef(focusMode);
+  focusModeRef.current = focusMode;
+  const lastSwipeAtRef = useRef<number>(0);
+  const surfacePointerRef = useRef<{
+    x: number;
+    y: number;
+    t: number;
+  } | null>(null);
+  const appliedTypographySigRef = useRef<string>("");
+  const dispatchKindleTapRef = useRef<(viewportX: number) => void>(() => {});
+  const readerKeyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
 
   useEffect(() => {
     lastSyncedBookmarkRef.current = book.ebookBookmark;
@@ -405,7 +456,7 @@ export function EbookReaderPane({
     }
   }, [autoTimerEnabled, book.ebookFormat, timerRunning, onStartTimer]);
 
-  // Apply EPUB theme & typography live
+  // Apply EPUB theme & typography live, re-expanding multi-column chapter width when text metrics change
   const applyEpubStyle = useCallback((prefs: ReaderPrefs) => {
     const rendition = epubRenditionRef.current;
     if (!rendition) return;
@@ -416,54 +467,100 @@ export function EbookReaderPane({
         : prefs.lineHeight === "relaxed"
           ? 2.0
           : 1.75;
-    const padding =
+    // Vertical-only padding on body; horizontal margins live on the outer epub-viewport wrapper
+    // so epub.js contents.columns() inline padding-left/right never overrides user margins.
+    const verticalPadding =
       prefs.margins === "narrow"
-        ? "12px 14px"
+        ? "12px 0"
         : prefs.margins === "wide"
-          ? "24px 48px"
-          : "16px 24px";
+          ? "22px 0"
+          : "16px 0";
     const fontFamily =
       prefs.fontFamily === "sans"
         ? '"Inter Tight", "Inter", system-ui, sans-serif'
         : '"Newsreader", Georgia, serif';
+    const linkColor = prefs.theme === "night" ? "#DC8868" : "#B85D3B";
     rendition.themes.default({
       body: {
         background: `${t.bg} !important`,
         color: `${t.fg} !important`,
         "font-family": `${fontFamily} !important`,
         "line-height": `${lineHeight} !important`,
-        padding: `${padding} !important`
+        padding: `${verticalPadding} !important`
       },
-      "p, div, span, li": {
+      "p, div, li, blockquote": {
+        color: `${t.fg} !important`,
+        "font-family": `${fontFamily} !important`,
+        "line-height": `${lineHeight} !important`
+      },
+      span: {
         color: `${t.fg} !important`
       },
       a: {
-        color: "#B85D3B !important"
+        color: `${linkColor} !important`
       }
     });
-    rendition.themes.fontSize(`${prefs.fontSizePct}%`);
+    if (typeof rendition.themes.override === "function") {
+      rendition.themes.override("font-size", `${prefs.fontSizePct}%`, true);
+    } else {
+      rendition.themes.fontSize(`${prefs.fontSizePct}%`);
+    }
+
+    const nextSig = `${prefs.fontSizePct}:${prefs.lineHeight}:${prefs.fontFamily}:${prefs.margins}`;
+    if (
+      appliedTypographySigRef.current &&
+      appliedTypographySigRef.current !== nextSig
+    ) {
+      requestAnimationFrame(() => {
+        const activeRendition = epubRenditionRef.current;
+        if (!activeRendition) return;
+        try {
+          const views = activeRendition.views?.() as
+            | { forEach?: (fn: (v: { expand?: (force?: boolean) => void }) => void) => void }
+            | undefined;
+          views?.forEach?.((v) => v.expand?.(true));
+          const targetCfi: string | undefined =
+            activeRendition.location?.start?.cfi || currentEpubCfiRef.current || undefined;
+          if (targetCfi) {
+            void activeRendition.display?.(targetCfi);
+          } else {
+            void activeRendition.reportLocation?.();
+          }
+        } catch {
+          // ignore if rendition is mid-destroy
+        }
+      });
+    }
+    appliedTypographySigRef.current = nextSig;
   }, []);
 
   useEffect(() => {
     applyEpubStyle(readerPrefs);
   }, [readerPrefs, applyEpubStyle]);
 
-  // Resize EPUB spread smoothly whenever Split-View, Focus mode, or iPad orientation resizes the container
+  // Resize EPUB spread smoothly whenever margins, Split-View, Focus mode, or device orientation changes container dimensions
   useEffect(() => {
     if (book.ebookFormat !== "epub" || !epubContainerRef.current) return;
     let resizeTimer: number | null = null;
     const el = epubContainerRef.current;
-    const observer = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect;
-      if (!rect || rect.width < 100 || rect.height < 100) return;
+    let lastW = el.clientWidth;
+    let lastH = el.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w < 100 || h < 100) return;
+      if (Math.abs(w - lastW) < 2 && Math.abs(h - lastH) < 2) return;
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
       resizeTimer = window.setTimeout(() => {
         resizeTimer = null;
+        const nextW = el.clientWidth;
+        const nextH = el.clientHeight;
+        if (nextW < 100 || nextH < 100) return;
+        if (Math.abs(nextW - lastW) < 2 && Math.abs(nextH - lastH) < 2) return;
+        lastW = nextW;
+        lastH = nextH;
         try {
-          epubRenditionRef.current?.resize?.(
-            Math.floor(rect.width),
-            Math.floor(rect.height)
-          );
+          epubRenditionRef.current?.resize?.(nextW, nextH);
         } catch {
           // ignore if rendition is mid-destroy
         }
@@ -474,7 +571,7 @@ export function EbookReaderPane({
       observer.disconnect();
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
     };
-  }, [book.ebookFormat, splitView, focusMode]);
+  }, [book.ebookFormat]);
 
   // Observe non-scrolling reader surface width for dynamic Fit-to-Width (avoids classic scrollbar oscillation)
   useEffect(() => {
@@ -582,6 +679,7 @@ export function EbookReaderPane({
           if (cancelled || !epubContainerRef.current) return;
 
           epubContainerRef.current.innerHTML = "";
+          appliedTypographySigRef.current = "";
           const epubBook = ePub(safeBuffer);
           epubBookRef.current = epubBook;
 
@@ -702,8 +800,47 @@ export function EbookReaderPane({
               touchCount: touch.maxTouches,
               zoomMultiplier: 1
             });
-            if (turn === "prev") void rendition.prev();
-            else if (turn === "next") void rendition.next();
+            if (turn === "prev") {
+              lastSwipeAtRef.current = Date.now();
+              void rendition.prev();
+            } else if (turn === "next") {
+              lastSwipeAtRef.current = Date.now();
+              void rendition.next();
+            }
+          });
+
+          // Native Kindle tap zones & keyboard shortcuts inside EPUB iframe (preserving swipes, links, and text selection)
+          rendition.on("click", (e: MouseEvent) => {
+            if (cancelled || !readerPrefsRef.current.distractFree) return;
+            const targetEl =
+              e.target instanceof Element
+                ? e.target
+                : (e.target as Node | null)?.parentElement;
+            if (
+              targetEl?.closest(
+                "a[href], button, input, select, textarea, summary, audio, video"
+              )
+            ) {
+              return;
+            }
+            const iframeWin = (e.target as Node | null)?.ownerDocument
+              ?.defaultView;
+            const sel = iframeWin?.getSelection?.();
+            if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+              return;
+            }
+            const iframeEl = iframeWin?.frameElement as HTMLElement | null;
+            const iframeRect = iframeEl?.getBoundingClientRect();
+            const viewportX = resolveIframeViewportX(
+              e.clientX,
+              iframeRect?.left
+            );
+            dispatchKindleTapRef.current(viewportX);
+          });
+
+          rendition.on("keydown", (e: KeyboardEvent) => {
+            if (cancelled) return;
+            readerKeyHandlerRef.current(e);
           });
 
           const startTarget =
@@ -730,9 +867,14 @@ export function EbookReaderPane({
             })
             .catch(() => undefined);
 
-          // Generate locations asynchronously for accurate percentage tracking
+          // Generate locations asynchronously for accurate percentage tracking and refresh initial coarse %
           epubBook.ready
             .then(() => epubBook.locations.generate(1200))
+            .then(() => {
+              if (!cancelled) {
+                void epubRenditionRef.current?.reportLocation?.();
+              }
+            })
             .catch(() => undefined);
 
           setLoading(false);
@@ -990,25 +1132,160 @@ export function EbookReaderPane({
     }
   }, [book.ebookFormat, pdfNumPages]);
 
-  // Keyboard arrow navigation while reader is open
-  useEffect(() => {
-    if (!book.ebookFormat) return;
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
+  const dispatchKindleTap = useCallback(
+    (viewportX: number) => {
       if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.isContentEditable)
+        !readerPrefsRef.current.distractFree ||
+        !book.ebookFormat ||
+        loadingRef.current ||
+        errorRef.current
       ) {
         return;
       }
+      if (Date.now() - lastSwipeAtRef.current < 380) return;
+      if (showKindleAaRef.current) {
+        setShowKindleAa(false);
+        return;
+      }
+      if (tocOpenRef.current) {
+        setTocOpen(false);
+        return;
+      }
+      const rect = readerSurfaceRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      const zone = classifyKindleTapZone(viewportX, rect.left, rect.width);
+      if (zone === "prev") {
+        handlePrevPage();
+      } else if (zone === "next") {
+        handleNextPage();
+      } else {
+        setShowKindleUi((prev) => {
+          const next = !prev;
+          if (!next) setMobileSettingsOpen(false);
+          return next;
+        });
+        setShowKindleAa(false);
+      }
+    },
+    [book.ebookFormat, handlePrevPage, handleNextPage]
+  );
+  dispatchKindleTapRef.current = dispatchKindleTap;
+
+  const handleReaderSurfacePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      surfacePointerRef.current = {
+        x: e.clientX,
+        y: e.clientY,
+        t: Date.now()
+      };
+    },
+    []
+  );
+
+  const handleReaderSurfaceClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!activeKindleMode || loading || error) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        targetEl?.closest(
+          '[data-kindle-chrome="true"], a[href], button, input, select, textarea, summary'
+        )
+      ) {
+        return;
+      }
+      const down = surfacePointerRef.current;
+      if (
+        down &&
+        (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10 ||
+          Date.now() - down.t > 600)
+      ) {
+        return;
+      }
+      const sel = window.getSelection?.();
+      if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+        return;
+      }
+      const scroller = pdfScrollContainerRef.current;
+      if (scroller && book.ebookFormat === "pdf") {
+        const sr = scroller.getBoundingClientRect();
+        const hitVerticalScrollbar =
+          scroller.scrollHeight > scroller.clientHeight &&
+          e.clientX > sr.right - 18;
+        const hitHorizontalScrollbar =
+          scroller.scrollWidth > scroller.clientWidth &&
+          e.clientY > sr.bottom - 18;
+        if (hitVerticalScrollbar || hitHorizontalScrollbar) return;
+      }
+      dispatchKindleTap(e.clientX);
+    },
+    [activeKindleMode, loading, error, book.ebookFormat, dispatchKindleTap]
+  );
+
+  // Keyboard arrow navigation & layered Escape dismissal (works in outer window and inside EPUB iframe)
+  const handleReaderKeyDown = useCallback(
+    (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+
+      if (e.key === "Escape") {
+        if (showKindleAaRef.current) {
+          e.preventDefault();
+          e.stopImmediatePropagation?.();
+          setShowKindleAa(false);
+          return;
+        }
+        if (tocOpenRef.current) {
+          e.preventDefault();
+          e.stopImmediatePropagation?.();
+          setTocOpen(false);
+          return;
+        }
+        if (activeKindleMode && showKindleUiRef.current) {
+          e.preventDefault();
+          e.stopImmediatePropagation?.();
+          setShowKindleUi(false);
+          setMobileSettingsOpen(false);
+          return;
+        }
+        if (activeKindleMode) {
+          e.preventDefault();
+          e.stopImmediatePropagation?.();
+          toggleKindleMode();
+          return;
+        }
+        if (focusModeRef.current) {
+          e.preventDefault();
+          e.stopImmediatePropagation?.();
+          onToggleFocusMode();
+          return;
+        }
+        return;
+      }
+
+      if (inEditable) return;
       if (e.key === "ArrowLeft") handlePrevPage();
       if (e.key === "ArrowRight") handleNextPage();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [book.ebookFormat, handlePrevPage, handleNextPage]);
+    },
+    [
+      activeKindleMode,
+      handlePrevPage,
+      handleNextPage,
+      toggleKindleMode,
+      onToggleFocusMode
+    ]
+  );
+  readerKeyHandlerRef.current = handleReaderKeyDown;
+
+  useEffect(() => {
+    if (!book.ebookFormat) return;
+    const onKey = (e: KeyboardEvent) => readerKeyHandlerRef.current(e);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [book.ebookFormat]);
 
   // Native two-finger pinch-to-zoom & single-finger swipe navigation on PDF scroll container
   useEffect(() => {
@@ -1097,6 +1374,7 @@ export function EbookReaderPane({
           pinch.startMultiplier * pinch.latestRatio
         );
         if (Math.abs(finalMult - pinch.startMultiplier) >= 0.02) {
+          lastSwipeAtRef.current = Date.now();
           pendingPinchScrollRef.current = {
             prevScrollLeft: pinch.prevScrollLeft,
             prevScrollTop: pinch.prevScrollTop,
@@ -1124,8 +1402,13 @@ export function EbookReaderPane({
           touchCount: swipe.maxTouches,
           zoomMultiplier: pdfZoomMultiplierRef.current
         });
-        if (turn === "prev") handlePrevPage();
-        else if (turn === "next") handleNextPage();
+        if (turn === "prev") {
+          lastSwipeAtRef.current = Date.now();
+          handlePrevPage();
+        } else if (turn === "next") {
+          lastSwipeAtRef.current = Date.now();
+          handleNextPage();
+        }
       }
     };
 
@@ -1394,27 +1677,51 @@ export function EbookReaderPane({
       ) : (
         /* Active Built-in EPUB / PDF Reader */
         <div
-          className="flex h-full min-h-0 flex-col"
-          style={
-            book.ebookFormat === "pdf"
-              ? { backgroundColor: activePalette.bg }
-              : undefined
-          }
+          data-testid="reader-active-shell"
+          data-theme={readerTheme === "night" ? "night" : "paper"}
+          className="relative flex h-full min-h-0 flex-col overflow-hidden"
+          style={{
+            ...(readerTheme === "sepia" ? SEPIA_CHROME_STYLE : {}),
+            backgroundColor: activePalette.bg
+          }}
         >
+          <div
+            className={
+              activeKindleMode
+                ? "pointer-events-none absolute top-0 right-0 left-0 z-40 flex flex-col [&>*]:pointer-events-auto"
+                : "flex shrink-0 flex-col"
+            }
+          >
           {/* Reader Control Toolbar (compact single row on phones; full inline bar on >=768px) */}
-          {(!kindleMode || showKindleUi) && (
+          {(!activeKindleMode || showKindleUi) && (
           <div
             data-testid="reader-toolbar"
-            className={`relative shrink-0 border-b border-[var(--hairline)] bg-[var(--sheet)] px-3 sm:px-4 ${
-              kindleMode ? "z-30" : ""
+            data-kindle-chrome="true"
+            className={`relative shrink-0 border-b border-[var(--hairline)] px-3 sm:px-4 ${
+              activeKindleMode
+                ? "bg-[var(--sheet)]/95 shadow-md backdrop-blur-md"
+                : "bg-[var(--sheet)]"
             } ${
-              focusMode
+              focusMode || activeKindleMode
                 ? "pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 sm:pt-[max(0.625rem,env(safe-area-inset-top))] sm:pb-2.5"
                 : "py-2 sm:py-2.5"
             }`}
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
+                {onCloseSheet && (focusMode || activeKindleMode) && (
+                  <button
+                    type="button"
+                    data-testid="reader-close-sheet"
+                    onClick={onCloseSheet}
+                    className="lbl box-btn h-9 shrink-0 px-2.5 sm:h-8 sm:px-3"
+                    aria-label="Return to shelf"
+                  >
+                    <CaretLeft size={13} weight="bold" />
+                    <span>Shelf</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   data-testid="reader-drawer-toggle"
@@ -1689,7 +1996,14 @@ export function EbookReaderPane({
                   <button
                     type="button"
                     aria-pressed={splitView}
-                    onClick={onToggleSplitView}
+                    onClick={() => {
+                      if (activeKindleMode) {
+                        updatePrefs({ distractFree: false });
+                        setShowKindleUi(false);
+                        setShowKindleAa(false);
+                      }
+                      onToggleSplitView();
+                    }}
                     className={`lbl hidden h-8 items-center gap-1.5 rounded-full border px-3 text-[10.5px] transition-colors lg:inline-flex ${
                       splitView
                         ? "border-transparent bg-[var(--sage)] text-white"
@@ -1945,7 +2259,10 @@ export function EbookReaderPane({
 
           {/* Floating Highlight-to-Quote Action Banner */}
           {(selectedPassage || quoteToast) && (
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--cobalt-soft)] px-3 py-2 text-xs sm:px-4">
+            <div
+              data-kindle-chrome="true"
+              className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--cobalt-soft)] px-3 py-2 text-xs backdrop-blur-sm sm:px-4"
+            >
               {selectedPassage ? (
                 <>
                   <p className="serif line-clamp-1 min-w-0 flex-1 italic text-[var(--ink)]">
@@ -1977,11 +2294,14 @@ export function EbookReaderPane({
               )}
             </div>
           )}
+          </div>
 
           {/* Reader Viewport */}
           <div
             ref={readerSurfaceRef}
             data-testid="reader-surface"
+            onPointerDown={handleReaderSurfacePointerDown}
+            onClick={handleReaderSurfaceClick}
             className="relative flex min-h-0 flex-1 overflow-hidden"
             style={{
               backgroundColor: activePalette.bg,
@@ -1992,6 +2312,7 @@ export function EbookReaderPane({
             {tocOpen && (
               <aside
                 data-testid="reader-drawer"
+                data-kindle-chrome="true"
                 className="absolute top-0 bottom-0 left-0 z-30 flex w-[min(21rem,88vw)] flex-col border-r border-[var(--hairline)] bg-[var(--sheet)] shadow-xl"
               >
                 <div className="flex items-center justify-between border-b border-[var(--hairline)] px-4 py-3">
@@ -2290,10 +2611,25 @@ export function EbookReaderPane({
 
             {book.ebookFormat === "epub" ? (
               <div
-                ref={epubContainerRef}
-                data-testid="epub-viewport"
-                className="h-full w-full"
-              />
+                data-testid="epub-margin-frame"
+                className={`flex h-full w-full min-w-0 flex-1 ${
+                  readerPrefs.margins === "narrow"
+                    ? "px-2 sm:px-4"
+                    : readerPrefs.margins === "wide"
+                      ? "px-7 sm:px-16 md:px-24 lg:px-32"
+                      : "px-4 sm:px-9 md:px-12"
+                } ${
+                  activeKindleMode || focusMode
+                    ? "pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+                    : "py-1"
+                }`}
+              >
+                <div
+                  ref={epubContainerRef}
+                  data-testid="epub-viewport"
+                  className="h-full w-full"
+                />
+              </div>
             ) : (
               <div
                 ref={pdfScrollContainerRef}
@@ -2336,228 +2672,246 @@ export function EbookReaderPane({
               </div>
             )}
 
-            {/* Kindle Distraction-Free Tap-Edge Overlay (EPUB: 20/60/20; PDF: edge strips + top bar so scroll/zoom/text stay interactive) */}
-            {kindleMode && !tocOpen && !selectedPassage && (
-              <div
-                data-testid="kindle-tap-overlay"
-                className={`absolute inset-0 z-20 flex ${
-                  book.ebookFormat === "pdf" ? "pointer-events-none" : ""
-                }`}
-              >
-                <button
-                  type="button"
-                  aria-label="Previous page"
-                  onClick={() => handlePrevPage()}
-                  className={`h-full cursor-default bg-transparent focus-visible:outline-2 focus-visible:outline-[var(--cobalt)] ${
-                    book.ebookFormat === "pdf"
-                      ? "pointer-events-auto w-[14%]"
-                      : "w-[20%]"
-                  }`}
-                />
-                <button
-                  type="button"
-                  aria-label="Show controls"
-                  onClick={() => {
-                    setShowKindleUi((v) => !v);
-                    setShowKindleAa(false);
-                  }}
-                  className={`cursor-default bg-transparent focus-visible:outline-2 focus-visible:outline-[var(--cobalt)] ${
-                    book.ebookFormat === "pdf"
-                      ? "pointer-events-auto h-12 w-[72%] self-start"
-                      : "h-full w-[60%]"
-                  }`}
-                />
-                <button
-                  type="button"
-                  aria-label="Next page"
-                  onClick={() => handleNextPage()}
-                  className={`h-full cursor-default bg-transparent focus-visible:outline-2 focus-visible:outline-[var(--cobalt)] ${
-                    book.ebookFormat === "pdf"
-                      ? "pointer-events-auto w-[14%]"
-                      : "w-[20%]"
-                  }`}
-                />
-              </div>
-            )}
-
-            {/* Kindle Floating Appearance ("Aa") Button & Popover */}
-            {kindleMode && (
-              <>
-                <button
-                  type="button"
-                  data-testid="kindle-aa-toggle"
-                  aria-label="Reading appearance"
-                  aria-expanded={showKindleAa}
-                  onClick={() => setShowKindleAa((v) => !v)}
-                  className="lbl absolute right-3 bottom-3 z-30 flex h-9 w-9 items-center justify-center rounded-full border border-[var(--hairline)] bg-[var(--sheet)]/90 text-xs font-medium text-[var(--ink)] shadow-md backdrop-blur-sm transition-colors hover:bg-[var(--sheet)]"
-                >
-                  Aa
-                </button>
-
-                {showKindleAa && (
-                  <div
-                    data-testid="kindle-aa-panel"
-                    className="absolute right-3 bottom-14 z-30 flex w-[min(21rem,calc(100%-1.5rem))] flex-col gap-2.5 rounded-2xl border border-[var(--hairline)] bg-[var(--sheet)] p-3.5 shadow-xl"
+            {/* Kindle Floating Appearance ("Aa") Button & Popover (hidden when top/bottom chrome, drawer, loading, or error is active) */}
+            {activeKindleMode &&
+              !loading &&
+              !error &&
+              !tocOpen &&
+              !showKindleUi && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="kindle-aa-toggle"
+                    data-kindle-chrome="true"
+                    aria-label="Reading appearance"
+                    aria-expanded={showKindleAa}
+                    onClick={() => setShowKindleAa((v) => !v)}
+                    className="lbl absolute right-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 flex h-10 w-10 items-center justify-center rounded-full border border-[var(--hairline)] bg-[var(--sheet)]/90 text-xs font-medium text-[var(--ink)] shadow-md backdrop-blur-sm transition-colors hover:bg-[var(--sheet)]"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="lbl text-[10px] text-[var(--muted)]">
-                        Reading Appearance
-                      </span>
-                      <button
-                        type="button"
-                        onClick={toggleKindleMode}
-                        className="lbl rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 py-1 text-[10px] text-[var(--ink)] hover:border-[var(--ink)]/40"
-                      >
-                        Exit Kindle
-                      </button>
-                    </div>
+                    Aa
+                  </button>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5">
-                        {(["paper", "sepia", "night"] as ReaderTheme[]).map(
-                          (t) => (
-                            <button
-                              key={t}
-                              type="button"
-                              aria-pressed={readerTheme === t}
-                              onClick={() => updatePrefs({ theme: t })}
-                              className={`lbl h-7 rounded-full px-2.5 text-[10px] transition-colors ${
-                                readerTheme === t
-                                  ? "bg-[var(--ink)] text-[var(--sheet)]"
-                                  : "text-[var(--muted)] hover:text-[var(--ink)]"
-                              }`}
-                            >
-                              {READER_THEMES[t].label}
-                            </button>
-                          )
-                        )}
+                  {showKindleAa && (
+                    <div
+                      data-testid="kindle-aa-panel"
+                      data-kindle-chrome="true"
+                      className="absolute right-3 bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+3rem)] z-40 flex max-h-[min(26rem,calc(100%-4.5rem))] w-[min(21rem,calc(100%-1.5rem))] flex-col gap-2.5 overflow-y-auto overscroll-contain rounded-2xl border border-[var(--hairline)] bg-[var(--sheet)] p-3.5 shadow-xl"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="lbl text-[10px] text-[var(--muted)]">
+                          Reading Appearance
+                        </span>
+                        <button
+                          type="button"
+                          onClick={toggleKindleMode}
+                          className="lbl rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 py-1 text-[10px] text-[var(--ink)] hover:border-[var(--ink)]/40"
+                        >
+                          Exit Kindle
+                        </button>
                       </div>
 
-                      {book.ebookFormat === "epub" && (
-                        <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updatePrefs({
-                                fontSizePct: Math.max(85, fontSizePct - 10)
-                              })
-                            }
-                            className="h-7 px-2 text-xs text-[var(--ink)]"
-                            aria-label="Decrease font size"
-                          >
-                            A-
-                          </button>
-                          <span className="mono px-1 text-[10px] text-[var(--muted)]">
-                            {fontSizePct}%
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updatePrefs({
-                                fontSizePct: Math.min(155, fontSizePct + 10)
-                              })
-                            }
-                            className="h-7 px-2 text-xs text-[var(--ink)]"
-                            aria-label="Increase font size"
-                          >
-                            A+
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {book.ebookFormat === "epub" && (
                       <div className="flex flex-wrap items-center gap-2">
-                        <div
-                          className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
-                          role="group"
-                          aria-label="Font family"
-                        >
-                          {(["serif", "sans"] as ReaderFontFamily[]).map(
-                            (f) => (
+                        <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5">
+                          {(["paper", "sepia", "night"] as ReaderTheme[]).map(
+                            (t) => (
                               <button
-                                key={f}
+                                key={t}
                                 type="button"
-                                aria-pressed={readerPrefs.fontFamily === f}
-                                onClick={() => updatePrefs({ fontFamily: f })}
+                                aria-pressed={readerTheme === t}
+                                onClick={() => updatePrefs({ theme: t })}
                                 className={`lbl h-7 rounded-full px-2.5 text-[10px] transition-colors ${
-                                  readerPrefs.fontFamily === f
+                                  readerTheme === t
                                     ? "bg-[var(--ink)] text-[var(--sheet)]"
                                     : "text-[var(--muted)] hover:text-[var(--ink)]"
                                 }`}
                               >
-                                {f === "serif" ? "Serif" : "Sans"}
+                                {READER_THEMES[t].label}
                               </button>
                             )
                           )}
                         </div>
 
-                        <div
-                          className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
-                          role="group"
-                          aria-label="Line spacing"
-                        >
-                          {(
-                            [
-                              ["compact", "1.5"],
-                              ["normal", "1.75"],
-                              ["relaxed", "2.0"]
-                            ] as [ReaderLineHeight, string][]
-                          ).map(([lh, label]) => (
+                        {book.ebookFormat === "epub" ? (
+                          <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-1">
                             <button
-                              key={lh}
                               type="button"
-                              aria-pressed={readerPrefs.lineHeight === lh}
-                              onClick={() => updatePrefs({ lineHeight: lh })}
-                              className={`lbl h-7 rounded-full px-2 text-[10px] transition-colors ${
-                                readerPrefs.lineHeight === lh
-                                  ? "bg-[var(--ink)] text-[var(--sheet)]"
-                                  : "text-[var(--muted)] hover:text-[var(--ink)]"
-                              }`}
+                              onClick={() =>
+                                updatePrefs({
+                                  fontSizePct: Math.max(85, fontSizePct - 10)
+                                })
+                              }
+                              className="h-7 px-2 text-xs text-[var(--ink)]"
+                              aria-label="Decrease font size"
                             >
-                              {label}
+                              A-
                             </button>
-                          ))}
-                        </div>
-
-                        <div
-                          className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
-                          role="group"
-                          aria-label="Page margins"
-                        >
-                          {(
-                            [
-                              ["narrow", "Narrow"],
-                              ["medium", "Medium"],
-                              ["wide", "Wide"]
-                            ] as [ReaderMargins, string][]
-                          ).map(([m, label]) => (
+                            <span className="mono px-1 text-[10px] text-[var(--muted)]">
+                              {fontSizePct}%
+                            </span>
                             <button
-                              key={m}
                               type="button"
-                              aria-pressed={readerPrefs.margins === m}
-                              onClick={() => updatePrefs({ margins: m })}
-                              className={`lbl h-7 rounded-full px-2 text-[10px] transition-colors ${
-                                readerPrefs.margins === m
-                                  ? "bg-[var(--ink)] text-[var(--sheet)]"
-                                  : "text-[var(--muted)] hover:text-[var(--ink)]"
-                              }`}
+                              onClick={() =>
+                                updatePrefs({
+                                  fontSizePct: Math.min(155, fontSizePct + 10)
+                                })
+                              }
+                              className="h-7 px-2 text-xs text-[var(--ink)]"
+                              aria-label="Increase font size"
                             >
-                              {label}
+                              A+
                             </button>
-                          ))}
-                        </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-1">
+                            <button
+                              type="button"
+                              disabled={pdfZoomMultiplier <= PDF_ZOOM_MIN}
+                              onClick={() => {
+                                pendingPinchScrollRef.current = null;
+                                setPdfZoomMultiplier((z) =>
+                                  clampPdfZoomMultiplier(z - PDF_ZOOM_STEP)
+                                );
+                              }}
+                              className="flex h-7 w-7 items-center justify-center text-[var(--ink)] disabled:opacity-35"
+                              aria-label="Zoom out PDF"
+                            >
+                              <MagnifyingGlassMinus size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                pendingPinchScrollRef.current = null;
+                                setPdfZoomMultiplier(PDF_ZOOM_DEFAULT);
+                              }}
+                              className="mono flex h-7 items-center gap-1 px-1.5 text-[10px] text-[var(--ink)] hover:text-[var(--cobalt)]"
+                              aria-label="Reset PDF zoom to fit width"
+                            >
+                              <span>{Math.round(pdfZoomMultiplier * 100)}%</span>
+                              {Math.abs(pdfZoomMultiplier - PDF_ZOOM_DEFAULT) >
+                                0.02 && (
+                                <span className="lbl rounded-full bg-[var(--cobalt-soft)] px-1.5 py-0.5 text-[9px] text-[var(--cobalt)]">
+                                  Fit
+                                </span>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={pdfZoomMultiplier >= PDF_ZOOM_MAX}
+                              onClick={() => {
+                                pendingPinchScrollRef.current = null;
+                                setPdfZoomMultiplier((z) =>
+                                  clampPdfZoomMultiplier(z + PDF_ZOOM_STEP)
+                                );
+                              }}
+                              className="flex h-7 w-7 items-center justify-center text-[var(--ink)] disabled:opacity-35"
+                              aria-label="Zoom in PDF"
+                            >
+                              <MagnifyingGlassPlus size={14} />
+                            </button>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
+
+                      {book.ebookFormat === "epub" && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div
+                            className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
+                            role="group"
+                            aria-label="Font family"
+                          >
+                            {(["serif", "sans"] as ReaderFontFamily[]).map(
+                              (f) => (
+                                <button
+                                  key={f}
+                                  type="button"
+                                  aria-pressed={readerPrefs.fontFamily === f}
+                                  onClick={() => updatePrefs({ fontFamily: f })}
+                                  className={`lbl h-7 rounded-full px-2.5 text-[10px] transition-colors ${
+                                    readerPrefs.fontFamily === f
+                                      ? "bg-[var(--ink)] text-[var(--sheet)]"
+                                      : "text-[var(--muted)] hover:text-[var(--ink)]"
+                                  }`}
+                                >
+                                  {f === "serif" ? "Serif" : "Sans"}
+                                </button>
+                              )
+                            )}
+                          </div>
+
+                          <div
+                            className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
+                            role="group"
+                            aria-label="Line spacing"
+                          >
+                            {(
+                              [
+                                ["compact", "1.5"],
+                                ["normal", "1.75"],
+                                ["relaxed", "2.0"]
+                              ] as [ReaderLineHeight, string][]
+                            ).map(([lh, label]) => (
+                              <button
+                                key={lh}
+                                type="button"
+                                aria-pressed={readerPrefs.lineHeight === lh}
+                                onClick={() => updatePrefs({ lineHeight: lh })}
+                                className={`lbl h-7 rounded-full px-2 text-[10px] transition-colors ${
+                                  readerPrefs.lineHeight === lh
+                                    ? "bg-[var(--ink)] text-[var(--sheet)]"
+                                    : "text-[var(--muted)] hover:text-[var(--ink)]"
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+
+                          <div
+                            className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
+                            role="group"
+                            aria-label="Page margins"
+                          >
+                            {(
+                              [
+                                ["narrow", "Narrow"],
+                                ["medium", "Medium"],
+                                ["wide", "Wide"]
+                              ] as [ReaderMargins, string][]
+                            ).map(([m, label]) => (
+                              <button
+                                key={m}
+                                type="button"
+                                aria-pressed={readerPrefs.margins === m}
+                                onClick={() => updatePrefs({ margins: m })}
+                                className={`lbl h-7 rounded-full px-2 text-[10px] transition-colors ${
+                                  readerPrefs.margins === m
+                                    ? "bg-[var(--ink)] text-[var(--sheet)]"
+                                    : "text-[var(--muted)] hover:text-[var(--ink)]"
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
           </div>
 
           {/* Bottom Touch Navigation & Progress Bar */}
-          {(!kindleMode || showKindleUi) && (
-          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--hairline)] bg-[var(--sheet)] px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:gap-3 sm:px-4">
+          {(!activeKindleMode || showKindleUi) && (
+          <div
+            data-testid="reader-bottom-bar"
+            data-kindle-chrome="true"
+            className={`flex items-center justify-between gap-2 border-t border-[var(--hairline)] px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:gap-3 sm:px-4 ${
+              activeKindleMode
+                ? "absolute right-0 bottom-0 left-0 z-40 bg-[var(--sheet)]/95 shadow-[0_-4px_16px_rgba(0,0,0,0.08)] backdrop-blur-md"
+                : "shrink-0 bg-[var(--sheet)]"
+            }`}
+          >
             <button
               type="button"
               onClick={handlePrevPage}
