@@ -67,7 +67,8 @@ describe("reader prefs (localStorage)", () => {
       margins: "wide",
       distractFree: true,
       showAnnotations: false,
-      defaultHighlightColor: "sage"
+      defaultHighlightColor: "sage",
+      defaultAnnotationStyle: "underline"
     };
     saveReaderPrefs("book-123", prefs);
     expect(loadReaderPrefs("book-123", "paper")).toEqual(prefs);
@@ -76,6 +77,9 @@ describe("reader prefs (localStorage)", () => {
     expect(loadReaderPrefs("book-456", "paper").showAnnotations).toBe(true);
     expect(loadReaderPrefs("book-456", "paper").defaultHighlightColor).toBe(
       "amber"
+    );
+    expect(loadReaderPrefs("book-456", "paper").defaultAnnotationStyle).toBe(
+      "highlight"
     );
   });
 
@@ -100,7 +104,8 @@ describe("reader prefs (localStorage)", () => {
         fontFamily: "comic",
         lineHeight: "giant",
         margins: "infinite",
-        distractFree: "yes"
+        distractFree: "yes",
+        defaultAnnotationStyle: "sparkle"
       })
     );
     const prefs = loadReaderPrefs("book-y", "paper");
@@ -112,6 +117,7 @@ describe("reader prefs (localStorage)", () => {
     expect(prefs.distractFree).toBe(false);
     expect(prefs.showAnnotations).toBe(true);
     expect(prefs.defaultHighlightColor).toBe("amber");
+    expect(prefs.defaultAnnotationStyle).toBe("highlight");
   });
 
   it("tolerates missing storage without throwing", () => {

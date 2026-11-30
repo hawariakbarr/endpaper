@@ -51,6 +51,15 @@ export type AnnotationColor =
   | "cobalt"
   | "rose";
 
+export type AnnotationStyle = "highlight" | "underline";
+
+export interface ReaderAnnotationNote {
+  id: string;
+  text: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface PdfNormalizedRect {
   x: number;
   y: number;
@@ -63,8 +72,12 @@ export interface ReaderAnnotation {
   bookId: string;
   format: EbookFormat;
   color: AnnotationColor;
+  style?: AnnotationStyle;
   text: string;
+  /** Legacy single-note mirror (mirrors notes[0]?.text when notes exist) */
   note?: string;
+  /** Chronological multi-note thread attached to this highlighted/underlined passage */
+  notes?: ReaderAnnotationNote[];
   location?: string;
   cfiRange?: string;
   pageNumber?: number;

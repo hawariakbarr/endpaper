@@ -1,4 +1,4 @@
-import type { AnnotationColor } from "@/types/library";
+import type { AnnotationColor, AnnotationStyle } from "@/types/library";
 
 /**
  * Per-book reader preferences, persisted in localStorage.
@@ -19,6 +19,7 @@ export interface ReaderPrefs {
   distractFree: boolean;
   showAnnotations: boolean;
   defaultHighlightColor: AnnotationColor;
+  defaultAnnotationStyle: AnnotationStyle;
 }
 
 export const DEFAULT_READER_PREFS: ReaderPrefs = {
@@ -29,7 +30,8 @@ export const DEFAULT_READER_PREFS: ReaderPrefs = {
   margins: "medium",
   distractFree: false,
   showAnnotations: true,
-  defaultHighlightColor: "amber"
+  defaultHighlightColor: "amber",
+  defaultAnnotationStyle: "highlight"
 };
 
 const KEY_PREFIX = "exlibris_reader_prefs:";
@@ -45,6 +47,7 @@ const HIGHLIGHT_COLORS: AnnotationColor[] = [
   "cobalt",
   "rose"
 ];
+const ANNOTATION_STYLES: AnnotationStyle[] = ["highlight", "underline"];
 
 function keyFor(bookId: string): string {
   return `${KEY_PREFIX}${bookId}`;
@@ -116,7 +119,12 @@ export function loadReaderPrefs(
         parsed.defaultHighlightColor as AnnotationColor
       )
         ? (parsed.defaultHighlightColor as AnnotationColor)
-        : defaults.defaultHighlightColor
+        : defaults.defaultHighlightColor,
+      defaultAnnotationStyle: ANNOTATION_STYLES.includes(
+        parsed.defaultAnnotationStyle as AnnotationStyle
+      )
+        ? (parsed.defaultAnnotationStyle as AnnotationStyle)
+        : defaults.defaultAnnotationStyle
     };
   } catch {
     return defaults;
