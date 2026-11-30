@@ -133,14 +133,27 @@ const ANNOTATION_PALETTE: Array<{
   }
 ];
 
+function hexToRgba(hex: string, alpha: string): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return hex;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 function getAnnotationStyle(color: AnnotationColor, theme: ReaderTheme) {
   const entry =
     ANNOTATION_PALETTE.find((c) => c.id === color) || ANNOTATION_PALETTE[0];
   const isNight = theme === "night";
+  const fill = isNight ? entry.darkFill : entry.lightFill;
+  const opacity = isNight ? entry.darkOpacity : entry.lightOpacity;
   return {
     ...entry,
-    fill: isNight ? entry.darkFill : entry.lightFill,
-    opacity: isNight ? entry.darkOpacity : entry.lightOpacity
+    fill,
+    opacity,
+    fillRgba: hexToRgba(fill, opacity),
+    mixBlendMode: isNight ? "screen" : "multiply"
   };
 }
 
@@ -655,9 +668,19 @@ export function EbookReaderPane({
         if (!activeRendition) return;
         try {
           const views = activeRendition.views?.() as
-            | { forEach?: (fn: (v: { expand?: (force?: boolean) => void }) => void) => void }
+            | {
+                forEach?: (
+                  fn: (v: {
+                    expand?: (force?: boolean) => void;
+                    pane?: { render?: () => void };
+                  }) => void
+                ) => void;
+              }
             | undefined;
-          views?.forEach?.((v) => v.expand?.(true));
+          views?.forEach?.((v) => {
+            v.expand?.(true);
+            v.pane?.render?.();
+          });
           const targetCfi: string | undefined =
             activeRendition.location?.start?.cfi || currentEpubCfiRef.current || undefined;
           if (targetCfi) {
@@ -674,8 +697,15 @@ export function EbookReaderPane({
   }, []);
 
   useEffect(() => {
-    applyEpubStyle(readerPrefs);
-  }, [readerPrefs, applyEpubStyle]);
+    applyEpubStyle(readerPrefsRef.current);
+  }, [
+    readerPrefs.theme,
+    readerPrefs.fontSizePct,
+    readerPrefs.lineHeight,
+    readerPrefs.fontFamily,
+    readerPrefs.margins,
+    applyEpubStyle
+  ]);
 
   // Resize EPUB spread smoothly whenever margins, Split-View, Focus mode, or device orientation changes container dimensions
   useEffect(() => {
@@ -944,16 +974,22 @@ export function EbookReaderPane({
             });
             if (turn === "prev") {
               lastSwipeAtRef.current = Date.now();
+              setSelectedPassage(null);
+              setActiveAnnotation(null);
+              setPendingNoteDraft(false);
               void rendition.prev();
             } else if (turn === "next") {
               lastSwipeAtRef.current = Date.now();
+              setSelectedPassage(null);
+              setActiveAnnotation(null);
+              setPendingNoteDraft(false);
               void rendition.next();
             }
           });
 
-          // Native Kindle tap zones & keyboard shortcuts inside EPUB iframe (preserving swipes, links, and text selection)
+          // Native Kindle tap zones & normal-mode card dismissal inside EPUB iframe (preserving swipes, links, and text selection)
           rendition.on("click", (e: MouseEvent) => {
-            if (cancelled || !readerPrefsRef.current.distractFree) return;
+            if (cancelled) return;
             const targetEl =
               e.target instanceof Element
                 ? e.target
@@ -969,6 +1005,20 @@ export function EbookReaderPane({
               ?.defaultView;
             const sel = iframeWin?.getSelection?.();
             if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+              return;
+            }
+            if (!readerPrefsRef.current.distractFree) {
+              if (Date.now() - lastHighlightClickAtRef.current < 320) return;
+              if (
+                activeAnnotationRef.current &&
+                !activeAnnotationRef.current.editing
+              ) {
+                setActiveAnnotation(null);
+              }
+              if (selectedPassageRef.current) {
+                setSelectedPassage(null);
+                setPendingNoteDraft(false);
+              }
               return;
             }
             const iframeEl = iframeWin?.frameElement as HTMLElement | null;
@@ -1259,6 +1309,25 @@ export function EbookReaderPane({
         // ignore if view detached
       }
     }
+    // Prune any dangling hashes left by epubjs when remove() runs while views[] is empty
+    const bySection = (
+      rendition.annotations as unknown as {
+        _annotations?: Record<string, unknown>;
+        _annotationsBySectionIndex?: Record<string, string[]>;
+      }
+    )._annotationsBySectionIndex;
+    const annStore = (
+      rendition.annotations as unknown as {
+        _annotations?: Record<string, unknown>;
+      }
+    )._annotations;
+    if (bySection && annStore) {
+      for (const secKey of Object.keys(bySection)) {
+        bySection[secKey] = Array.from(
+          new Set(bySection[secKey].filter((h) => h in annStore))
+        );
+      }
+    }
     epubRenderedCfisRef.current.clear();
 
     if (!readerPrefs.showAnnotations) return;
@@ -1274,22 +1343,25 @@ export function EbookReaderPane({
         rendition.annotations.highlight(
           ann.cfiRange,
           { id: ann.id },
-          () => {
+          (evt?: Event) => {
+            if (evt?.type === "touchstart") return;
             lastHighlightClickAtRef.current = Date.now();
             setSelectedPassage(null);
             setPendingNoteDraft(false);
             setAnnotationNoteInput(ann.note || "");
             setActiveAnnotation({ annotation: ann, editing: false });
           },
-          hasNote ? "endpaper-hl endpaper-hl-has-note" : "endpaper-hl",
+          // marks-pane passes className directly to classList.add() — MUST be a single token with no spaces
+          hasNote ? "endpaper-hl-noted" : "endpaper-hl",
           {
             fill: palette.fill,
             "fill-opacity": palette.opacity,
+            "mix-blend-mode": palette.mixBlendMode,
             ...(hasNote
               ? {
-                  "border-bottom": `2px solid ${palette.border}`,
                   stroke: palette.border,
-                  "stroke-width": "1.25"
+                  "stroke-width": "1.5",
+                  "stroke-opacity": "0.95"
                 }
               : {})
           }
@@ -1373,6 +1445,8 @@ export function EbookReaderPane({
 
   const handlePrevPage = useCallback(() => {
     setSelectedPassage(null);
+    setActiveAnnotation(null);
+    setPendingNoteDraft(false);
     pendingPinchScrollRef.current = null;
     if (book.ebookFormat === "epub") {
       void epubRenditionRef.current?.prev?.();
@@ -1383,6 +1457,8 @@ export function EbookReaderPane({
 
   const handleNextPage = useCallback(() => {
     setSelectedPassage(null);
+    setActiveAnnotation(null);
+    setPendingNoteDraft(false);
     pendingPinchScrollRef.current = null;
     if (book.ebookFormat === "epub") {
       void epubRenditionRef.current?.next?.();
@@ -1453,7 +1529,7 @@ export function EbookReaderPane({
 
   const handleReaderSurfaceClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
-      if (!activeKindleMode || loading || error) return;
+      if (loading || error) return;
       const targetEl = e.target as HTMLElement | null;
       if (
         targetEl?.closest(
@@ -1472,6 +1548,20 @@ export function EbookReaderPane({
       }
       const sel = window.getSelection?.();
       if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+        return;
+      }
+      if (!activeKindleMode) {
+        if (Date.now() - lastHighlightClickAtRef.current < 320) return;
+        if (
+          activeAnnotationRef.current &&
+          !activeAnnotationRef.current.editing
+        ) {
+          setActiveAnnotation(null);
+        }
+        if (selectedPassageRef.current) {
+          setSelectedPassage(null);
+          setPendingNoteDraft(false);
+        }
         return;
       }
       const scroller = pdfScrollContainerRef.current;
@@ -1865,7 +1955,14 @@ export function EbookReaderPane({
       if (patch.closeAfter) {
         setActiveAnnotation(null);
       } else {
-        setActiveAnnotation({ annotation: updated, editing: false });
+        setActiveAnnotation((prev) =>
+          prev
+            ? {
+                annotation: updated,
+                editing: patch.note !== undefined ? false : prev.editing
+              }
+            : { annotation: updated, editing: false }
+        );
       }
     } catch {
       showToast("Could not update highlight.");
@@ -2960,12 +3057,18 @@ export function EbookReaderPane({
                                       {onDeleteAnnotation && (
                                         <button
                                           type="button"
-                                          onClick={() =>
+                                          onClick={() => {
+                                            if (
+                                              activeAnnotation?.annotation.id ===
+                                              ann.id
+                                            ) {
+                                              setActiveAnnotation(null);
+                                            }
                                             void onDeleteAnnotation(
                                               book.id,
                                               ann.id
-                                            )
-                                          }
+                                            );
+                                          }}
                                           aria-label="Delete highlight"
                                           className="flex h-6 w-6 items-center justify-center text-[var(--muted)] hover:text-[var(--danger)]"
                                         >
@@ -3283,8 +3386,7 @@ export function EbookReaderPane({
                                   top: `${rect.y * 100}%`,
                                   width: `${rect.w * 100}%`,
                                   height: `${rect.h * 100}%`,
-                                  backgroundColor: pal.fill,
-                                  opacity: Number(pal.opacity),
+                                  backgroundColor: pal.fillRgba,
                                   borderBottom: hasNote
                                     ? `2px solid ${pal.border}`
                                     : undefined

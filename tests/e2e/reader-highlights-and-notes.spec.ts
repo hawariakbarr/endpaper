@@ -57,9 +57,9 @@ test.describe.serial("Reader Multi-Color Highlights, Hide/Show Notes & Quote Coe
       timeout: 20_000
     });
 
-    // Helper: select a sentence inside EPUB iframe and trigger selection
+    // Helper: select a sentence inside EPUB iframe, trigger selection, and return its screen center
     const selectInEpub = async (matchText: string) => {
-      await epubViewport
+      return await epubViewport
         .locator("iframe")
         .first()
         .evaluate((el, target) => {
@@ -79,8 +79,31 @@ test.describe.serial("Reader Multi-Color Highlights, Hide/Show Notes & Quote Coe
           const sel = win.getSelection()!;
           sel.removeAllRanges();
           sel.addRange(range);
+          const r = range.getBoundingClientRect();
+          const ifr = iframe.getBoundingClientRect();
           node.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+          return {
+            x: Math.round(ifr.left + r.left + Math.min(r.width, 40) / 2),
+            y: Math.round(ifr.top + r.top + r.height / 2)
+          };
         }, matchText);
+    };
+
+    const getEpubSvgHighlightStats = async () => {
+      return await epubViewport.evaluate((vp) => {
+        const gs = Array.from(vp.querySelectorAll("svg g"));
+        const populated = gs.filter((g) => g.querySelectorAll("rect").length > 0);
+        const emptyOrphans = gs.filter((g) => g.querySelectorAll("rect").length === 0);
+        const noted = populated.filter((g) =>
+          g.classList.contains("endpaper-hl-noted")
+        );
+        return {
+          totalG: gs.length,
+          populatedG: populated.length,
+          emptyOrphans: emptyOrphans.length,
+          notedG: noted.length
+        };
+      });
     };
 
     // 2. Select text -> Unified Selection Action Card opens cleanly inside viewport with 5 colors, + Note, Save Quote
@@ -99,17 +122,34 @@ test.describe.serial("Reader Multi-Color Highlights, Hide/Show Notes & Quote Coe
     // Tap Sage -> highlight persists and card closes
     await actionCard.getByRole("button", { name: "Highlight Sage" }).click();
     await expect(actionCard).toBeHidden({ timeout: 5000 });
+    await expect
+      .poll(async () => (await getEpubSvgHighlightStats()).populatedG)
+      .toBe(1);
 
-    // 3. Select second passage -> + Note -> save hidden note
-    await selectInEpub("Warm archival paper");
+    // 3. Select second passage -> + Note -> type note -> change color while editing (must NOT close textarea!) -> save hidden note
+    const notedCenter = await selectInEpub("Warm archival paper");
     await expect(actionCard).toBeVisible();
     await actionCard.getByRole("button", { name: "+ Note" }).click();
     const noteInput = page.getByTestId("annotation-note-input");
     await expect(noteInput).toBeVisible();
     await noteInput.fill("Read this line again on Sunday");
+    await actionCard.getByRole("button", { name: "Change color to Rose" }).click();
+    await expect(noteInput).toBeVisible();
+    await expect(noteInput).toHaveValue("Read this line again on Sunday");
     await actionCard.getByRole("button", { name: "Save Note" }).click();
 
-    // Note is visible in inspector card, then Hide collapses it cleanly
+    // Note is visible in inspector card AND both EPUB highlights (including noted highlight!) actually render with 0 orphan <g>s
+    await expect(actionCard.getByText("Read this line again on Sunday")).toBeVisible();
+    await expect
+      .poll(async () => await getEpubSvgHighlightStats())
+      .toEqual({ totalG: 2, populatedG: 2, emptyOrphans: 0, notedG: 1 });
+
+    await actionCard.getByRole("button", { name: "Hide note" }).click();
+    await expect(actionCard).toBeHidden();
+
+    // Tapping directly on the noted highlight re-opens the inspector card and shows the hidden note
+    await page.mouse.click(notedCenter.x, notedCenter.y);
+    await expect(page.getByTestId("annotation-inspector-card")).toBeVisible();
     await expect(actionCard.getByText("Read this line again on Sunday")).toBeVisible();
     await actionCard.getByRole("button", { name: "Hide note" }).click();
     await expect(actionCard).toBeHidden();
@@ -131,14 +171,20 @@ test.describe.serial("Reader Multi-Color Highlights, Hide/Show Notes & Quote Coe
     await drawer.getByRole("button", { name: "Quote", exact: true }).first().click();
     await expect(drawer.getByRole("button", { name: /Quotes \(1\)/i })).toBeVisible();
 
-    // Global Show/Hide annotations toggle hides EPUB highlight SVG nodes and restores them
+    // Global Show/Hide annotations toggle hides EPUB highlight SVG nodes and restores them cleanly
     await drawer.getByRole("button", { name: /Shown on page/i }).click();
     await expect(drawer.getByRole("button", { name: /Hidden on page/i })).toBeVisible();
+    await expect
+      .poll(async () => (await getEpubSvgHighlightStats()).populatedG)
+      .toBe(0);
     await drawer.getByRole("button", { name: /Hidden on page/i }).click();
     await expect(drawer.getByRole("button", { name: /Shown on page/i })).toBeVisible();
+    await expect
+      .poll(async () => await getEpubSvgHighlightStats())
+      .toEqual({ totalG: 2, populatedG: 2, emptyOrphans: 0, notedG: 1 });
     await page.getByRole("button", { name: "Close reader drawer" }).click();
 
-    // 5. Full reload persistence check: EPUB highlights (2) survive page reload!
+    // 5. Full reload persistence check: EPUB highlights (2) including the noted highlight survive reload and render cleanly!
     await page.reload({ waitUntil: "load" });
     await page.getByRole("button", { name: "Switch to catalog index view" }).click();
     await page
@@ -151,6 +197,9 @@ test.describe.serial("Reader Multi-Color Highlights, Hide/Show Notes & Quote Coe
     await expect(page.getByTestId("epub-viewport").locator("iframe").first()).toBeVisible({
       timeout: 20_000
     });
+    await expect
+      .poll(async () => await getEpubSvgHighlightStats(), { timeout: 10_000 })
+      .toEqual({ totalG: 2, populatedG: 2, emptyOrphans: 0, notedG: 1 });
     await page.getByTestId("reader-drawer-toggle").click();
     await expect(
       page.getByTestId("reader-drawer").getByRole("button", { name: /Highlights \(2\)/i })
