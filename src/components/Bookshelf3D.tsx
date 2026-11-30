@@ -486,6 +486,7 @@ export function Bookshelf3D({
 
   const formatProgressLabel = (book: Book) => {
     if (book.isPersonalJournal) return "RANDOM JOURNAL";
+    if (book.isBirthdayEdition) return "DEC 01 · BIRTHDAY EDITION";
     if (book.status === "finished") return "FINISHED";
     if (book.status === "want_to_read") return "WANT TO READ";
     if (book.progressMode === "percent") {

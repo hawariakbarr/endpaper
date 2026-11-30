@@ -866,6 +866,17 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
       <BirthdayLetterModal
         open={showBirthdayLetter}
         onClose={() => void handleCloseBirthdayLetter()}
+        onOpenStoryStudio={
+          snapshot.books.some((b) => b.isBirthdayEdition)
+            ? () => {
+                const bday = snapshot.books.find((b) => b.isBirthdayEdition);
+                void handleCloseBirthdayLetter();
+                if (bday) {
+                  setOpenBookState({ bookId: bday.id });
+                }
+              }
+            : undefined
+        }
       />
 
       <AddBookModal

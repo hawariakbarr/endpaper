@@ -156,7 +156,7 @@ function normalizeBookRecord(
   };
 }
 
-async function readLocalStore(): Promise<
+async function readLocalStoreRaw(): Promise<
   LocalStoreShape & {
     collections: Collection[];
     readerAnnotations: ReaderAnnotation[];
@@ -175,41 +175,17 @@ async function readLocalStore(): Promise<
       : [];
     const validColIds = new Set(collections.map((c) => c.id));
     const books = parsed.books.map((b) => normalizeBookRecord(b, validColIds));
-    let settings = parsed.settings;
-
-    // One-time idempotent backfill of Mila's December 1 Birthday Edition keepsake book on existing live libraries
-    if (!settings?.birthdayBookSeeded) {
-      const alreadyHasBirthday = books.some(
-        (b) => b.isBirthdayEdition || b.id === BIRTHDAY_EDITION_BOOK_ID
-      );
-      if (!alreadyHasBirthday) {
-        const insertAt = books[0]?.isPersonalJournal ? 1 : 0;
-        books.splice(insertAt, 0, buildBirthdayEditionBook());
-      }
-      settings = {
-        ...defaultSettings(),
-        ...settings,
-        birthdayBookSeeded: true
-      };
-      const migrated = {
-        ...parsed,
-        books,
-        collections,
-        readerAnnotations,
-        settings
-      };
-      await writeLocalStore(migrated);
-      return migrated;
-    }
-
     return {
       ...parsed,
       collections,
       readerAnnotations,
-      books,
-      settings
+      books
     };
-  } catch {
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code && code !== "ENOENT") {
+      throw err;
+    }
     const seed = initialSeedStore();
     await writeLocalStore(seed);
     return {
@@ -218,6 +194,50 @@ async function readLocalStore(): Promise<
       readerAnnotations: seed.readerAnnotations || []
     };
   }
+}
+
+async function ensureBirthdayEditionBackfillLocked(): Promise<
+  LocalStoreShape & {
+    collections: Collection[];
+    readerAnnotations: ReaderAnnotation[];
+  }
+> {
+  const store = await readLocalStoreRaw();
+  if (store.settings?.birthdayBookSeeded) {
+    return store;
+  }
+  const alreadyHasBirthday = store.books.some(
+    (b) => b.isBirthdayEdition || b.id === BIRTHDAY_EDITION_BOOK_ID
+  );
+  const nextBooks = [...store.books];
+  if (!alreadyHasBirthday) {
+    const insertAt = nextBooks[0]?.isPersonalJournal ? 1 : 0;
+    nextBooks.splice(insertAt, 0, buildBirthdayEditionBook());
+  }
+  const migrated = {
+    ...store,
+    books: nextBooks,
+    settings: {
+      ...defaultSettings(),
+      ...store.settings,
+      birthdayBookSeeded: true
+    }
+  };
+  await writeLocalStore(migrated);
+  return migrated;
+}
+
+async function readLocalStore(): Promise<
+  LocalStoreShape & {
+    collections: Collection[];
+    readerAnnotations: ReaderAnnotation[];
+  }
+> {
+  const store = await readLocalStoreRaw();
+  if (!store.settings?.birthdayBookSeeded) {
+    return ensureBirthdayEditionBackfillLocked();
+  }
+  return store;
 }
 
 async function writeLocalStore(store: LocalStoreShape): Promise<void> {
@@ -545,7 +565,10 @@ export async function getLibrarySnapshot(): Promise<LibrarySnapshot> {
     };
   }
 
-  const store = await readLocalStore();
+  let store = await readLocalStoreRaw();
+  if (!store.settings?.birthdayBookSeeded) {
+    store = await withLocalStoreLock(() => ensureBirthdayEditionBackfillLocked());
+  }
   const pinRank = (b: Book) =>
     b.isPersonalJournal ? 2 : b.isBirthdayEdition ? 1 : 0;
   const books = [...store.books].sort((a, b) => pinRank(b) - pinRank(a));
@@ -2019,6 +2042,33 @@ export async function restoreLibraryBackup(
       store.books.push(...newBooks);
       dirty = true;
     }
+    // Preserve backed-up Birthday Edition customizations if fresh seed pre-created milas-birthday-edition
+    const incomingBirthday = payload.books.find(
+      (b) => b.isBirthdayEdition || b.id === BIRTHDAY_EDITION_BOOK_ID
+    );
+    if (incomingBirthday && incomingBirthday.birthdayStoryMeta) {
+      const idx = store.books.findIndex(
+        (b) => b.id === incomingBirthday.id || b.isBirthdayEdition
+      );
+      if (idx >= 0) {
+        store.books[idx] = {
+          ...store.books[idx],
+          title: incomingBirthday.title || store.books[idx].title,
+          subtitle: incomingBirthday.subtitle ?? store.books[idx].subtitle,
+          authors:
+            incomingBirthday.authors?.length > 0
+              ? incomingBirthday.authors
+              : store.books[idx].authors,
+          spineColor: incomingBirthday.spineColor || store.books[idx].spineColor,
+          spineTextColor:
+            incomingBirthday.spineTextColor || store.books[idx].spineTextColor,
+          coverUrl: incomingBirthday.coverUrl ?? store.books[idx].coverUrl,
+          birthdayStoryMeta: incomingBirthday.birthdayStoryMeta,
+          updatedAt: incomingBirthday.updatedAt || now
+        };
+        dirty = true;
+      }
+    }
     if (newPages.length > 0) {
       store.journalPages.push(...newPages);
       dirty = true;
@@ -2039,6 +2089,9 @@ export async function restoreLibraryBackup(
         ...store.settings,
         yearlyGoal: payload.settings.yearlyGoal,
         birthdayLetterSeen: payload.settings.birthdayLetterSeen,
+        ...(payload.settings.birthdayBookSeeded !== undefined
+          ? { birthdayBookSeeded: payload.settings.birthdayBookSeeded }
+          : {}),
         theme: payload.settings.theme,
         ...(payload.settings.opdsUrl !== undefined
           ? { opdsUrl: payload.settings.opdsUrl.trim() || undefined }

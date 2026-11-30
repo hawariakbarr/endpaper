@@ -193,29 +193,50 @@ function drawCoverImageCropped(
   ctx.drawImage(img, offsetX, offsetY, drawW, drawH);
 }
 
+function isLightHexColor(hex: string): boolean {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.62;
+}
+
 function drawTrackedCaps(
   ctx: CanvasRenderingContext2D,
   text: string,
-  centerX: number,
+  anchorX: number,
   y: number,
   tracking = 4,
-  align: "center" | "left" | "right" = "center"
+  align: "center" | "left" | "right" = "center",
+  maxWidth?: number
 ) {
   const chars = Array.from(text.toUpperCase());
+  if (chars.length === 0) return;
   const widths = chars.map((ch) => ctx.measureText(ch).width);
-  const total =
+  const rawTotal =
     widths.reduce((s, w) => s + w, 0) + Math.max(0, chars.length - 1) * tracking;
+  const scaleX =
+    maxWidth && rawTotal > maxWidth && rawTotal > 0 ? maxWidth / rawTotal : 1;
+
+  ctx.save();
+  ctx.translate(anchorX, y);
+  if (scaleX < 1) {
+    ctx.scale(scaleX, 1);
+  }
   let x =
     align === "center"
-      ? centerX - total / 2
+      ? -rawTotal / 2
       : align === "right"
-        ? centerX - total
-        : centerX;
+        ? -rawTotal
+        : 0;
   ctx.textAlign = "left";
   for (let i = 0; i < chars.length; i++) {
-    ctx.fillText(chars[i], x, y);
+    ctx.fillText(chars[i], x, 0);
     x += widths[i] + tracking;
   }
+  ctx.restore();
 }
 
 function drawHardcoverBook(
@@ -334,28 +355,36 @@ function drawHardcoverBook(
     ctx.restore();
 
     // Fine hairline frame around portrait window
-    ctx.strokeStyle =
-      spineTextColor === "#231F1B"
-        ? "rgba(35,31,27,0.20)"
-        : "rgba(255,255,255,0.28)";
+    const isLightCloth = isLightHexColor(spineColor);
+    ctx.strokeStyle = isLightCloth
+      ? "rgba(35,31,27,0.22)"
+      : "rgba(255,255,255,0.28)";
     ctx.lineWidth = compact ? 1 : 2;
     roundRectPath(ctx, photoX, photoY, photoW, photoH, compact ? 5 : 10);
     ctx.stroke();
 
     // Lower cloth title band stamped in foil/ink
     const bandCenterX = x + spineW + (w - spineW) / 2;
-    ctx.fillStyle = spineTextColor;
+    ctx.fillStyle = isLightCloth ? "#231F1B" : spineTextColor;
     if (!compact) {
       ctx.font = 'italic 400 50px "Newsreader", Georgia, serif';
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       const safeTitle = title.trim() || "For Mila";
-      ctx.fillText(safeTitle, bandCenterX, y + h - 102, w - spineW - 56);
+      ctx.fillText(safeTitle, bandCenterX, y + h - 102, w - spineW - 64);
 
       ctx.globalAlpha = 0.82;
-      ctx.font = '600 18px "Inter Tight", "Inter", system-ui, sans-serif';
+      ctx.font = '600 15px "Inter Tight", "Inter", system-ui, sans-serif';
       const subText = chapterLabel ? `${chapterLabel} · ${subtitle}` : subtitle;
-      drawTrackedCaps(ctx, subText.slice(0, 44), bandCenterX, y + h - 48, 3);
+      drawTrackedCaps(
+        ctx,
+        subText.slice(0, 48),
+        bandCenterX,
+        y + h - 48,
+        2.2,
+        "center",
+        w - spineW - 68
+      );
       ctx.globalAlpha = 1;
     } else {
       ctx.font = 'italic 400 18px "Newsreader", Georgia, serif';
@@ -366,10 +395,10 @@ function drawHardcoverBook(
   } else {
     // Graceful fine-press typographic monogram fallback when no photo uploaded yet
     const frameInset = compact ? 10 : 28;
-    ctx.strokeStyle =
-      spineTextColor === "#231F1B"
-        ? "rgba(35,31,27,0.22)"
-        : "rgba(255,255,255,0.28)";
+    const isLightCloth = isLightHexColor(spineColor);
+    ctx.strokeStyle = isLightCloth
+      ? "rgba(35,31,27,0.22)"
+      : "rgba(255,255,255,0.28)";
     ctx.lineWidth = compact ? 1 : 2;
     ctx.strokeRect(
       x + spineW + frameInset,
@@ -379,7 +408,7 @@ function drawHardcoverBook(
     );
 
     const cx = x + spineW + (w - spineW) / 2;
-    ctx.fillStyle = spineTextColor;
+    ctx.fillStyle = isLightCloth ? "#231F1B" : spineTextColor;
     if (!compact) {
       ctx.globalAlpha = 0.78;
       ctx.font = '600 20px "Inter Tight", "Inter", system-ui, sans-serif';
@@ -488,7 +517,15 @@ export function renderBirthdayStoryToCanvas(
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.fillStyle = pal.accent;
-    drawTrackedCaps(ctx, badgeText, badgeX + badgeW / 2, 233, 3, "center");
+    drawTrackedCaps(
+      ctx,
+      badgeText,
+      badgeX + badgeW / 2,
+      233,
+      3,
+      "center",
+      badgeW - 36
+    );
 
     // Top thin rule
     ctx.strokeStyle = pal.hairline;
@@ -659,7 +696,15 @@ export function renderBirthdayStoryToCanvas(
 
     ctx.fillStyle = pal.muted;
     ctx.font = '600 18px "Inter Tight", "Inter", system-ui, sans-serif';
-    drawTrackedCaps(ctx, meta.byline, infoX, cardY + 332, 3.5, "left");
+    drawTrackedCaps(
+      ctx,
+      meta.byline,
+      infoX,
+      cardY + 332,
+      3.5,
+      "left",
+      infoMaxW
+    );
 
     // Divider rule
     ctx.strokeStyle = pal.hairline;
@@ -671,36 +716,43 @@ export function renderBirthdayStoryToCanvas(
     // Giant editorial opening quote mark
     ctx.fillStyle = pal.accent;
     ctx.globalAlpha = 0.35;
-    ctx.font = '400 156px "Newsreader", Georgia, serif';
+    ctx.font = '400 144px "Newsreader", Georgia, serif';
     ctx.textAlign = "left";
-    ctx.fillText("“", cardX + 56, cardY + 586);
+    ctx.fillText("“", cardX + 56, cardY + 576);
     ctx.globalAlpha = 1;
 
-    // Pull-quote text (auto-scales slightly for long quotes)
+    // Pull-quote text — dynamically size & budget lines so sign-off + colophon NEVER collide even at 600 chars
     const quoteText =
       meta.dedicationQuote.trim() || DEFAULT_BIRTHDAY_STORY_META.dedicationQuote;
-    const quoteFontSize = quoteText.length > 180 ? 44 : 52;
-    const lineHeight = Math.round(quoteFontSize * 1.48);
+    const quoteFontSize =
+      quoteText.length > 360 ? 34 : quoteText.length > 220 ? 40 : 50;
+    const lineHeight = Math.round(quoteFontSize * 1.44);
+    const quoteStartY = cardY + 626;
+    const signTopLimit = cardY + cardH - 252;
+    const maxQuoteLines = Math.max(
+      4,
+      Math.floor((signTopLimit - quoteStartY) / lineHeight)
+    );
     ctx.fillStyle = pal.ink;
     ctx.font = `italic 400 ${quoteFontSize}px "Newsreader", Georgia, serif`;
     const quoteLines = wrapLinesByWidth(
       quoteText,
       cardW - 140,
       (s) => ctx.measureText(s).width,
-      10
+      maxQuoteLines
     );
-    let qy = cardY + 642;
+    let qy = quoteStartY;
     for (const line of quoteLines) {
       ctx.fillText(line, cardX + 70, qy);
       qy += lineHeight;
     }
 
-    // Sign-off block
-    const signY = Math.max(qy + 70, cardY + cardH - 220);
+    // Sign-off block fixed safely above bottom colophon inside IG safe zone
+    const signY = cardY + cardH - 210;
     ctx.strokeStyle = pal.hairline;
     ctx.beginPath();
-    ctx.moveTo(cardX + 70, signY - 40);
-    ctx.lineTo(cardX + 220, signY - 40);
+    ctx.moveTo(cardX + 70, signY - 38);
+    ctx.lineTo(cardX + 220, signY - 38);
     ctx.stroke();
 
     ctx.fillStyle = pal.muted;
@@ -830,7 +882,8 @@ export function renderBirthdayStoryToCanvas(
     STORY_WIDTH / 2,
     pillY + 96,
     3.5,
-    "center"
+    "center",
+    pillW - 56
   );
 
   // Bottom colophon (no private URL or passcode)
