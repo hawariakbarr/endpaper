@@ -503,7 +503,7 @@ export function renderBirthdayStoryToCanvas(
     ctx.fillStyle = pal.muted;
     ctx.font = '600 20px "Inter Tight", "Inter", system-ui, sans-serif';
     ctx.textBaseline = "middle";
-    drawTrackedCaps(ctx, "EX LIBRIS · MILA", 112, 232, 5, "left");
+    drawTrackedCaps(ctx, "ENDPAPER · MILA", 112, 232, 5, "left");
 
     // Right archival pill: DEC 01 or CHAPTER XX
     const badgeText = chapterLabel ? `${chapterLabel} · DEC 01` : "DEC 01 · BIRTHDAY EDITION";
@@ -617,7 +617,7 @@ export function renderBirthdayStoryToCanvas(
     ctx.font = '600 17px "Inter Tight", "Inter", system-ui, sans-serif';
     drawTrackedCaps(
       ctx,
-      "ENDPAPER · EX LIBRIS MILA",
+      "ENDPAPER · MADE FOR QUIET PAGES",
       STORY_WIDTH / 2,
       1668,
       5,
@@ -768,7 +768,7 @@ export function renderBirthdayStoryToCanvas(
     ctx.font = '600 17px "Inter Tight", "Inter", system-ui, sans-serif';
     drawTrackedCaps(
       ctx,
-      "ENDPAPER · EX LIBRIS MILA",
+      "ENDPAPER · MADE FOR QUIET PAGES",
       STORY_WIDTH / 2,
       cardY + cardH - 52,
       5,
@@ -784,8 +784,8 @@ export function renderBirthdayStoryToCanvas(
   drawTrackedCaps(
     ctx,
     chapterLabel
-      ? `EX LIBRIS · ${chapterLabel}`
-      : "EX LIBRIS · 1ST DECEMBER",
+      ? `ENDPAPER · ${chapterLabel}`
+      : "ENDPAPER · 1ST DECEMBER",
     STORY_WIDTH / 2,
     254,
     6,
