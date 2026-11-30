@@ -14,6 +14,7 @@ import {
 import type {
   Book,
   BookGenre,
+  BookStatus,
   Collection,
   JournalPage,
   ShelfScope,
@@ -54,6 +55,17 @@ interface IndexCatalogViewProps {
   onOpenBook: (book: Book) => void;
   onJumpToShelf: (book: Book) => void;
   onOpenAddModal: () => void;
+  onBulkAction?: (
+    bookIds: string[],
+    action:
+      | { kind: "set_status"; status: BookStatus }
+      | { kind: "add_collection"; collectionId: string }
+      | { kind: "delete" }
+  ) => Promise<{
+    updatedCount: number;
+    deletedCount: number;
+    skippedProtected: number;
+  }>;
 }
 
 const FILTER_TABS: Array<{ id: ShelfTabId; label: string }> = [
@@ -78,7 +90,8 @@ export function IndexCatalogView({
   onDeleteCollection,
   onOpenBook,
   onJumpToShelf,
-  onOpenAddModal
+  onOpenAddModal,
+  onBulkAction
 }: IndexCatalogViewProps) {
   const [query, setQuery] = useState("");
   const [formatFilter, setFormatFilter] = useState<
@@ -107,6 +120,15 @@ export function IndexCatalogView({
   const [bulkPickerOpen, setBulkPickerOpen] = useState(false);
   const [bulkSearch, setBulkSearch] = useState("");
   const [bulkDraftIds, setBulkDraftIds] = useState<Set<string>>(new Set());
+
+  // Multi-select bulk shelf actions state
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedBookIds, setSelectedBookIds] = useState<Set<string>>(
+    new Set()
+  );
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [bulkNotice, setBulkNotice] = useState<string | null>(null);
 
   const { collectionCounts, genreCounts } = useMemo(
     () => computeCategoryCounts(books, collections),
@@ -304,14 +326,34 @@ export function IndexCatalogView({
               Every book & handwritten note
             </h1>
           </div>
-          <button
-            type="button"
-            className="lbl box-btn box-btn-solid h-10 px-5"
-            onClick={onOpenAddModal}
-          >
-            <Plus size={13} weight="bold" />
-            Add book
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onBulkAction && (
+              <button
+                type="button"
+                data-testid="index-select-toggle"
+                aria-pressed={selectMode}
+                onClick={() => {
+                  setSelectMode((v) => !v);
+                  setSelectedBookIds(new Set());
+                  setConfirmBulkDelete(false);
+                  setBulkNotice(null);
+                }}
+                className={`lbl box-btn h-10 px-4 ${
+                  selectMode ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--sheet)]" : ""
+                }`}
+              >
+                {selectMode ? "Done selecting" : "Select"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="lbl box-btn box-btn-solid h-10 px-5"
+              onClick={onOpenAddModal}
+            >
+              <Plus size={13} weight="bold" />
+              Add book
+            </button>
+          </div>
         </div>
 
         {/* Editorial Flat 1px Bordered Collections Section */}
@@ -822,7 +864,45 @@ export function IndexCatalogView({
           </button>
         </div>
       ) : (
-        <ul className="mt-5 space-y-3">
+        <>
+          {selectMode && onBulkAction && (
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-4 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="lbl text-[var(--ink)]">
+                  {selectedBookIds.size} selected
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedBookIds(new Set(filtered.map((b) => b.id)));
+                    setConfirmBulkDelete(false);
+                  }}
+                  className="lbl text-[var(--cobalt)] hover:underline"
+                >
+                  Select all ({filtered.length})
+                </button>
+                {selectedBookIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedBookIds(new Set());
+                      setConfirmBulkDelete(false);
+                    }}
+                    className="lbl text-[var(--muted)] hover:text-[var(--ink)]"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              {bulkNotice && (
+                <span className="text-[11px] text-[var(--cobalt)]">
+                  {bulkNotice}
+                </span>
+              )}
+            </div>
+          )}
+
+          <ul className="mt-5 space-y-3">
           {filtered.map((book) => {
             const pages = pagesByBook.get(book.id) || [];
             const noteCount = pages.reduce(
@@ -847,15 +927,47 @@ export function IndexCatalogView({
               .map((cid) => collectionMap.get(cid))
               .filter((c): c is Collection => Boolean(c));
 
+            const isSelected = selectedBookIds.has(book.id);
+            const toggleRowSelection = () => {
+              setSelectedBookIds((prev) => {
+                const next = new Set(prev);
+                if (next.has(book.id)) next.delete(book.id);
+                else next.add(book.id);
+                return next;
+              });
+              setConfirmBulkDelete(false);
+            };
+
             return (
               <li
                 key={book.id}
-                className="stationery-card group flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5"
+                onClick={selectMode ? toggleRowSelection : undefined}
+                className={`stationery-card group flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5 ${
+                  selectMode ? "cursor-pointer" : ""
+                } ${
+                  selectMode && isSelected
+                    ? "ring-2 ring-[var(--cobalt)]"
+                    : ""
+                }`}
               >
                 <div className="flex min-w-0 items-center gap-4">
+                  {selectMode && (
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={toggleRowSelection}
+                      onClick={(e) => e.stopPropagation()}
+                      aria-label={`Select ${book.title}`}
+                      className="h-4 w-4 shrink-0 accent-[var(--cobalt)]"
+                    />
+                  )}
                   <button
                     type="button"
-                    onClick={() => onOpenBook(book)}
+                    onClick={(e) => {
+                      if (selectMode) return;
+                      e.stopPropagation();
+                      onOpenBook(book);
+                    }}
                     className="h-20 w-14 shrink-0 overflow-hidden rounded-lg border border-[var(--hairline)] shadow-xs"
                     aria-label={`Open ${book.title}`}
                   >
@@ -866,7 +978,11 @@ export function IndexCatalogView({
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => onOpenBook(book)}
+                        onClick={(e) => {
+                          if (selectMode) return;
+                          e.stopPropagation();
+                          onOpenBook(book);
+                        }}
                         className="serif truncate text-left text-xl font-normal tracking-[-0.015em] hover:text-[var(--cobalt)]"
                       >
                         {book.title}
@@ -933,28 +1049,166 @@ export function IndexCatalogView({
                   </div>
                 </div>
 
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onJumpToShelf(book)}
-                    className="lbl box-btn"
-                  >
-                    ON SHELF
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenBook(book)}
-                    className="lbl box-btn box-btn-cobalt"
-                  >
-                    <BookOpenText size={13} />
-                    OPEN JOURNAL
-                  </button>
-                </div>
+                {!selectMode && (
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onJumpToShelf(book)}
+                      className="lbl box-btn"
+                    >
+                      ON SHELF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenBook(book)}
+                      className="lbl box-btn box-btn-cobalt"
+                    >
+                      <BookOpenText size={13} />
+                      OPEN JOURNAL
+                    </button>
+                  </div>
+                )}
               </li>
             );
           })}
         </ul>
+        </>
       )}
+
+      {selectMode && onBulkAction && selectedBookIds.size > 0 && (() => {
+        const ids = Array.from(selectedBookIds);
+        const deletableCount = books.filter(
+          (b) => selectedBookIds.has(b.id) && !b.isPersonalJournal
+        ).length;
+
+        const runBulk = async (
+          action:
+            | { kind: "set_status"; status: BookStatus }
+            | { kind: "add_collection"; collectionId: string }
+            | { kind: "delete" }
+        ) => {
+          setBulkBusy(true);
+          setBulkNotice(null);
+          try {
+            const res = await onBulkAction(ids, action);
+            if (action.kind === "delete") {
+              setSelectedBookIds(new Set());
+              setConfirmBulkDelete(false);
+              setBulkNotice(
+                res.skippedProtected > 0
+                  ? `Removed ${res.deletedCount} book(s). Mila's Journal was kept.`
+                  : `Removed ${res.deletedCount} book(s).`
+              );
+            } else if (action.kind === "set_status") {
+              setBulkNotice(
+                res.skippedProtected > 0
+                  ? `Updated ${res.updatedCount} book(s). Mila's Journal was skipped.`
+                  : `Updated status for ${res.updatedCount} book(s).`
+              );
+            } else {
+              setBulkNotice(`Added ${res.updatedCount} book(s) to collection.`);
+            }
+          } catch (err) {
+            setBulkNotice(
+              err instanceof Error ? err.message : "Bulk action failed."
+            );
+          } finally {
+            setBulkBusy(false);
+          }
+        };
+
+        return (
+          <div
+            data-testid="index-bulk-bar"
+            className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-1/2 z-40 flex w-[min(46rem,calc(100vw-1.5rem))] -translate-x-1/2 flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--hairline)] bg-[var(--sheet)] px-4 py-3 shadow-xl md:bottom-6"
+          >
+            <span className="lbl text-xs text-[var(--ink)]">
+              {selectedBookIds.size} selected
+            </span>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Bulk set shelf status"
+                disabled={bulkBusy || deletableCount === 0}
+                defaultValue=""
+                onChange={(e) => {
+                  const val = e.target.value as BookStatus | "";
+                  e.target.value = "";
+                  if (val) void runBulk({ kind: "set_status", status: val });
+                }}
+                className="stationery-input h-9 px-2.5 text-xs"
+              >
+                <option value="" disabled>
+                  Set status...
+                </option>
+                <option value="reading">Reading</option>
+                <option value="finished">Finished</option>
+                <option value="want_to_read">Want to Read</option>
+                <option value="paused">Paused</option>
+              </select>
+
+              {collections.length > 0 && (
+                <select
+                  aria-label="Bulk add to collection"
+                  disabled={bulkBusy}
+                  defaultValue=""
+                  onChange={(e) => {
+                    const colId = e.target.value;
+                    e.target.value = "";
+                    if (colId) {
+                      void runBulk({
+                        kind: "add_collection",
+                        collectionId: colId
+                      });
+                    }
+                  }}
+                  className="stationery-input h-9 px-2.5 text-xs"
+                >
+                  <option value="" disabled>
+                    Add to collection...
+                  </option>
+                  {collections.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {confirmBulkDelete ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={bulkBusy || deletableCount === 0}
+                    onClick={() => void runBulk({ kind: "delete" })}
+                    className="lbl h-9 rounded-full bg-[var(--danger)] px-3.5 text-[10.5px] text-white"
+                  >
+                    Confirm remove ({deletableCount})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => setConfirmBulkDelete(false)}
+                    className="lbl box-btn h-9 px-3 text-[10.5px]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={bulkBusy || deletableCount === 0}
+                  onClick={() => setConfirmBulkDelete(true)}
+                  className="lbl flex h-9 items-center gap-1 rounded-full border border-[var(--hairline)] px-3.5 text-[10.5px] text-[var(--danger)] hover:border-[var(--danger)] disabled:opacity-40"
+                >
+                  <Trash size={13} />
+                  Remove
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </main>
   );
 }

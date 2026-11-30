@@ -15,6 +15,7 @@ import {
 import { BIRTHDAY_CONFIG } from "@/config/birthday";
 import type {
   Book,
+  BookStatus,
   Collection,
   EbookAttachJobSnapshot,
   JournalPage,
@@ -39,6 +40,7 @@ import {
   formatAttachJobStatus,
   startAttachJobPoll
 } from "@/lib/ebook-attach-poll";
+import { deleteCachedEbook } from "@/lib/ebook-cache";
 
 interface LibraryAppProps {
   initialSnapshot: LibrarySnapshot;
@@ -401,6 +403,59 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
     setJumpTargetBookId(book.id);
   };
 
+  const handleBulkBooksAction = async (
+    bookIds: string[],
+    action:
+      | { kind: "set_status"; status: BookStatus }
+      | { kind: "add_collection"; collectionId: string }
+      | { kind: "delete" }
+  ): Promise<{
+    updatedCount: number;
+    deletedCount: number;
+    skippedProtected: number;
+  }> => {
+    const res = await fetch("/api/books/bulk", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bookIds, action })
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      updatedBooks?: Book[];
+      deletedIds?: string[];
+      skippedProtected?: number;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || "Bulk action failed.");
+    }
+    const updatedMap = new Map(
+      (data.updatedBooks || []).map((b) => [b.id, b])
+    );
+    const deletedSet = new Set(data.deletedIds || []);
+    for (const id of deletedSet) {
+      void deleteCachedEbook(id);
+    }
+    setSnapshot((prev) => ({
+      ...prev,
+      books: prev.books
+        .filter((b) => !deletedSet.has(b.id))
+        .map((b) => updatedMap.get(b.id) ?? b),
+      journalPages:
+        deletedSet.size > 0
+          ? prev.journalPages.filter((p) => !deletedSet.has(p.bookId))
+          : prev.journalPages,
+      readingSessions:
+        deletedSet.size > 0
+          ? prev.readingSessions.filter((s) => !deletedSet.has(s.bookId))
+          : prev.readingSessions
+    }));
+    return {
+      updatedCount: updatedMap.size,
+      deletedCount: deletedSet.size,
+      skippedProtected: data.skippedProtected || 0
+    };
+  };
+
   const modalOpen =
     Boolean(activeBook) ||
     showAddModal ||
@@ -582,6 +637,7 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
           onOpenBook={(book) => setOpenBookState({ bookId: book.id })}
           onJumpToShelf={handleJumpToShelfBook}
           onOpenAddModal={() => setShowAddModal(true)}
+          onBulkAction={handleBulkBooksAction}
         />
       )}
 
