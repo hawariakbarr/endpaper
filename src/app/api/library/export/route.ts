@@ -16,6 +16,7 @@ export async function GET() {
     collections: snapshot.collections,
     journalPages: snapshot.journalPages,
     readingSessions: snapshot.readingSessions,
+    readerAnnotations: snapshot.readerAnnotations,
     settings: snapshot.settings
   };
 

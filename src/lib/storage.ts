@@ -18,6 +18,7 @@ import {
 import { deleteEbookFile } from "@/lib/ebook-storage";
 import { deterministicSpineColor, pickContrastTextColor } from "@/lib/spine";
 import type {
+  AnnotationColor,
   Book,
   BookQuote,
   Collection,
@@ -27,6 +28,8 @@ import type {
   LibraryBackupPayload,
   LibrarySettings,
   LibrarySnapshot,
+  PdfNormalizedRect,
+  ReaderAnnotation,
   ReadingSession
 } from "@/types/library";
 
@@ -42,6 +45,7 @@ interface LocalStoreShape {
   collections?: Collection[];
   journalPages: JournalPage[];
   readingSessions: ReadingSession[];
+  readerAnnotations?: ReaderAnnotation[];
   settings: LibrarySettings;
 }
 
@@ -138,7 +142,12 @@ function normalizeBookRecord(
   };
 }
 
-async function readLocalStore(): Promise<LocalStoreShape & { collections: Collection[] }> {
+async function readLocalStore(): Promise<
+  LocalStoreShape & {
+    collections: Collection[];
+    readerAnnotations: ReaderAnnotation[];
+  }
+> {
   try {
     const raw = await fs.readFile(DATA_FILE, "utf8");
     const parsed = JSON.parse(raw) as LocalStoreShape;
@@ -147,10 +156,14 @@ async function readLocalStore(): Promise<LocalStoreShape & { collections: Collec
     const collections = Array.isArray(parsed.collections)
       ? parsed.collections
       : [];
+    const readerAnnotations = Array.isArray(parsed.readerAnnotations)
+      ? parsed.readerAnnotations
+      : [];
     const validColIds = new Set(collections.map((c) => c.id));
     return {
       ...parsed,
       collections,
+      readerAnnotations,
       books: parsed.books.map((b) => normalizeBookRecord(b, validColIds))
     };
   } catch {
@@ -158,7 +171,8 @@ async function readLocalStore(): Promise<LocalStoreShape & { collections: Collec
     await writeLocalStore(seed);
     return {
       ...seed,
-      collections: seed.collections || []
+      collections: seed.collections || [],
+      readerAnnotations: seed.readerAnnotations || []
     };
   }
 }
@@ -466,6 +480,7 @@ export async function getLibrarySnapshot(): Promise<LibrarySnapshot> {
       readingSessions: sortSessionsDesc(
         (sessionsRes.data || []).map(mapSessionFromRow)
       ),
+      readerAnnotations: [],
       settings: settingsRes.data
         ? mapSettingsFromRow(settingsRes.data)
         : defaultSettings(),
@@ -483,6 +498,7 @@ export async function getLibrarySnapshot(): Promise<LibrarySnapshot> {
     collections: store.collections,
     journalPages: store.journalPages,
     readingSessions: sortSessionsDesc(store.readingSessions),
+    readerAnnotations: store.readerAnnotations,
     settings: store.settings,
     storageMode: "local",
     aiConfigured: isAiConfigured()
@@ -942,6 +958,9 @@ export async function deleteBook(id: string): Promise<boolean> {
     store.books = store.books.filter((b) => b.id !== id);
     store.journalPages = store.journalPages.filter((p) => p.bookId !== id);
     store.readingSessions = store.readingSessions.filter((s) => s.bookId !== id);
+    store.readerAnnotations = store.readerAnnotations.filter(
+      (a) => a.bookId !== id
+    );
     await writeLocalStore(store);
     return true;
   });
@@ -1066,6 +1085,133 @@ export async function deleteJournalPage(id: string): Promise<boolean> {
       return true;
     }
     return false;
+  });
+}
+
+function annotationDedupKey(a: {
+  bookId: string;
+  format: "epub" | "pdf";
+  cfiRange?: string;
+  pageNumber?: number;
+  text: string;
+}): string {
+  if (a.format === "epub" && a.cfiRange) {
+    return `${a.bookId}::epub::${a.cfiRange.trim()}`;
+  }
+  const normText = a.text.trim().toLowerCase().replace(/\s+/g, " ");
+  return `${a.bookId}::pdf::${a.pageNumber || 1}::${normText}`;
+}
+
+export async function upsertReaderAnnotation(input: {
+  bookId: string;
+  format: "epub" | "pdf";
+  color: AnnotationColor;
+  text: string;
+  note?: string;
+  location?: string;
+  cfiRange?: string;
+  pageNumber?: number;
+  rects?: PdfNormalizedRect[];
+}): Promise<ReaderAnnotation | null> {
+  const now = new Date().toISOString();
+  const cleanText = input.text.trim();
+  const cleanNote = input.note?.trim() || undefined;
+  const cleanLocation = input.location?.trim() || undefined;
+
+  return withLocalStoreLock(async () => {
+    const store = await readLocalStore();
+    if (!store.books.some((b) => b.id === input.bookId)) return null;
+
+    const incomingKey = annotationDedupKey({
+      bookId: input.bookId,
+      format: input.format,
+      cfiRange: input.cfiRange,
+      pageNumber: input.pageNumber,
+      text: cleanText
+    });
+    const existingIdx = store.readerAnnotations.findIndex(
+      (a) => annotationDedupKey(a) === incomingKey
+    );
+
+    if (existingIdx >= 0) {
+      const existing = store.readerAnnotations[existingIdx];
+      const updated: ReaderAnnotation = {
+        ...existing,
+        color: input.color,
+        ...(input.note !== undefined ? { note: cleanNote } : {}),
+        ...(cleanLocation ? { location: cleanLocation } : {}),
+        ...(input.rects && input.rects.length > 0
+          ? { rects: input.rects }
+          : {}),
+        updatedAt: now
+      };
+      store.readerAnnotations[existingIdx] = updated;
+      await writeLocalStore(store);
+      return updated;
+    }
+
+    const created: ReaderAnnotation = {
+      id: `ann-${crypto.randomBytes(6).toString("hex")}`,
+      bookId: input.bookId,
+      format: input.format,
+      color: input.color,
+      text: cleanText,
+      ...(cleanNote ? { note: cleanNote } : {}),
+      ...(cleanLocation ? { location: cleanLocation } : {}),
+      ...(input.cfiRange ? { cfiRange: input.cfiRange } : {}),
+      ...(typeof input.pageNumber === "number"
+        ? { pageNumber: input.pageNumber }
+        : {}),
+      ...(input.rects && input.rects.length > 0 ? { rects: input.rects } : {}),
+      createdAt: now,
+      updatedAt: now
+    };
+    store.readerAnnotations.push(created);
+    await writeLocalStore(store);
+    return created;
+  });
+}
+
+export async function updateReaderAnnotation(
+  bookId: string,
+  annotationId: string,
+  patch: { color?: AnnotationColor; note?: string }
+): Promise<ReaderAnnotation | null> {
+  const now = new Date().toISOString();
+  return withLocalStoreLock(async () => {
+    const store = await readLocalStore();
+    const idx = store.readerAnnotations.findIndex(
+      (a) => a.id === annotationId && a.bookId === bookId
+    );
+    if (idx < 0) return null;
+    const prev = store.readerAnnotations[idx];
+    const cleanNote =
+      patch.note !== undefined ? patch.note.trim() || undefined : prev.note;
+    const updated: ReaderAnnotation = {
+      ...prev,
+      ...(patch.color ? { color: patch.color } : {}),
+      ...(cleanNote ? { note: cleanNote } : { note: undefined }),
+      updatedAt: now
+    };
+    store.readerAnnotations[idx] = updated;
+    await writeLocalStore(store);
+    return updated;
+  });
+}
+
+export async function deleteReaderAnnotation(
+  bookId: string,
+  annotationId: string
+): Promise<boolean> {
+  return withLocalStoreLock(async () => {
+    const store = await readLocalStore();
+    const before = store.readerAnnotations.length;
+    store.readerAnnotations = store.readerAnnotations.filter(
+      (a) => !(a.id === annotationId && a.bookId === bookId)
+    );
+    if (store.readerAnnotations.length === before) return false;
+    await writeLocalStore(store);
+    return true;
   });
 }
 
@@ -1419,7 +1565,8 @@ export async function restoreLibraryBackup(
     existingBooks: Book[],
     existingCollections: Collection[],
     existingPages: JournalPage[],
-    existingSessions: ReadingSession[]
+    existingSessions: ReadingSession[],
+    existingAnnotations: ReaderAnnotation[] = []
   ) => {
     const existingBookIds = new Set(existingBooks.map((b) => b.id));
     const bookByKey = new Map(
@@ -1431,6 +1578,10 @@ export async function restoreLibraryBackup(
     );
     const existingPageIds = new Set(existingPages.map((p) => p.id));
     const existingSessionIds = new Set(existingSessions.map((s) => s.id));
+    const existingAnnotationIds = new Set(existingAnnotations.map((a) => a.id));
+    const existingAnnotationKeys = new Set(
+      existingAnnotations.map((a) => annotationDedupKey(a))
+    );
 
     const newCollections: Collection[] = [];
     const collectionIdMap = new Map<string, string>();
@@ -1562,12 +1713,33 @@ export async function restoreLibraryBackup(
       existingSessionIds.add(s.id);
     }
 
+    const newAnnotations: ReaderAnnotation[] = [];
+    for (const ann of payload.readerAnnotations || []) {
+      if (existingAnnotationIds.has(ann.id)) continue;
+      const mappedBookId =
+        bookIdMap.get(ann.bookId) ||
+        (existingBookIds.has(ann.bookId) ? ann.bookId : null);
+      if (!mappedBookId) continue;
+      const mapped: ReaderAnnotation = {
+        ...ann,
+        bookId: mappedBookId,
+        createdAt: ann.createdAt || now,
+        updatedAt: ann.updatedAt || now
+      };
+      const key = annotationDedupKey(mapped);
+      if (existingAnnotationKeys.has(key)) continue;
+      existingAnnotationIds.add(mapped.id);
+      existingAnnotationKeys.add(key);
+      newAnnotations.push(mapped);
+    }
+
     return {
       newCollections,
       newBooks,
       mergedBookMemberships,
       newPages,
-      newSessions
+      newSessions,
+      newAnnotations
     };
   };
 
@@ -1664,12 +1836,14 @@ export async function restoreLibraryBackup(
       newBooks,
       mergedBookMemberships,
       newPages,
-      newSessions
+      newSessions,
+      newAnnotations
     } = planRestore(
       store.books,
       store.collections,
       store.journalPages,
-      store.readingSessions
+      store.readingSessions,
+      store.readerAnnotations
     );
     let dirty = false;
     if (newCollections.length > 0) {
@@ -1700,6 +1874,10 @@ export async function restoreLibraryBackup(
         ...store.readingSessions,
         ...newSessions
       ]);
+      dirty = true;
+    }
+    if (newAnnotations.length > 0) {
+      store.readerAnnotations.push(...newAnnotations);
       dirty = true;
     }
     if (payload.settings) {

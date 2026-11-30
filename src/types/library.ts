@@ -44,6 +44,35 @@ export type ProgressMode = "pages" | "percent";
 
 export type EbookFormat = "epub" | "pdf";
 
+export type AnnotationColor =
+  | "amber"
+  | "sage"
+  | "terracotta"
+  | "cobalt"
+  | "rose";
+
+export interface PdfNormalizedRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface ReaderAnnotation {
+  id: string;
+  bookId: string;
+  format: EbookFormat;
+  color: AnnotationColor;
+  text: string;
+  note?: string;
+  location?: string;
+  cfiRange?: string;
+  pageNumber?: number;
+  rects?: PdfNormalizedRect[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type EbookAttachJobStage =
   | "queued"
   | "fetching_token"
@@ -233,6 +262,7 @@ export interface LibraryBackupPayload {
   collections?: Collection[];
   journalPages: JournalPage[];
   readingSessions: ReadingSession[];
+  readerAnnotations?: ReaderAnnotation[];
   settings: LibrarySettings;
 }
 
@@ -250,6 +280,7 @@ export interface LibrarySnapshot {
   collections: Collection[];
   journalPages: JournalPage[];
   readingSessions: ReadingSession[];
+  readerAnnotations: ReaderAnnotation[];
   settings: LibrarySettings;
   storageMode: "supabase" | "local";
   aiConfigured: boolean;
