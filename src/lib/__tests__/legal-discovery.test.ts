@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   attachEbookMatchesToCandidates,
+  deriveOpdsBrowseUrls,
   parseDoabPayload,
   parseGutendexPayload,
+  parseOpdsFeed,
   parseStandardEbooksCatalogHtml,
   promoteUnmatchedLegalMatches,
   searchDoab,
@@ -635,5 +637,51 @@ describe("searchGutendex retry resilience", () => {
 
     expect(await searchGutendex("pride and prejudice", 2400)).toEqual([]);
     expect(calls).toHaveLength(2);
+  });
+});
+
+describe("Personal OPDS browse URL derivation & metadata extraction", () => {
+  it("derives Calibre-Web /opds/new and /opds/books from /opds/search or /opds", () => {
+    expect(deriveOpdsBrowseUrls("http://127.0.0.1:8083/opds/search")).toEqual([
+      "http://127.0.0.1:8083/opds/new",
+      "http://127.0.0.1:8083/opds/books",
+      "http://127.0.0.1:8083/opds/search"
+    ]);
+    expect(deriveOpdsBrowseUrls("http://127.0.0.1:8083/opds")).toEqual([
+      "http://127.0.0.1:8083/opds/new",
+      "http://127.0.0.1:8083/opds/books",
+      "http://127.0.0.1:8083/opds"
+    ]);
+  });
+
+  it("extracts summary, language, and publishedYear from Calibre-Web OPDS Atom entries", () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      <feed xmlns="http://www.w3.org/2005/Atom" xmlns:dcterms="http://purl.org/dc/terms/">
+        <entry>
+          <title>Strange Houses: Casas extrañas</title>
+          <author><name>Uketsu</name></author>
+          <dcterms:language>spa</dcterms:language>
+          <dcterms:issued>2024-05-10</dcterms:issued>
+          <summary>&lt;p&gt;Un misterio arquitectónico inquietante.&lt;/p&gt;</summary>
+          <link rel="http://opds-spec.org/acquisition" href="/opds/download/5/epub/" type="application/epub+zip" />
+        </entry>
+      </feed>`;
+    const parsed = parseOpdsFeed(
+      xml,
+      "http://127.0.0.1:8083/opds/new",
+      "personal_opds",
+      "Personal OPDS"
+    );
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]).toMatchObject({
+      title: "Strange Houses: Casas extrañas",
+      authors: ["Uketsu"],
+      language: "es",
+      publishedYear: 2024,
+      synopsis: "Un misterio arquitectónico inquietante.",
+      downloadUrl: "http://127.0.0.1:8083/opds/download/5/epub/",
+      format: "epub",
+      source: "personal_opds"
+    });
   });
 });

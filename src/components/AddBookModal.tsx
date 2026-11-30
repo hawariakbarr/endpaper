@@ -58,7 +58,7 @@ interface AddBookModalProps {
   onKindleImported: () => Promise<void>;
 }
 
-type IntakeTab = "search" | "upload" | "manual";
+type IntakeTab = "search" | "personal" | "upload" | "manual";
 
 export function AddBookModal({
   open,
@@ -86,9 +86,55 @@ export function AddBookModal({
   const [savingOpds, setSavingOpds] = useState(false);
   const [opdsNotice, setOpdsNotice] = useState<string | null>(null);
 
+  // Personal Calibre-Web OPDS catalog browser state
+  const [personalItems, setPersonalItems] = useState<EbookMatch[]>([]);
+  const [personalLoading, setPersonalLoading] = useState(false);
+  const [personalFilter, setPersonalFilter] = useState("");
+  const [personalReloadNonce, setPersonalReloadNonce] = useState(0);
+
   useEffect(() => {
     setOpdsDraft(opdsUrl || "");
-  }, [opdsUrl]);
+    if (!opdsUrl?.trim() && tab === "personal") {
+      setTab("search");
+    }
+  }, [opdsUrl, tab]);
+
+  useEffect(() => {
+    if (!open || tab !== "personal" || !opdsUrl?.trim()) return;
+    let alive = true;
+    setPersonalLoading(true);
+    fetch("/api/books/opds")
+      .then((r) => r.json())
+      .then((data: { items?: EbookMatch[] }) => {
+        if (!alive) return;
+        setPersonalItems(Array.isArray(data.items) ? data.items : []);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setPersonalItems([]);
+      })
+      .finally(() => {
+        if (alive) setPersonalLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, tab, opdsUrl, personalReloadNonce]);
+
+  const filteredPersonalItems = useMemo(() => {
+    const q = personalFilter.trim().toLowerCase();
+    if (!q) return personalItems;
+    return personalItems.filter((item) => {
+      const title = (item.title || "").toLowerCase();
+      const authors = (item.authors || []).join(" ").toLowerCase();
+      const lang = (
+        languageDisplayName(item.language) ||
+        item.language ||
+        ""
+      ).toLowerCase();
+      return title.includes(q) || authors.includes(q) || lang.includes(q);
+    });
+  }, [personalItems, personalFilter]);
 
   // Selected candidate review before adding to shelf
   const [draft, setDraft] = useState<{
@@ -623,6 +669,15 @@ export function AddBookModal({
             {(
               [
                 { id: "search", shortLabel: "Search", label: "AI & Title Search" },
+                ...(opdsUrl?.trim()
+                  ? [
+                      {
+                        id: "personal" as const,
+                        shortLabel: "Personal",
+                        label: "Personal Library"
+                      }
+                    ]
+                  : []),
                 {
                   id: "upload",
                   shortLabel: "Upload File",
@@ -1357,6 +1412,113 @@ export function AddBookModal({
                       </button>
                     </li>
                   ))}
+                </ul>
+              )}
+            </div>
+          ) : tab === "personal" ? (
+            /* Personal Calibre-Web / OPDS Catalog Browser */
+            <div className="space-y-4" data-testid="add-book-personal-tab">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <div className="relative flex-1">
+                  <MagnifyingGlass
+                    size={15}
+                    className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[var(--muted)]"
+                  />
+                  <input
+                    value={personalFilter}
+                    onChange={(e) => setPersonalFilter(e.target.value)}
+                    placeholder="Filter your Calibre-Web library by title, author, or language..."
+                    className="stationery-input h-10 w-full pr-3 pl-9 text-sm"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={personalLoading}
+                  onClick={() => setPersonalReloadNonce((n) => n + 1)}
+                  className="lbl box-btn h-10 shrink-0 px-4"
+                >
+                  {personalLoading ? "Loading..." : `Refresh (${personalItems.length})`}
+                </button>
+              </div>
+
+              {personalLoading && personalItems.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[var(--hairline)] px-6 py-10 text-center">
+                  <p className="serif text-base text-[var(--muted)]">
+                    Loading your Personal OPDS library...
+                  </p>
+                </div>
+              ) : filteredPersonalItems.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[var(--hairline)] px-6 py-10 text-center">
+                  <p className="serif text-base text-[var(--ink)]">
+                    {personalItems.length === 0
+                      ? "No books found in your Personal OPDS feed yet."
+                      : "No books matched your filter."}
+                  </p>
+                </div>
+              ) : (
+                <ul className="divide-y divide-[var(--hairline)] rounded-xl border border-[var(--hairline)] bg-[var(--surface)]">
+                  {filteredPersonalItems.map((item) => {
+                    const langName = languageDisplayName(item.language);
+                    return (
+                      <li
+                        key={item.downloadUrl}
+                        className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0">
+                          <h3 className="serif text-lg leading-snug font-normal text-[var(--ink)]">
+                            {item.title || "Untitled"}
+                          </h3>
+                          <p className="lbl mt-0.5 text-[var(--cobalt)]">
+                            {(item.authors && item.authors.length > 0
+                              ? item.authors
+                              : ["Unknown Author"]
+                            ).join(", ")}
+                            {item.publishedYear ? ` / ${item.publishedYear}` : ""}
+                            {langName ? ` / ${langName.toUpperCase()}` : ""}
+                          </p>
+                          {item.synopsis && (
+                            <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[var(--muted)]">
+                              {item.synopsis}
+                            </p>
+                          )}
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            <span className="lbl inline-flex items-center gap-1 rounded-full bg-[var(--sage-soft)] px-2.5 py-0.5 text-[10px] text-[var(--sage)]">
+                              <BookOpenText size={11} />
+                              {item.label}
+                              {langName ? ` · ${langName}` : ""}
+                            </span>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            selectCandidateForReview(
+                              {
+                                id: `opds-${item.downloadUrl}`,
+                                title: item.title || "Untitled",
+                                authors:
+                                  item.authors && item.authors.length > 0
+                                    ? item.authors
+                                    : ["Unknown Author"],
+                                synopsis:
+                                  item.synopsis ||
+                                  "Imported from your personal Calibre-Web library.",
+                                publishedYear: item.publishedYear,
+                                categories: [],
+                                source: "personal_opds",
+                                ebookMatches: [item]
+                              },
+                              item.format === "pdf" ? "pdf" : "epub"
+                            )
+                          }
+                          className="lbl box-btn box-btn-cobalt shrink-0 self-start sm:self-center"
+                        >
+                          SELECT &amp; ATTACH
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>

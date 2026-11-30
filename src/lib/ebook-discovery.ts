@@ -147,6 +147,31 @@ export function parseOpdsFeed(
       if (name) authors.push(name);
     }
 
+    const summaryMatch =
+      block.match(/<summary[^>]*>([\s\S]*?)<\/summary>/i) ||
+      block.match(/<content[^>]*>([\s\S]*?)<\/content>/i);
+    const rawSynopsis = summaryMatch
+      ? decodeXmlEntities(summaryMatch[1])
+          .replace(/<[^>]+>/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+      : "";
+    const synopsis = rawSynopsis ? rawSynopsis.slice(0, 1200) : undefined;
+
+    const langMatch = block.match(
+      /<(?:dc|dcterms):language[^>]*>([\s\S]*?)<\/(?:dc|dcterms):language>/i
+    );
+    const language = langMatch
+      ? normalizeToIsoLanguage(decodeXmlEntities(langMatch[1].trim()))
+      : undefined;
+
+    const issuedMatch =
+      block.match(
+        /<(?:dc|dcterms):issued[^>]*>([\s\S]*?)<\/(?:dc|dcterms):issued>/i
+      ) || block.match(/<published[^>]*>([\s\S]*?)<\/published>/i);
+    const yearHit = issuedMatch?.[1]?.match(/\b(1\d{3}|20\d{2})\b/);
+    const publishedYear = yearHit ? Number(yearHit[1]) : undefined;
+
     const linkRegex = /<link\b([^>]+?)\/?\s*>/gi;
     let lMatch: RegExpExecArray | null;
     while ((lMatch = linkRegex.exec(block)) !== null) {
@@ -168,7 +193,10 @@ export function parseOpdsFeed(
         label: `${labelPrefix} (${format.toUpperCase()})`,
         downloadUrl,
         title,
-        authors
+        authors,
+        ...(synopsis ? { synopsis } : {}),
+        ...(language ? { language } : {}),
+        ...(publishedYear ? { publishedYear } : {})
       });
       break;
     }
@@ -412,6 +440,75 @@ export async function searchPersonalOpds(
   } catch {
     return [];
   }
+}
+
+export function deriveOpdsBrowseUrls(opdsUrl: string): string[] {
+  const raw = opdsUrl.trim().replace(/\{searchTerms\}/gi, "");
+  if (!raw) return [];
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return [];
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return [];
+  if (isBlockedMetadataHost(parsed.hostname)) return [];
+
+  parsed.searchParams.delete("query");
+  parsed.searchParams.delete("q");
+  const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  const candidates: string[] = [];
+
+  const pushUnique = (u: string) => {
+    if (!candidates.includes(u)) candidates.push(u);
+  };
+
+  if (/\/opds\/search$/i.test(cleanPath)) {
+    const baseOpds = cleanPath.replace(/\/search$/i, "");
+    pushUnique(`${parsed.origin}${baseOpds}/new`);
+    pushUnique(`${parsed.origin}${baseOpds}/books`);
+  } else if (/\/opds$/i.test(cleanPath)) {
+    pushUnique(`${parsed.origin}${cleanPath}/new`);
+    pushUnique(`${parsed.origin}${cleanPath}/books`);
+  }
+
+  pushUnique(parsed.toString());
+  return candidates;
+}
+
+export async function browsePersonalOpds(
+  opdsUrl: string,
+  limit = 100,
+  timeoutMs = 4000
+): Promise<EbookMatch[]> {
+  const candidates = deriveOpdsBrowseUrls(opdsUrl);
+  if (candidates.length === 0) return [];
+
+  for (const targetUrl of candidates) {
+    try {
+      const buf = await fetchApprovedRemoteBuffer(targetUrl, {
+        configuredOpdsUrl: opdsUrl.trim(),
+        maxBytes: 2 * 1024 * 1024,
+        timeoutMs,
+        headers: {
+          Accept:
+            "application/atom+xml, application/opds+json, application/xml, text/xml"
+        }
+      });
+      const items = parseOpdsFeed(
+        buf.toString("utf8"),
+        targetUrl,
+        "personal_opds",
+        "Personal OPDS"
+      );
+      if (items.length > 0) {
+        return items.slice(0, limit);
+      }
+    } catch {
+      // try next candidate URL
+    }
+  }
+  return [];
 }
 
 export function buildInternetArchiveMatch(
