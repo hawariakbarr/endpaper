@@ -60,9 +60,19 @@ export function BirthdayLetterModal({
           </button>
         </div>
 
-        <div className="serif space-y-3 text-[16px] leading-[1.6] text-[var(--ink)]">
+        <div className="serif space-y-3.5 text-[16px] leading-[1.65] text-[var(--ink)]">
           {BIRTHDAY_CONFIG.letterParagraphs.map((para, i) => (
-            <p key={i}>{para}</p>
+            <p key={i}>
+              {para.split(/(\*[^*]+\*)/g).map((part, idx) =>
+                part.startsWith("*") && part.endsWith("*") && part.length > 2 ? (
+                  <em key={idx} className="italic">
+                    {part.slice(1, -1)}
+                  </em>
+                ) : (
+                  part
+                )
+              )}
+            </p>
           ))}
         </div>
 

@@ -29,13 +29,19 @@ export const BIRTHDAY_CONFIG: BirthdayConfig = {
   colophon: "ENDPAPER · MADE FOR QUIET PAGES & LATE-NIGHT KINDLE CHAPTERS.",
   letterGreeting: "Selamat ulang tahun, Mila.",
   letterParagraphs: [
-    "Karena kamu selalu punya buku yang sedang dibaca di meja, satu lagi yang terbuka di Kindle, dan buku catatan kecil untuk pikiran-pikiran acak di sela hari, saya membuatkan rak kecil ini khusus untukmu.",
-    "Di sini kamu bisa menyimpan semua buku yang sudah, sedang, atau ingin kamu baca. Klik sampul mana saja untuk membuka lembar catatannya: ketik ulasan panjang dengan tenang, atau coret bebas pakai pen di sudut halaman mana pun lalu biarkan tulisanmu menetap rapi di tempatnya.",
-    "Ada juga satu buku khusus bernama Mila's Journal yang selalu diam di rak pertama, untuk hari-hari ketika kamu hanya ingin menulis hal acak tanpa terikat judul buku apa pun.",
-    "Semoga tahun barumu penuh cerita yang hangat, halaman yang layak ditandai, dan waktu tenang untuk dirimu sendiri."
+    "Aku tau kamu selalu punya buku yang sedang dibaca. Kadang buku fisik di meja, Kindle yang gatau udah berapa lama kebuka, atau iPad yang sesekali jadi tempat melanjutkan cerita. Jadi, aku pikir udah waktunya kamu punya satu rak buku sendiri. Bedanya, kali ini raknya ada di sini.",
+    "Aku bikin ini karena aku tau membaca adalah salah satu hal yang paling kamu suka. Tapi belakangan, ada banyak hal yang berubah. Sejak menjadi Ibu, rasanya hampir semua waktu, tenaga, dan perhatian harus dibagi untuk seseorang yang sekarang menjadi prioritas utama kita. Bahkan untuk sekadar duduk tenang dan membaca beberapa halaman pun perlu perjuangan dan penjadwalan yang ga kalah rumit dengan kerja di bri-bri.",
+    "Dan aku tau, terutama untukmu, menjadi Ibu bukan pekerjaan yang punya jam pulang.",
+    "Tapi di tengah semua itu, aku harap kamu tidak kehilangan waktu untuk menjadi dirimu sendiri. Bukan hanya sebagai Ibu, bukan hanya sebagai pasangan, tapi juga sebagai Mila yang suka membaca, menemukan cerita baru, mencatat hal-hal kecil, dan sesekali tenggelam dalam pikirannya sendiri, dan di satu sisi aku juga selalu excited untuk mendengarkan review buku buku yang udah kamu baca karena itu selalu jadi moment yang menyenangkan.",
+    "Makanya aku membuat rak kecil ini. Supaya kamu bisa menyimpan buku-buku yang udah dibaca, sedang dibaca, atau masih masuk daftar panjang yang entah kapan sempat diselesaikan. Kamu juga bisa menulis ulasan, mencoret-coret halaman, atau sekadar menuangkan pikiran yang tiba-tiba muncul.",
+    "Ada satu buku khusus bernama *Mila's Journal* juga. Untuk hal-hal yang mungkin ga perlu punya judul, tidak harus selesai, dan ga harus dibaca siapa-siapa.",
+    "Aku gatau seberapa sering kamu akan membuka rak ini nantinya. Mungkin setiap hari, mungkin hanya ketika ada sedikit waktu di sela-sela kesibukan. Gapapa. Ga ada target membaca, ga ada juga deadline.",
+    "Aku cuma berharap tempat kecil ini bisa memberimu sedikit ruang untuk kembali menikmati hal yang kamu suka. Sebab aku percaya, menjadi Ibu memang akan selalu menjadi bagian besar dari dirimu, tapi bukan berarti bagian dirimu yang lain harus ikut tertinggal.",
+    "Semoga di antara banyak cerita yang sedang kita jalani sekarang, kamu tetap punya waktu untuk membaca ceritamu sendiri.",
+    "Selamat ulang tahun. Semoga selalu ada waktu untuk dirimu sendiri, bahkan ketika dunia sedang begitu sibuk membutuhkanmu."
   ],
-  letterSignoff: "Dengan hangat,",
-  letterSender: "Untukmu, di hari ulang tahunmu"
+  letterSignoff: "Dengan sayang,",
+  letterSender: "Untuk Mila."
 };
 
 const SEED_TS = "2026-11-24T00:00:00.000Z";
