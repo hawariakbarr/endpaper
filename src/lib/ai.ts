@@ -57,6 +57,10 @@ function extractTextContent(res: ChatCompletionResponse): string {
   if (typeof raw === "string") return raw.trim();
   if (Array.isArray(raw)) {
     return raw
+      .filter(
+        (part) =>
+          !part.type || part.type === "text" || part.type === "output_text"
+      )
       .map((part) => (typeof part.text === "string" ? part.text : ""))
       .join("\n")
       .trim();
@@ -135,12 +139,31 @@ async function discover9RouterFallbackModel(
     });
     if (!res.ok) return null;
     const json = (await res.json()) as { data?: RouterModelEntry[] };
-    const list = (Array.isArray(json.data) ? json.data : []).filter(
-      (m) => m.id && m.id !== excludeModel
-    );
+    const list = (Array.isArray(json.data) ? json.data : []).filter((m) => {
+      if (!m.id || m.id === excludeModel) return false;
+      const lower = m.id.toLowerCase();
+      if (
+        lower.includes("embed") ||
+        lower.includes("whisper") ||
+        lower.includes("tts") ||
+        lower.includes("rerank") ||
+        lower.includes("moderation")
+      ) {
+        return false;
+      }
+      return true;
+    });
+    const looksVisionCapable = (id: string) =>
+      /(gpt-4o|gpt-4\.1|gpt-5|gpt-6|claude|gemini|vision|-vl\b|pixtral|mimo)/i.test(
+        id
+      );
     // Support both 9router capabilities metadata and standard OpenAI /v1/models payloads without capabilities
     const candidates = needsVision
-      ? list.filter((m) => m.capabilities?.vision !== false)
+      ? list.filter(
+          (m) =>
+            m.capabilities?.vision === true ||
+            (m.capabilities?.vision !== false && looksVisionCapable(m.id))
+        )
       : list;
     const picked =
       candidates.find((m) => m.capabilities?.vision === true && !m.id.includes("[1m]")) ||
@@ -192,15 +215,27 @@ async function call9RouterChat(
   try {
     let response = await sendOnce(body);
 
-    // If an upstream provider rejects reasoning_effort with HTTP 400, retry without it
-    if (response.status === 400 && "reasoning_effort" in body && deadline - Date.now() > 800) {
-      const { reasoning_effort: _ignored, ...withoutReasoning } = body;
-      void _ignored;
-      response = await sendOnce(withoutReasoning);
+    // If an upstream provider rejects reasoning_effort or temperature with HTTP 400, strip and retry
+    if (
+      response.status === 400 &&
+      ("reasoning_effort" in body || "temperature" in body) &&
+      deadline - Date.now() > 800
+    ) {
+      const {
+        reasoning_effort: _ignoredEffort,
+        temperature: _ignoredTemp,
+        ...sanitized
+      } = body;
+      void _ignoredEffort;
+      void _ignoredTemp;
+      response = await sendOnce(sanitized);
     }
 
-    // If the configured model is missing or unavailable (404/422/502/503), discover an active model and retry once
-    if ([404, 422, 502, 503].includes(response.status) && deadline - Date.now() > 1200) {
+    // If the configured model is missing, rate-limited, or unavailable, discover an active model and retry once
+    if (
+      [400, 404, 422, 429, 500, 502, 503].includes(response.status) &&
+      deadline - Date.now() > 1200
+    ) {
       const failedModel = String(body.model || "");
       if (needsVision && cachedFallbackVisionModel === failedModel) {
         cachedFallbackVisionModel = null;
@@ -214,7 +249,14 @@ async function call9RouterChat(
         Math.min(6000, Math.max(400, deadline - Date.now() - 400))
       );
       if (fallbackModel && fallbackModel !== failedModel && deadline - Date.now() > 500) {
-        response = await sendOnce({ ...body, model: fallbackModel });
+        const {
+          reasoning_effort: _r,
+          temperature: _t,
+          ...cleanFallbackBody
+        } = body;
+        void _r;
+        void _t;
+        response = await sendOnce({ ...cleanFallbackBody, model: fallbackModel });
       }
     }
 
@@ -341,19 +383,21 @@ export async function transcribeHandwritingImage(
   const raw = await call9RouterChat(
     {
       model: cfg.visionModel,
-      temperature: 0.1,
+      reasoning_effort: "none",
+      temperature: 0,
+      max_tokens: 600,
       messages: [
         {
           role: "system",
           content:
-            "You transcribe handwritten pen notes from a notebook canvas. The handwriting may be in Indonesian, English, or mixed Indonesian-English. Transcribe ONLY the handwritten words faithfully, preserving line breaks. Do not add commentary, quotes, or markdown fences. If nothing legible is written, return an empty string."
+            'You transcribe handwritten pen notes from a notebook canvas (Indonesian, English, or mixed Indonesian-English). Transcribe ONLY the handwritten words faithfully, preserving line breaks. Return strict minified JSON only: {"text":"exact transcription"}. If the image is blank or nothing legible is written, return {"text":""}.'
         },
         {
           role: "user",
           content: [
             {
               type: "text",
-              text: `${context} Transcribe this handwritten note verbatim.`
+              text: `${context} Transcribe this handwritten note verbatim as JSON.`
             },
             {
               type: "image_url",
@@ -363,7 +407,7 @@ export async function transcribeHandwritingImage(
         }
       ]
     },
-    32000,
+    22000,
     true
   );
 
@@ -376,8 +420,26 @@ export async function transcribeHandwritingImage(
     };
   }
 
+  const parsed = parseJsonLoose<{ text?: string }>(raw);
+  if (parsed && typeof parsed.text === "string") {
+    return {
+      text: parsed.text.trim(),
+      provider: "9router"
+    };
+  }
+
+  const cleanedPlain = raw
+    .replace(/^```(?:\w+)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .replace(/^["']|["']$/g, "")
+    .trim();
+  const isRefusalOrEmpty =
+    /^(?:\[?(?:empty|illegible|none|blank)\]?|nothing legible.*)$/i.test(
+      cleanedPlain
+    );
+
   return {
-    text: raw.replace(/^["']|["']$/g, "").trim(),
+    text: isRefusalOrEmpty ? "" : cleanedPlain,
     provider: "9router"
   };
 }

@@ -147,9 +147,23 @@ export function BookDetailSheet({
   const editCoverFileRef = useRef<HTMLInputElement>(null);
   const inkCircleRefs = useRef<Array<SVGCircleElement | null>>([]);
   const saveTimerRef = useRef<number | null>(null);
+  const saveSeqRef = useRef<number>(0);
   const dirtyPageRef = useRef<JournalPage | null>(null);
+  const initialPageIdByBookRef = useRef<Map<string, string>>(new Map());
   const activeBookIdRef = useRef<string | null>(book?.id ?? null);
   activeBookIdRef.current = book?.id ?? null;
+
+  const getInitialPageIdForBook = (bookId: string): string => {
+    const existing = initialPageIdByBookRef.current.get(bookId);
+    if (existing) return existing;
+    const suffix =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID().replace(/-/g, "").slice(0, 12)
+        : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    const created = `page-${suffix}`;
+    initialPageIdByBookRef.current.set(bookId, created);
+    return created;
+  };
 
   const sortedPages = useMemo(
     () => [...pages].sort((a, b) => a.pageNumber - b.pageNumber),
@@ -213,8 +227,12 @@ export function BookDetailSheet({
     } else if (sortedPages.length > 0) {
       setSelectedPageId(sortedPages[0].id);
     } else {
-      setSelectedPageId(null);
+      setSelectedPageId(getInitialPageIdForBook(book.id));
     }
+
+    return () => {
+      flushPendingSaveRef.current();
+    };
   }, [book?.id, initialPageId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Bind local editable copy of selected page only when switching books/pages (never clobbering active typing)
@@ -226,24 +244,34 @@ export function BookDetailSheet({
     const found = sortedPages.find((p) => p.id === selectedPageId) || sortedPages[0];
     if (found) {
       setLocalPage(found);
-      setSelectedPageId(found.id);
+      if (selectedPageId !== found.id) {
+        setSelectedPageId(found.id);
+      }
       setSaveStatus("saved");
     } else {
+      const initId = getInitialPageIdForBook(book.id);
       const today = formatLocalIsoDate();
-      setLocalPage({
-        id: `draft-${book.id}-1`,
-        bookId: book.id,
-        pageNumber: 1,
-        entryDate: today,
-        title: book.isPersonalJournal ? "Random thoughts" : "Reading notes",
-        paperStyle: book.isPersonalJournal ? "dots" : "ruled",
-        bodyText: "",
-        inkStrokes: [],
-        spatialNotes: [],
-        quotes: [],
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      });
+      setLocalPage((prev) =>
+        prev && prev.id === initId && prev.bookId === book.id
+          ? prev
+          : {
+              id: initId,
+              bookId: book.id,
+              pageNumber: 1,
+              entryDate: today,
+              title: book.isPersonalJournal ? "Random thoughts" : "Reading notes",
+              paperStyle: book.isPersonalJournal ? "dots" : "ruled",
+              bodyText: "",
+              inkStrokes: [],
+              spatialNotes: [],
+              quotes: [],
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString()
+            }
+      );
+      if (selectedPageId !== initId) {
+        setSelectedPageId(initId);
+      }
       setSaveStatus("saved");
     }
   }, [book?.id, selectedPageId, sortedPages]);
@@ -319,14 +347,15 @@ export function BookDetailSheet({
   if (!book) return null;
 
   const persistPage = async (pageToSave: JournalPage): Promise<JournalPage | null> => {
+    const seq = ++saveSeqRef.current;
     setSaveStatus("saving");
     try {
-      const isDraft = pageToSave.id.startsWith("draft-");
+      const isLegacyDraft = pageToSave.id.startsWith("draft-");
       const res = await fetch("/api/journal", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...(isDraft ? {} : { id: pageToSave.id }),
+          ...(isLegacyDraft ? {} : { id: pageToSave.id }),
           bookId: pageToSave.bookId,
           pageNumber: pageToSave.pageNumber,
           entryDate: pageToSave.entryDate,
@@ -341,36 +370,42 @@ export function BookDetailSheet({
       });
       const data = await res.json();
       if (res.ok && data.page) {
-        onPageSaved(data.page);
+        const isNewestRequest = seq === saveSeqRef.current;
+        const isStillLatest =
+          isNewestRequest && dirtyPageRef.current === pageToSave;
+        if (isNewestRequest || !sortedPages.some((p) => p.id === data.page.id)) {
+          onPageSaved(data.page);
+        }
         if (activeBookIdRef.current === pageToSave.bookId) {
-          const isStillLatest = dirtyPageRef.current === pageToSave;
           if (isStillLatest) {
             dirtyPageRef.current = null;
             setSaveStatus("saved");
+          } else if (isNewestRequest && dirtyPageRef.current) {
+            setSaveStatus("dirty");
           }
-          if (isDraft) {
+          if (isLegacyDraft) {
             setSelectedPageId(data.page.id);
-            if (isStillLatest) {
-              setLocalPage(data.page);
-            } else {
-              // Adopt the persisted server id onto newer in-flight edits without clobbering active typing
-              if (dirtyPageRef.current && dirtyPageRef.current.id === pageToSave.id) {
-                dirtyPageRef.current = { ...dirtyPageRef.current, id: data.page.id };
-              }
-              setLocalPage((prev) =>
-                prev && prev.id === pageToSave.id ? { ...prev, id: data.page.id } : prev
-              );
-            }
+            setLocalPage((prev) =>
+              prev && prev.id === pageToSave.id
+                ? { ...prev, id: data.page.id }
+                : prev
+            );
           }
         }
         return data.page as JournalPage;
       }
-      if (activeBookIdRef.current === pageToSave.bookId) {
+      if (
+        seq === saveSeqRef.current &&
+        activeBookIdRef.current === pageToSave.bookId
+      ) {
         setSaveStatus("dirty");
       }
       return null;
     } catch {
-      if (activeBookIdRef.current === pageToSave.bookId) {
+      if (
+        seq === saveSeqRef.current &&
+        activeBookIdRef.current === pageToSave.bookId
+      ) {
         setSaveStatus("dirty");
       }
       return null;
@@ -404,7 +439,10 @@ export function BookDetailSheet({
     }
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
-      void persistPage(updated);
+      const latestPending = dirtyPageRef.current;
+      if (latestPending) {
+        void persistPage(latestPending);
+      }
     }, 650);
   };
 
@@ -1093,7 +1131,10 @@ export function BookDetailSheet({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setSplitView(false)}
+                    onClick={() => {
+                      flushPendingSave();
+                      setSplitView(false);
+                    }}
                     className="lbl box-btn h-7 px-3 text-[10.5px]"
                   >
                     Hide Journal

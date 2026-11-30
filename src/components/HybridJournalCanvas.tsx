@@ -46,6 +46,7 @@ type ToolMode = "type" | "pen-text" | "pen-ink";
 
 const LOGICAL_W = 1000;
 const LOGICAL_H = 1280;
+const EMPTY_NOTE_PLACEHOLDER = "Tap to type handwritten note...";
 
 const INK_COLORS: Array<{ hex: InkColor; label: string }> = [
   { hex: "#1F3FB0", label: "Cobalt Ink" },
@@ -68,16 +69,58 @@ function getSvgPathFromStroke(stroke: number[][]): string {
   return d.join(" ");
 }
 
-function strokeToPath(points: InkStrokePoint[], width: number): string {
-  const input = points.map((p) => [p.x, p.y, p.pressure]);
+function normalizeStrokePoints(points: InkStrokePoint[]): InkStrokePoint[] {
+  if (points.length === 1) {
+    const p0 = points[0];
+    return [
+      p0,
+      {
+        x: p0.x + 0.35,
+        y: p0.y + 0.35,
+        pressure: p0.pressure
+      }
+    ];
+  }
+  return points;
+}
+
+function strokeToPath(
+  points: InkStrokePoint[],
+  width: number,
+  isComplete = true
+): string {
+  if (points.length === 0) return "";
+  const normalized = normalizeStrokePoints(points);
+  const hasRealPressure = normalized.some(
+    (p) => Math.abs(p.pressure - 0.5) > 0.02
+  );
+  const input = normalized.map((p) => [p.x, p.y, p.pressure]);
   const outline = getStroke(input, {
     size: width,
     thinning: 0.52,
     smoothing: 0.58,
     streamline: 0.5,
-    simulatePressure: true
+    simulatePressure: !hasRealPressure,
+    last: isComplete
   });
   return getSvgPathFromStroke(outline);
+}
+
+function strokeToPixelPath(
+  stroke: InkStroke,
+  widthPx: number,
+  heightPx: number,
+  isComplete = true
+): string {
+  const sx = Math.max(240, widthPx) / LOGICAL_W;
+  const sy = Math.max(240, heightPx) / LOGICAL_H;
+  const pxPoints = stroke.points.map((p) => ({
+    x: p.x * sx,
+    y: p.y * sy,
+    pressure: p.pressure
+  }));
+  const scaledWidth = Math.max(2.6, stroke.width * ((sx + sy) / 2));
+  return strokeToPath(pxPoints, scaledWidth, isComplete);
 }
 
 function renderStrokesToPng(
@@ -91,7 +134,7 @@ function renderStrokesToPng(
   widthPct: number;
 } | null {
   const allPts = strokes.flatMap((s) => s.points);
-  if (allPts.length < 2) return null;
+  if (allPts.length < 1) return null;
 
   // Map logical coordinates back to true rendered pixel aspect ratio so OCR never sees stretched letters
   const wPx = Math.max(300, sheetWidthPx || LOGICAL_W);
@@ -120,10 +163,10 @@ function renderStrokesToPng(
   }
 
   const pad = 36;
-  const boxX = Math.max(0, minX - pad);
-  const boxY = Math.max(0, minY - pad);
-  const boxW = Math.max(120, Math.min(wPx - boxX, maxX - minX + pad * 2));
-  const boxH = Math.max(80, Math.min(hPx - boxY, maxY - minY + pad * 2));
+  const boxX = minX - pad;
+  const boxY = minY - pad;
+  const boxW = Math.max(120, maxX - minX + pad * 2);
+  const boxH = Math.max(80, maxY - minY + pad * 2);
 
   const scale = 2;
   const canvas = document.createElement("canvas");
@@ -137,13 +180,15 @@ function renderStrokesToPng(
   ctx.scale(scale, scale);
   ctx.translate(-boxX, -boxY);
 
+  const avgScale = (sx + sy) / 2;
   for (const stroke of strokes) {
     const pxPoints = stroke.points.map((p) => ({
       x: p.x * sx,
       y: p.y * sy,
       pressure: p.pressure
     }));
-    const pathD = strokeToPath(pxPoints, Math.max(5.5, stroke.width));
+    const nibWidth = Math.max(3.6, stroke.width * avgScale);
+    const pathD = strokeToPath(pxPoints, nibWidth, true);
     if (!pathD) continue;
     const p2d = new Path2D(pathD);
     ctx.fillStyle = "#111111";
@@ -155,12 +200,12 @@ function renderStrokesToPng(
     Math.min(54, ((maxLogX - minLogX) / LOGICAL_W) * 100 + 12)
   );
   const rawXPct = Math.max(2, (minLogX / LOGICAL_W) * 100);
-  const xPct = Math.max(2, Math.min(96 - widthPct, rawXPct));
+  const xPct = Math.max(2, Math.min(Math.min(94, 96 - widthPct), rawXPct));
 
   return {
     dataUrl: canvas.toDataURL("image/png"),
     xPct,
-    yPct: Math.max(2, Math.min(86, (minLogY / LOGICAL_H) * 100)),
+    yPct: Math.max(2, Math.min(84, (minLogY / LOGICAL_H) * 100)),
     widthPct
   };
 }
@@ -183,6 +228,10 @@ export function HybridJournalCanvas({
   const [converting, setConverting] = useState(false);
   const [ocrMessage, setOcrMessage] = useState<string | null>(null);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [canvasSize, setCanvasSize] = useState<{ w: number; h: number }>({
+    w: LOGICAL_W,
+    h: LOGICAL_H
+  });
   const [quoteCardPreview, setQuoteCardPreview] = useState<{
     quote: BookQuote;
     cardTheme: "paper" | "night";
@@ -202,43 +251,86 @@ export function HybridJournalCanvas({
   const [newQuoteText, setNewQuoteText] = useState("");
   const [newQuoteLoc, setNewQuoteLoc] = useState("");
 
-  // Dragging positioned margin note state
+  // Dragging positioned margin note state (live preview + single commit on pointerup)
   const [dragNote, setDragNote] = useState<{
     id: string;
     startClientX: number;
     startClientY: number;
     origXPct: number;
     origYPct: number;
+    curXPct: number;
+    curYPct: number;
   } | null>(null);
 
-  const sheetRef = useRef<HTMLDivElement>(null);
+  const canvasAreaRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const bodyTextareaRef = useRef<HTMLTextAreaElement>(null);
   const idleTimerRef = useRef<number | null>(null);
   const ocrAbortRef = useRef<AbortController | null>(null);
   const activeStrokeRef = useRef<InkStroke | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
+  const autoAttemptedIdsRef = useRef<Set<string>>(new Set());
   const toolRef = useRef<ToolMode>(tool);
   toolRef.current = tool;
+  const autoConvertRef = useRef(autoConvert);
+  autoConvertRef.current = autoConvert;
+  const palmRejectionRef = useRef(palmRejection);
+  palmRejectionRef.current = palmRejection;
+  const pendingStrokeIdsRef = useRef(pendingStrokeIds);
+  pendingStrokeIdsRef.current = pendingStrokeIds;
+  const convertingRef = useRef(converting);
+  convertingRef.current = converting;
   const pageRef = useRef(page);
   pageRef.current = page;
 
-  const setActiveTool = useCallback((next: ToolMode) => {
-    toolRef.current = next;
-    setTool(next);
-  }, []);
-
   const commitPage = useCallback(
-    (next: JournalPage) => {
+    (recipe: JournalPage | ((cur: JournalPage) => JournalPage)) => {
+      const next =
+        typeof recipe === "function" ? recipe(pageRef.current) : recipe;
       pageRef.current = next;
       onChangePage(next);
     },
     [onChangePage]
   );
 
+  // Measure drawing body container for undistorted SVG stroke paths and accurate OCR aspect ratio
+  useEffect(() => {
+    const el = canvasAreaRef.current;
+    if (!el) return;
+    const syncSize = () => {
+      const w = Math.round(el.clientWidth);
+      const h = Math.round(el.clientHeight);
+      if (w >= 120 && h >= 120) {
+        setCanvasSize((prev) =>
+          Math.abs(prev.w - w) >= 2 || Math.abs(prev.h - h) >= 2
+            ? { w, h }
+            : prev
+        );
+      }
+    };
+    syncSize();
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Auto-grow body textarea so typed text and spatial ink/notes share one non-scrolling plane
+  useEffect(() => {
+    const ta = bodyTextareaRef.current;
+    if (!ta) return;
+    ta.style.height = "auto";
+    ta.style.height = `${Math.max(540, ta.scrollHeight)}px`;
+  }, [page.bodyText, page.id]);
+
   // Clear pending state and abort any in-flight OCR when switching pages or unmounting
   useEffect(() => {
     ocrAbortRef.current?.abort();
     ocrAbortRef.current = null;
+    detachWindowStrokeListeners();
+    autoAttemptedIdsRef.current.clear();
     setPendingStrokeIds([]);
     activeStrokeRef.current = null;
+    activePointerIdRef.current = null;
     setActiveStroke(null);
     setEditingNoteId(null);
     setOcrMessage(null);
@@ -248,6 +340,38 @@ export function HybridJournalCanvas({
       ocrAbortRef.current?.abort();
     };
   }, [page.id]);
+
+  // Keep pendingStrokeIds pruned to surviving unconverted strokes (handles Undo / Clear)
+  useEffect(() => {
+    setPendingStrokeIds((prev) => {
+      if (prev.length === 0) return prev;
+      const validIds = new Set(
+        page.inkStrokes.filter((s) => s.mode === "ink").map((s) => s.id)
+      );
+      const filtered = prev.filter((id) => validIds.has(id));
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [page.inkStrokes]);
+
+  // Prevent iPadOS Safari native vertical scroll / loupe from cancelling an active Apple Pencil stroke
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const preventStylusGesture = (ev: TouchEvent) => {
+      const hasStylusTouch = Array.from(ev.touches).some(
+        (t) => (t as Touch & { touchType?: string }).touchType === "stylus"
+      );
+      if (activeStrokeRef.current !== null || hasStylusTouch) {
+        if (ev.cancelable) ev.preventDefault();
+      }
+    };
+    svg.addEventListener("touchstart", preventStylusGesture, { passive: false });
+    svg.addEventListener("touchmove", preventStylusGesture, { passive: false });
+    return () => {
+      svg.removeEventListener("touchstart", preventStylusGesture);
+      svg.removeEventListener("touchmove", preventStylusGesture);
+    };
+  }, []);
 
   // Auto-dismiss transient OCR status message after 5s
   useEffect(() => {
@@ -280,11 +404,11 @@ export function HybridJournalCanvas({
       }
     ]);
     setUndoStack((u) => u.slice(0, -1));
-    commitPage({
-      ...cur,
+    commitPage((latest) => ({
+      ...latest,
       inkStrokes: prev.inkStrokes,
       spatialNotes: prev.spatialNotes
-    });
+    }));
   };
 
   const handleRedo = () => {
@@ -299,29 +423,42 @@ export function HybridJournalCanvas({
       }
     ]);
     setRedoStack((r) => r.slice(0, -1));
-    commitPage({
-      ...cur,
+    commitPage((latest) => ({
+      ...latest,
       inkStrokes: next.inkStrokes,
       spatialNotes: next.spatialNotes
-    });
+    }));
   };
 
   const convertPendingStrokes = useCallback(
     async (idsToConvert: string[]) => {
       if (idsToConvert.length === 0) return;
+      for (const id of idsToConvert) {
+        autoAttemptedIdsRef.current.add(id);
+      }
       const curPage = pageRef.current;
-      const targetStrokes = curPage.inkStrokes.filter((s) =>
-        idsToConvert.includes(s.id)
+      const targetStrokes = curPage.inkStrokes.filter(
+        (s) => idsToConvert.includes(s.id) && s.mode === "ink"
       );
-      if (targetStrokes.length === 0) return;
+      if (targetStrokes.length === 0) {
+        setPendingStrokeIds((prev) =>
+          prev.filter((id) => !idsToConvert.includes(id))
+        );
+        return;
+      }
 
-      const sheetRect = sheetRef.current?.getBoundingClientRect();
+      const areaRect = canvasAreaRef.current?.getBoundingClientRect();
       const rendered = renderStrokesToPng(
         targetStrokes,
-        sheetRect?.width || LOGICAL_W,
-        sheetRect?.height || LOGICAL_H
+        areaRect?.width || LOGICAL_W,
+        areaRect?.height || LOGICAL_H
       );
-      if (!rendered) return;
+      if (!rendered) {
+        setPendingStrokeIds((prev) =>
+          prev.filter((id) => !idsToConvert.includes(id))
+        );
+        return;
+      }
 
       const targetPageId = curPage.id;
       ocrAbortRef.current?.abort();
@@ -340,13 +477,22 @@ export function HybridJournalCanvas({
           }),
           signal: controller.signal
         });
-        const data = await res.json();
+        const data = (await res.json().catch(() => ({}))) as {
+          text?: string;
+          warning?: string;
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(data.error || "Handwriting conversion failed.");
+        }
 
         // Guard against page switch while OCR was in flight
         const latest = pageRef.current;
         if (latest.id !== targetPageId) return;
 
-        const existingIds = new Set(latest.inkStrokes.map((s) => s.id));
+        const existingIds = new Set(
+          latest.inkStrokes.filter((s) => s.mode === "ink").map((s) => s.id)
+        );
         const survivingStrokeIds = idsToConvert.filter((id) =>
           existingIds.has(id)
         );
@@ -364,7 +510,7 @@ export function HybridJournalCanvas({
           xPct: rendered.xPct,
           yPct: rendered.yPct,
           widthPct: rendered.widthPct,
-          text: ocrText || "Tap to type handwritten note...",
+          text: ocrText,
           color: targetStrokes[0]?.color || inkColor,
           sourceStrokeIds: survivingStrokeIds,
           showOriginalInk: !ocrText,
@@ -372,18 +518,16 @@ export function HybridJournalCanvas({
           updatedAt: now
         };
 
-        const updatedStrokes = latest.inkStrokes.map((s) =>
-          survivingStrokeIds.includes(s.id)
-            ? { ...s, mode: "converted" as const, linkedNoteId: noteId }
-            : s
-        );
-
         pushHistory();
-        commitPage({
-          ...latest,
-          inkStrokes: updatedStrokes,
-          spatialNotes: [...latest.spatialNotes, newNote]
-        });
+        commitPage((cur) => ({
+          ...cur,
+          inkStrokes: cur.inkStrokes.map((s) =>
+            survivingStrokeIds.includes(s.id)
+              ? { ...s, mode: "converted" as const, linkedNoteId: noteId }
+              : s
+          ),
+          spatialNotes: [...cur.spatialNotes, newNote]
+        }));
 
         setPendingStrokeIds((prev) =>
           prev.filter((id) => !idsToConvert.includes(id))
@@ -393,7 +537,7 @@ export function HybridJournalCanvas({
           setEditingNoteId(noteId);
           setOcrMessage(
             data.warning ||
-              "Handwriting pinned at your spot. Tap to edit text or toggle ink."
+              "Handwriting pinned at your spot. Tap the note to type or toggle ink."
           );
         } else {
           setOcrMessage("Converted pen handwriting at exact page position.");
@@ -401,7 +545,9 @@ export function HybridJournalCanvas({
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setOcrMessage(
-          "Could not convert right now; your strokes remain saved on the page."
+          err instanceof Error && err.message
+            ? `${err.message} Tap CONVERT NOW to retry.`
+            : "Could not convert right now; your strokes remain saved on the page."
         );
       } finally {
         if (ocrAbortRef.current === controller) {
@@ -413,16 +559,38 @@ export function HybridJournalCanvas({
     [bookTitle, inkColor, commitPage, pushHistory]
   );
 
-  // Auto-convert timer after 1.5s of idle when in pen-text mode
+  const setActiveTool = useCallback(
+    (next: ToolMode) => {
+      const prev = toolRef.current;
+      toolRef.current = next;
+      setTool(next);
+      if (
+        prev === "pen-text" &&
+        next !== "pen-text" &&
+        autoConvertRef.current &&
+        pendingStrokeIdsRef.current.length > 0 &&
+        !convertingRef.current
+      ) {
+        void convertPendingStrokes([...pendingStrokeIdsRef.current]);
+      }
+    },
+    [convertPendingStrokes]
+  );
+
+  // Auto-convert timer after 1.5s of idle when in pen-text mode (attempts each stroke batch once automatically)
   useEffect(() => {
     if (idleTimerRef.current !== null) {
       window.clearTimeout(idleTimerRef.current);
       idleTimerRef.current = null;
     }
+    const hasUnattempted = pendingStrokeIds.some(
+      (id) => !autoAttemptedIdsRef.current.has(id)
+    );
     if (
       tool === "pen-text" &&
       autoConvert &&
       pendingStrokeIds.length > 0 &&
+      hasUnattempted &&
       !activeStroke &&
       !converting
     ) {
@@ -445,109 +613,291 @@ export function HybridJournalCanvas({
     convertPendingStrokes
   ]);
 
-  // Global drag listeners for moving positioned spatial notes
+  // Global drag listeners for moving positioned spatial notes (commits once on pointerup)
+  const dragNoteRef = useRef(dragNote);
+  dragNoteRef.current = dragNote;
+
   useEffect(() => {
-    if (!dragNote) return;
+    if (!dragNote?.id) return;
+    const activeId = dragNote.id;
     const onMove = (e: PointerEvent) => {
-      const rect = sheetRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const dxPct = ((e.clientX - dragNote.startClientX) / rect.width) * 100;
-      const dyPct = ((e.clientY - dragNote.startClientY) / rect.height) * 100;
-      const cur = pageRef.current;
-      commitPage({
-        ...cur,
-        spatialNotes: cur.spatialNotes.map((n) => {
-          if (n.id !== dragNote.id) return n;
-          const effectiveWidthPct = Math.max(
-            n.widthPct,
-            (148 / Math.max(200, rect.width)) * 100
-          );
-          return {
-            ...n,
-            xPct: Math.max(
-              1,
-              Math.min(Math.max(1, 98 - effectiveWidthPct), dragNote.origXPct + dxPct)
-            ),
-            yPct: Math.max(1, Math.min(90, dragNote.origYPct + dyPct)),
-            updatedAt: new Date().toISOString()
-          };
-        })
-      });
+      const curDrag = dragNoteRef.current;
+      const rect = canvasAreaRef.current?.getBoundingClientRect();
+      if (!curDrag || !rect || rect.width <= 0 || rect.height <= 0) return;
+      const noteObj = pageRef.current.spatialNotes.find(
+        (n) => n.id === curDrag.id
+      );
+      if (!noteObj) return;
+      const dxPct = ((e.clientX - curDrag.startClientX) / rect.width) * 100;
+      const dyPct = ((e.clientY - curDrag.startClientY) / rect.height) * 100;
+      const effectiveWidthPct = Math.max(
+        noteObj.widthPct,
+        (148 / Math.max(200, rect.width)) * 100
+      );
+      const maxXPct = Math.min(94, Math.max(1, 98 - effectiveWidthPct));
+      const nextXPct = Math.max(1, Math.min(maxXPct, curDrag.origXPct + dxPct));
+      const nextYPct = Math.max(1, Math.min(86, curDrag.origYPct + dyPct));
+      setDragNote((prev) =>
+        prev && prev.id === activeId
+          ? { ...prev, curXPct: nextXPct, curYPct: nextYPct }
+          : prev
+      );
     };
-    const onUp = () => setDragNote(null);
+    const finishDrag = (commit: boolean) => {
+      const curDrag = dragNoteRef.current;
+      setDragNote(null);
+      if (
+        commit &&
+        curDrag &&
+        (Math.abs(curDrag.curXPct - curDrag.origXPct) > 0.05 ||
+          Math.abs(curDrag.curYPct - curDrag.origYPct) > 0.05)
+      ) {
+        pushHistory();
+        commitPage((cur) => ({
+          ...cur,
+          spatialNotes: cur.spatialNotes.map((n) =>
+            n.id === curDrag.id
+              ? {
+                  ...n,
+                  xPct: curDrag.curXPct,
+                  yPct: curDrag.curYPct,
+                  updatedAt: new Date().toISOString()
+                }
+              : n
+          )
+        }));
+      }
+    };
+    const onUp = () => finishDrag(true);
+    const onCancel = () => finishDrag(false);
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
     };
-  }, [dragNote, commitPage]);
+  }, [dragNote?.id, commitPage, pushHistory]);
 
-  const toLogicalPoint = (e: React.PointerEvent): InkStrokePoint | null => {
-    const rect = sheetRef.current?.getBoundingClientRect();
+  const toLogicalPointFromCoords = (
+    clientX: number,
+    clientY: number,
+    pressure: number,
+    pointerType: string
+  ): InkStrokePoint | null => {
+    const rect = canvasAreaRef.current?.getBoundingClientRect();
     if (!rect || rect.width === 0 || rect.height === 0) return null;
+    const resolvedPressure =
+      pointerType === "pen" && pressure > 0 ? pressure : 0.5;
     return {
-      x: ((e.clientX - rect.left) / rect.width) * LOGICAL_W,
-      y: ((e.clientY - rect.top) / rect.height) * LOGICAL_H,
-      pressure: e.pressure && e.pressure > 0 ? e.pressure : 0.5
+      x: ((clientX - rect.left) / rect.width) * LOGICAL_W,
+      y: ((clientY - rect.top) / rect.height) * LOGICAL_H,
+      pressure: resolvedPressure
     };
   };
 
-  const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    // Allow automatic stylus takeover even if currently in Type mode
-    if (toolRef.current === "type" && e.pointerType !== "pen") return;
-    if (palmRejection && e.pointerType === "touch") return;
-    if (e.button !== 0 && e.pointerType === "mouse") return;
+  const windowStrokeCleanupRef = useRef<(() => void) | null>(null);
 
-    if (toolRef.current === "type" && e.pointerType === "pen") {
-      setActiveTool("pen-text");
+  const detachWindowStrokeListeners = useCallback(() => {
+    windowStrokeCleanupRef.current?.();
+    windowStrokeCleanupRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    return () => detachWindowStrokeListeners();
+  }, [detachWindowStrokeListeners]);
+
+  const appendSamplesFromNativePointer = useCallback((ev: PointerEvent) => {
+    const current = activeStrokeRef.current;
+    if (!current) return;
+    if (
+      activePointerIdRef.current !== null &&
+      ev.pointerId !== activePointerIdRef.current
+    ) {
+      return;
     }
 
-    const pt = toLogicalPoint(e);
-    if (!pt) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    const withCoalesced = ev as PointerEvent & {
+      getCoalescedEvents?: () => PointerEvent[];
+    };
+    const coalesced =
+      typeof withCoalesced.getCoalescedEvents === "function"
+        ? withCoalesced.getCoalescedEvents()
+        : [];
+    const samples = coalesced.length > 0 ? coalesced : [ev];
 
+    const appended: InkStrokePoint[] = [];
+    for (const sample of samples) {
+      const pt = toLogicalPointFromCoords(
+        sample.clientX,
+        sample.clientY,
+        sample.pressure,
+        sample.pointerType || ev.pointerType
+      );
+      if (pt) appended.push(pt);
+    }
+    if (appended.length === 0) return;
+
+    const updated: InkStroke = {
+      ...current,
+      points: [...current.points, ...appended]
+    };
+    activeStrokeRef.current = updated;
+    setActiveStroke(updated);
+  }, []);
+
+  const releaseSvgPointer = useCallback(
+    (pointerId?: number) => {
+      detachWindowStrokeListeners();
+      const id = pointerId ?? activePointerIdRef.current;
+      activePointerIdRef.current = null;
+      if (id !== null) {
+        try {
+          svgRef.current?.releasePointerCapture(id);
+        } catch {
+          // ignore if not captured
+        }
+      }
+    },
+    [detachWindowStrokeListeners]
+  );
+
+  const finishStrokeById = useCallback(
+    (pointerId?: number) => {
+      if (
+        typeof pointerId === "number" &&
+        activePointerIdRef.current !== null &&
+        pointerId !== activePointerIdRef.current
+      ) {
+        return;
+      }
+      releaseSvgPointer(pointerId);
+      const finished = activeStrokeRef.current;
+      if (!finished) return;
+      activeStrokeRef.current = null;
+      setActiveStroke(null);
+
+      if (finished.points.length >= 1) {
+        const normalizedStroke: InkStroke = {
+          ...finished,
+          points: normalizeStrokePoints(finished.points)
+        };
+        pushHistory();
+        commitPage((cur) => ({
+          ...cur,
+          inkStrokes: [...cur.inkStrokes, normalizedStroke]
+        }));
+        if (toolRef.current === "pen-text") {
+          setPendingStrokeIds((prev) => [...prev, normalizedStroke.id]);
+        }
+      }
+    },
+    [commitPage, pushHistory, releaseSvgPointer]
+  );
+
+  // Discard cancelled palm/pinch/gesture strokes cleanly instead of committing stray marks
+  const cancelStrokeById = useCallback(
+    (pointerId?: number) => {
+      if (
+        typeof pointerId === "number" &&
+        activePointerIdRef.current !== null &&
+        pointerId !== activePointerIdRef.current
+      ) {
+        return;
+      }
+      releaseSvgPointer(pointerId);
+      activeStrokeRef.current = null;
+      setActiveStroke(null);
+    },
+    [releaseSvgPointer]
+  );
+
+  const beginStrokeFromPointer = (
+    clientX: number,
+    clientY: number,
+    pressure: number,
+    pointerId: number,
+    pointerType: string
+  ): boolean => {
+    const pt = toLogicalPointFromCoords(clientX, clientY, pressure, pointerType);
+    if (!pt) return false;
+    detachWindowStrokeListeners();
+    try {
+      svgRef.current?.setPointerCapture(pointerId);
+    } catch {
+      // Synchronous window listeners below guarantee full stroke tracking on Safari WebKit
+    }
+    activePointerIdRef.current = pointerId;
     const nextStroke: InkStroke = {
       id: `stroke-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       points: [pt],
       color: inkColor,
-      width: e.pointerType === "pen" ? 5.2 : 4.4,
+      width: pointerType === "pen" ? 5.2 : 4.4,
       mode: "ink",
       createdAt: new Date().toISOString()
     };
     activeStrokeRef.current = nextStroke;
     setActiveStroke(nextStroke);
-  };
 
-  const handleCanvasPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    const current = activeStrokeRef.current;
-    if (!current) return;
-    const pt = toLogicalPoint(e);
-    if (!pt) return;
-    const updated: InkStroke = {
-      ...current,
-      points: [...current.points, pt]
+    const onWinMove = (ev: PointerEvent) => appendSamplesFromNativePointer(ev);
+    const onWinUp = (ev: PointerEvent) => finishStrokeById(ev.pointerId);
+    const onWinCancel = (ev: PointerEvent) => cancelStrokeById(ev.pointerId);
+    window.addEventListener("pointermove", onWinMove);
+    window.addEventListener("pointerup", onWinUp);
+    window.addEventListener("pointercancel", onWinCancel);
+    windowStrokeCleanupRef.current = () => {
+      window.removeEventListener("pointermove", onWinMove);
+      window.removeEventListener("pointerup", onWinUp);
+      window.removeEventListener("pointercancel", onWinCancel);
     };
-    activeStrokeRef.current = updated;
-    setActiveStroke(updated);
+    return true;
   };
 
-  const finishStroke = () => {
-    const finished = activeStrokeRef.current;
-    if (!finished) return;
-    activeStrokeRef.current = null;
-    setActiveStroke(null);
-
-    if (finished.points.length >= 2) {
-      pushHistory();
-      commitPage({
-        ...pageRef.current,
-        inkStrokes: [...pageRef.current.inkStrokes, finished]
-      });
-      if (toolRef.current === "pen-text") {
-        setPendingStrokeIds((prev) => [...prev, finished.id]);
-      }
+  // Intercept Apple Pencil contact even when in Keyboard ("type") mode, blocking iPadOS Scribble takeover
+  const handleBodyPointerDownCapture = (
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    if (toolRef.current !== "type" || e.pointerType !== "pen") return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('[data-spatial-note="true"], button, a[href]')) {
+      return;
     }
+    e.preventDefault();
+    e.stopPropagation();
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (
+      activeEl &&
+      (activeEl.tagName === "TEXTAREA" || activeEl.tagName === "INPUT")
+    ) {
+      activeEl.blur();
+    }
+    setActiveTool("pen-text");
+    beginStrokeFromPointer(
+      e.clientX,
+      e.clientY,
+      e.pressure,
+      e.pointerId,
+      e.pointerType
+    );
+  };
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (toolRef.current === "type" && e.pointerType !== "pen") return;
+    if (palmRejectionRef.current && e.pointerType === "touch") return;
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+
+    e.preventDefault();
+    if (toolRef.current === "type" && e.pointerType === "pen") {
+      setActiveTool("pen-text");
+    }
+    beginStrokeFromPointer(
+      e.clientX,
+      e.clientY,
+      e.pressure,
+      e.pointerId,
+      e.pointerType
+    );
   };
 
   const visibleStrokes = useMemo(() => {
@@ -571,10 +921,10 @@ export function HybridJournalCanvas({
       source: "manual",
       createdAt: new Date().toISOString()
     };
-    onChangePage({
-      ...page,
-      quotes: [...page.quotes, q]
-    });
+    commitPage((cur) => ({
+      ...cur,
+      quotes: [...cur.quotes, q]
+    }));
     setNewQuoteText("");
     setNewQuoteLoc("");
     setShowQuoteInput(false);
@@ -730,12 +1080,12 @@ export function HybridJournalCanvas({
               onClick={() => {
                 pushHistory();
                 setPendingStrokeIds([]);
-                onChangePage({
-                  ...page,
-                  inkStrokes: page.inkStrokes.filter(
+                commitPage((cur) => ({
+                  ...cur,
+                  inkStrokes: cur.inkStrokes.filter(
                     (s) => s.mode === "converted"
                   )
-                });
+                }));
               }}
               className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--hairline)] bg-[var(--sheet)] text-[var(--muted)] hover:text-[var(--danger)] disabled:opacity-35 sm:h-8 sm:w-8"
               aria-label="Clear freehand ink"
@@ -751,7 +1101,9 @@ export function HybridJournalCanvas({
                 key={style}
                 type="button"
                 aria-pressed={page.paperStyle === style}
-                onClick={() => onChangePage({ ...page, paperStyle: style })}
+                onClick={() =>
+                  commitPage((cur) => ({ ...cur, paperStyle: style }))
+                }
                 className={`lbl h-8 rounded-full border px-2.5 text-[10.5px] capitalize ${
                   page.paperStyle === style
                     ? "border-transparent bg-[var(--ink)] text-[var(--sheet)]"
@@ -765,9 +1117,9 @@ export function HybridJournalCanvas({
         </div>
       </div>
 
-      {/* Floating zero-CLS status pill for pen-to-text conversion (never shifts notebook sheet Y coordinate) */}
+      {/* Floating zero-CLS status pill for pen-to-text conversion (pointer-events-none shell so bottom-of-screen Pencil strokes never get blocked) */}
       {(pendingStrokeIds.length > 0 || converting || ocrMessage) && (
-        <div className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-1/2 z-[75] flex max-w-[92vw] -translate-x-1/2 flex-wrap items-center justify-between gap-3 rounded-full border border-[var(--cobalt)]/30 bg-[var(--sheet)] px-5 py-2.5 text-xs shadow-lg">
+        <div className="pointer-events-none fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-1/2 z-[75] flex max-w-[92vw] -translate-x-1/2 flex-wrap items-center justify-between gap-3 rounded-full border border-[var(--cobalt)]/30 bg-[var(--sheet)]/95 px-5 py-2.5 text-xs shadow-lg backdrop-blur-sm">
           <span className="text-[var(--ink)]">
             {converting
               ? "Reading your handwriting via 9router vision..."
@@ -776,7 +1128,7 @@ export function HybridJournalCanvas({
                 : ocrMessage}
           </span>
           {pendingStrokeIds.length > 0 && !converting && (
-            <div className="flex items-center gap-2">
+            <div className="pointer-events-auto flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => void convertPendingStrokes(pendingStrokeIds)}
@@ -798,7 +1150,7 @@ export function HybridJournalCanvas({
             <button
               type="button"
               onClick={() => setOcrMessage(null)}
-              className="lbl text-[10px] text-[var(--muted)] hover:text-[var(--ink)]"
+              className="pointer-events-auto lbl text-[10px] text-[var(--muted)] hover:text-[var(--ink)]"
               aria-label="Dismiss handwriting status"
             >
               DISMISS
@@ -809,15 +1161,16 @@ export function HybridJournalCanvas({
 
       {/* Dual-Layer Hybrid Notebook Sheet */}
       <div
-        ref={sheetRef}
-        className={`relative min-h-[680px] w-full overflow-hidden rounded-2xl border border-[var(--hairline)] shadow-sm ${paperClass}`}
+        className={`flex min-h-[680px] w-full flex-col overflow-hidden rounded-2xl border border-[var(--hairline)] bg-[var(--sheet)] shadow-sm`}
         data-testid="hybrid-journal-sheet"
       >
-        {/* Entry Header (Date, Title, Mood) */}
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--hairline)] px-6 py-4 sm:px-9">
+        {/* Entry Header (kept outside drawing SVG so Title/Date/Mood stay interactive in Pen mode) */}
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--hairline)] bg-[var(--sheet)] px-6 py-4 sm:px-9">
           <input
             value={page.title}
-            onChange={(e) => onChangePage({ ...page, title: e.target.value })}
+            onChange={(e) =>
+              commitPage((cur) => ({ ...cur, title: e.target.value }))
+            }
             placeholder="Entry title..."
             className="serif min-w-[200px] flex-1 bg-transparent text-2xl font-normal tracking-[-0.02em] text-[var(--ink)] outline-none placeholder:text-[var(--muted)]"
           />
@@ -826,14 +1179,17 @@ export function HybridJournalCanvas({
               type="date"
               value={page.entryDate}
               onChange={(e) =>
-                onChangePage({ ...page, entryDate: e.target.value })
+                commitPage((cur) => ({ ...cur, entryDate: e.target.value }))
               }
               className="mono border border-[var(--hairline)] bg-transparent px-2 py-1 text-[11px] text-[var(--muted)]"
             />
             <input
               value={page.mood || ""}
               onChange={(e) =>
-                onChangePage({ ...page, mood: e.target.value || undefined })
+                commitPage((cur) => ({
+                  ...cur,
+                  mood: e.target.value || undefined
+                }))
               }
               placeholder="Mood"
               className="lbl w-24 border border-[var(--hairline)] bg-transparent px-2 py-1.5 text-center text-[10px] text-[var(--ink)] placeholder:text-[var(--muted)]"
@@ -841,195 +1197,227 @@ export function HybridJournalCanvas({
           </div>
         </div>
 
-        {/* Layer 1: Keyboard Auto-Flow Editorial Text Area */}
-        <div className="relative z-10 px-6 py-6 sm:px-9">
-          <textarea
-            value={page.bodyText}
-            onChange={(e) =>
-              onChangePage({ ...page, bodyText: e.target.value })
-            }
-            placeholder={
-              tool === "type"
-                ? "Write your thoughts cleanly here... or switch to Pen to Text (or touch with Apple Pencil) to write anywhere on the page."
-                : "Pen layer is active. Switch back to Keyboard anytime to type here."
-            }
-            rows={18}
-            className={`serif min-h-[540px] w-full resize-none bg-transparent text-[18px] leading-[32px] text-[var(--ink)] outline-none placeholder:text-[var(--muted)]/60 ${
-              tool === "type" ? "pointer-events-auto" : "pointer-events-none"
-            }`}
-          />
-        </div>
-
-        {/* Layer 2: Vector Ink Stroke Canvas (Stylus Pressure-Sensitive) */}
-        <svg
-          viewBox={`0 0 ${LOGICAL_W} ${LOGICAL_H}`}
-          preserveAspectRatio="none"
-          onPointerDown={handleCanvasPointerDown}
-          onPointerMove={handleCanvasPointerMove}
-          onPointerUp={finishStroke}
-          onPointerCancel={finishStroke}
-          className={`absolute inset-0 z-20 h-full w-full ${
-            tool === "type"
-              ? "pointer-events-none"
-              : palmRejection
-                ? "pointer-events-auto cursor-crosshair touch-pan-y"
-                : "pointer-events-auto cursor-crosshair touch-none"
-          }`}
-          aria-label="Freehand pen drawing layer"
+        {/* Dedicated Notebook Drawing & Writing Surface */}
+        <div
+          ref={canvasAreaRef}
+          data-testid="hybrid-journal-canvas-area"
+          onPointerDownCapture={handleBodyPointerDownCapture}
+          className={`relative min-h-[612px] w-full flex-1 pb-14 ${paperClass}`}
         >
-          {visibleStrokes.map((stroke) => (
-            <path
-              key={stroke.id}
-              d={strokeToPath(stroke.points, stroke.width)}
-              fill={stroke.color}
-              opacity={stroke.mode === "converted" ? 0.35 : 0.92}
+          {/* Layer 1: Keyboard Auto-Flow Editorial Text Area */}
+          <div className="relative z-10 px-6 pt-6 pb-8 sm:px-9">
+            <textarea
+              ref={bodyTextareaRef}
+              value={page.bodyText}
+              onChange={(e) =>
+                commitPage((cur) => ({ ...cur, bodyText: e.target.value }))
+              }
+              placeholder={
+                tool === "type"
+                  ? "Write your thoughts cleanly here... or switch to Pen to Text (or touch with Apple Pencil) to write anywhere on the page."
+                  : "Pen layer is active. Switch back to Keyboard anytime to type here."
+              }
+              rows={18}
+              className={`serif min-h-[540px] w-full resize-none overflow-hidden bg-transparent text-[18px] leading-[32px] text-[var(--ink)] outline-none placeholder:text-[var(--muted)]/60 ${
+                tool === "type" ? "pointer-events-auto" : "pointer-events-none"
+              }`}
             />
-          ))}
-          {activeStroke && (
-            <path
-              d={strokeToPath(activeStroke.points, activeStroke.width)}
-              fill={activeStroke.color}
-              opacity={0.95}
-            />
-          )}
-        </svg>
+          </div>
 
-        {/* Layer 3: Positioned Pen-Converted Spatial Notes */}
-        <div className="pointer-events-none absolute inset-0 z-30">
-          {page.spatialNotes.map((note) => {
-            const isEditing = editingNoteId === note.id;
-            return (
-              <div
-                key={note.id}
-                style={{
-                  left: `clamp(2%, ${note.xPct}%, calc(100% - 148px))`,
-                  top: `${note.yPct}%`,
-                  width: `${note.widthPct}%`,
-                  borderColor: note.color
-                }}
-                className="pointer-events-auto group absolute min-w-[140px] max-w-[92%] border-l-2 bg-[var(--surface)]/88 px-2.5 py-1.5 backdrop-blur-[1px]"
-              >
-                {/* Compact note controls */}
-                <div className="mb-1 flex items-center justify-between gap-1 opacity-85 transition-opacity group-hover:opacity-100">
-                  <button
-                    type="button"
-                    aria-label="Move handwritten note"
-                    title="Drag to reposition"
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      setDragNote({
-                        id: note.id,
-                        startClientX: e.clientX,
-                        startClientY: e.clientY,
-                        origXPct: note.xPct,
-                        origYPct: note.yPct
-                      });
-                    }}
-                    className="-m-1 cursor-grab touch-none p-1.5 text-[var(--muted)] hover:text-[var(--ink)]"
-                  >
-                    <DotsSixVertical size={13} />
-                  </button>
-                  <div className="flex items-center gap-1">
-                    {note.sourceStrokeIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onChangePage({
-                            ...page,
-                            spatialNotes: page.spatialNotes.map((n) =>
-                              n.id === note.id
-                                ? { ...n, showOriginalInk: !n.showOriginalInk }
-                                : n
-                            )
-                          });
-                        }}
-                        className="text-[var(--muted)] hover:text-[var(--cobalt)]"
-                        title={
-                          note.showOriginalInk
-                            ? "Hide original ink"
-                            : "Show original handwriting ink"
-                        }
-                        aria-label="Toggle original handwriting ink"
-                      >
-                        {note.showOriginalInk ? (
-                          <EyeSlash size={12} />
-                        ) : (
-                          <Eye size={12} />
-                        )}
-                      </button>
-                    )}
+          {/* Layer 2: Vector Ink Stroke Canvas (Stylus Pressure-Sensitive, Undistorted Pixel Space) */}
+          <svg
+            ref={svgRef}
+            data-testid="hybrid-journal-ink-svg"
+            viewBox={`0 0 ${canvasSize.w} ${canvasSize.h}`}
+            onPointerDown={handleCanvasPointerDown}
+            className={`absolute inset-0 z-20 h-full w-full select-none [-webkit-touch-callout:none] ${
+              tool === "type"
+                ? "pointer-events-none"
+                : palmRejection
+                  ? "pointer-events-auto cursor-crosshair touch-pan-y"
+                  : "pointer-events-auto cursor-crosshair touch-none"
+            }`}
+            aria-label="Freehand pen drawing layer"
+          >
+            {visibleStrokes.map((stroke) => (
+              <path
+                key={stroke.id}
+                pointerEvents="none"
+                d={strokeToPixelPath(stroke, canvasSize.w, canvasSize.h, true)}
+                fill={stroke.color}
+                opacity={stroke.mode === "converted" ? 0.35 : 0.92}
+              />
+            ))}
+            {activeStroke && (
+              <path
+                pointerEvents="none"
+                d={strokeToPixelPath(
+                  activeStroke,
+                  canvasSize.w,
+                  canvasSize.h,
+                  false
+                )}
+                fill={activeStroke.color}
+                opacity={0.95}
+              />
+            )}
+          </svg>
+
+          {/* Layer 3: Positioned Pen-Converted Spatial Notes */}
+          <div className="pointer-events-none absolute inset-0 z-30">
+            {page.spatialNotes.map((note) => {
+              const isEditing = editingNoteId === note.id;
+              const isDraggingThis = dragNote?.id === note.id;
+              const dispXPct = isDraggingThis ? dragNote.curXPct : note.xPct;
+              const dispYPct = isDraggingThis ? dragNote.curYPct : note.yPct;
+              const isEmptyNote = note.text.trim().length === 0;
+              return (
+                <div
+                  key={note.id}
+                  data-spatial-note="true"
+                  style={{
+                    left: `clamp(2%, ${dispXPct}%, min(calc(98% - ${note.widthPct}%), calc(100% - 148px)))`,
+                    top: `${dispYPct}%`,
+                    width: `${note.widthPct}%`,
+                    borderColor: note.color
+                  }}
+                  className="pointer-events-auto group absolute min-w-[140px] max-w-[92%] border-l-2 bg-[var(--surface)]/92 px-2.5 py-1.5 shadow-xs backdrop-blur-[1px]"
+                >
+                  {/* Compact note controls */}
+                  <div className="mb-1 flex items-center justify-between gap-1 opacity-85 transition-opacity group-hover:opacity-100">
                     <button
                       type="button"
-                      onClick={() => {
-                        pushHistory();
-                        onChangePage({
-                          ...page,
-                          spatialNotes: page.spatialNotes.filter(
-                            (n) => n.id !== note.id
-                          ),
-                          inkStrokes: page.inkStrokes.filter(
-                            (s) => s.linkedNoteId !== note.id
-                          )
+                      aria-label="Move handwritten note"
+                      title="Drag to reposition"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setDragNote({
+                          id: note.id,
+                          startClientX: e.clientX,
+                          startClientY: e.clientY,
+                          origXPct: note.xPct,
+                          origYPct: note.yPct,
+                          curXPct: note.xPct,
+                          curYPct: note.yPct
                         });
                       }}
-                      className="text-[var(--muted)] hover:text-[var(--danger)]"
-                      aria-label="Delete margin note"
-                      title="Delete note"
+                      className="-m-1 cursor-grab touch-none p-1.5 text-[var(--muted)] hover:text-[var(--ink)]"
                     >
-                      <Trash size={12} />
+                      <DotsSixVertical size={13} />
                     </button>
+                    <div className="flex items-center gap-1">
+                      {note.sourceStrokeIds.length > 0 && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            commitPage((cur) => ({
+                              ...cur,
+                              spatialNotes: cur.spatialNotes.map((n) =>
+                                n.id === note.id
+                                  ? {
+                                      ...n,
+                                      showOriginalInk: !n.showOriginalInk
+                                    }
+                                  : n
+                              )
+                            }));
+                          }}
+                          className="p-0.5 text-[var(--muted)] hover:text-[var(--cobalt)]"
+                          title={
+                            note.showOriginalInk
+                              ? "Hide original ink"
+                              : "Show original handwriting ink"
+                          }
+                          aria-label="Toggle original handwriting ink"
+                        >
+                          {note.showOriginalInk ? (
+                            <EyeSlash size={12} />
+                          ) : (
+                            <Eye size={12} />
+                          )}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          pushHistory();
+                          if (editingNoteId === note.id) setEditingNoteId(null);
+                          commitPage((cur) => ({
+                            ...cur,
+                            spatialNotes: cur.spatialNotes.filter(
+                              (n) => n.id !== note.id
+                            ),
+                            inkStrokes: cur.inkStrokes.filter(
+                              (s) => s.linkedNoteId !== note.id
+                            )
+                          }));
+                        }}
+                        className="p-0.5 text-[var(--muted)] hover:text-[var(--danger)]"
+                        aria-label="Delete margin note"
+                        title="Delete note"
+                      >
+                        <Trash size={12} />
+                      </button>
+                    </div>
                   </div>
+
+                  {isEditing ? (
+                    <textarea
+                      autoFocus
+                      rows={3}
+                      value={note.text}
+                      placeholder="Type handwritten note..."
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        commitPage((cur) => ({
+                          ...cur,
+                          spatialNotes: cur.spatialNotes.map((n) =>
+                            n.id === note.id
+                              ? {
+                                  ...n,
+                                  text: val,
+                                  updatedAt: new Date().toISOString()
+                                }
+                              : n
+                          )
+                        }));
+                      }}
+                      onBlur={() => setEditingNoteId(null)}
+                      style={{ color: note.color }}
+                      className="serif w-full resize-none bg-transparent text-base italic leading-snug outline-none placeholder:text-[var(--muted)]/65"
+                    />
+                  ) : (
+                    <p
+                      onClick={() => setEditingNoteId(note.id)}
+                      style={{ color: note.color }}
+                      title="Tap to edit OCR text"
+                      className={`serif cursor-text whitespace-pre-wrap text-[15px] italic leading-snug ${
+                        isEmptyNote ? "opacity-65" : ""
+                      }`}
+                    >
+                      {isEmptyNote ? EMPTY_NOTE_PLACEHOLDER : note.text}
+                    </p>
+                  )}
                 </div>
+              );
+            })}
+          </div>
 
-                {isEditing ? (
-                  <textarea
-                    autoFocus
-                    rows={3}
-                    value={note.text}
-                    onChange={(e) => {
-                      onChangePage({
-                        ...page,
-                        spatialNotes: page.spatialNotes.map((n) =>
-                          n.id === note.id
-                            ? {
-                                ...n,
-                                text: e.target.value,
-                                updatedAt: new Date().toISOString()
-                              }
-                            : n
-                        )
-                      });
-                    }}
-                    onBlur={() => setEditingNoteId(null)}
-                    style={{ color: note.color }}
-                    className="serif w-full resize-none bg-transparent text-[15px] italic leading-snug outline-none"
-                  />
-                ) : (
-                  <p
-                    onClick={() => setEditingNoteId(note.id)}
-                    style={{ color: note.color }}
-                    title="Tap to edit OCR text"
-                    className="serif cursor-text whitespace-pre-wrap text-[15px] italic leading-snug"
-                  >
-                    {note.text}
-                  </p>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Quiet corner helper when in pen mode */}
-        <div className="pointer-events-none absolute right-4 bottom-3 z-10 flex items-center gap-2 text-[10px] text-[var(--muted)]">
-          <span className="lbl">
-            {tool === "type"
-              ? "KEYBOARD AUTO-FLOW"
-              : tool === "pen-text"
-                ? aiConfigured
-                  ? "PEN TO TEXT · 9ROUTER READY"
-                  : "PEN TO TEXT · LOCAL PIN MODE"
-                : "FREEHAND INK DOODLE"}
-          </span>
+          {/* Quiet corner helper when in pen mode */}
+          <div className="pointer-events-none absolute right-4 bottom-3 z-10 flex items-center gap-2 text-[10px] text-[var(--muted)]">
+            <span className="lbl">
+              {tool === "type"
+                ? "KEYBOARD AUTO-FLOW"
+                : tool === "pen-text"
+                  ? aiConfigured
+                    ? "PEN TO TEXT · 9ROUTER READY"
+                    : "PEN TO TEXT · LOCAL PIN MODE"
+                  : "FREEHAND INK DOODLE"}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -1061,14 +1449,14 @@ export function HybridJournalCanvas({
               value={newQuoteText}
               onChange={(e) => setNewQuoteText(e.target.value)}
               placeholder="Paste a favorite passage or Kindle line..."
-              className="serif w-full border border-[var(--hairline)] bg-[var(--sheet)] p-2.5 text-sm italic"
+              className="serif w-full border border-[var(--hairline)] bg-[var(--sheet)] p-2.5 text-base italic sm:text-sm"
             />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <input
                 value={newQuoteLoc}
                 onChange={(e) => setNewQuoteLoc(e.target.value)}
                 placeholder="Page 84 or Kindle Loc. 1420"
-                className="mono h-9 min-w-0 flex-1 border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 text-xs sm:h-8 sm:w-56 sm:flex-none"
+                className="mono h-9 min-w-0 flex-1 border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 text-base sm:h-8 sm:w-56 sm:flex-none sm:text-xs"
               />
               <div className="flex gap-2">
                 <button
@@ -1118,10 +1506,10 @@ export function HybridJournalCanvas({
                   <button
                     type="button"
                     onClick={() =>
-                      commitPage({
-                        ...page,
-                        quotes: page.quotes.filter((item) => item.id !== q.id)
-                      })
+                      commitPage((cur) => ({
+                        ...cur,
+                        quotes: cur.quotes.filter((item) => item.id !== q.id)
+                      }))
                     }
                     className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--muted)] opacity-80 transition-opacity hover:text-[var(--danger)] sm:opacity-0 sm:group-hover:opacity-100"
                     aria-label="Delete quote"
