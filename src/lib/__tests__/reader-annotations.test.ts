@@ -41,6 +41,8 @@ describe("normalizePdfClientRects", () => {
 
 describe("reader annotations API routes", () => {
   afterEach(() => {
+    vi.doUnmock("@/lib/auth");
+    vi.doUnmock("@/lib/storage");
     vi.resetModules();
     vi.restoreAllMocks();
   });
@@ -127,6 +129,21 @@ describe("reader annotations API routes", () => {
       addNoteText: "Second thought"
     });
 
+    const editNoteRes = await PATCH(
+      new Request("http://localhost/api/books/book-1/annotations/ann-1", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          updateNote: { id: "note-1", text: "Edited thought" }
+        })
+      }),
+      { params: Promise.resolve({ id: "book-1", annotationId: "ann-1" }) }
+    );
+    expect(editNoteRes.status).toBe(200);
+    expect(updateMock).toHaveBeenCalledWith("book-1", "ann-1", {
+      updateNote: { id: "note-1", text: "Edited thought" }
+    });
+
     const delNoteRes = await PATCH(
       new Request("http://localhost/api/books/book-1/annotations/ann-1", {
         method: "PATCH",
@@ -147,6 +164,165 @@ describe("reader annotations API routes", () => {
       { params: Promise.resolve({ id: "book-1", annotationId: "ann-1" }) }
     );
     expect(delRes.status).toBe(200);
+  });
+});
+
+describe("storage readerAnnotations lifecycle & backup restore", () => {
+  afterEach(() => {
+    vi.doUnmock("node:fs/promises");
+    vi.resetModules();
+    vi.restoreAllMocks();
+  });
+
+  it("persists multi-notes, preserves notes on re-highlight, keeps highlight on last-note delete, and restores style/notes", async () => {
+    const now = "2026-11-30T00:00:00Z";
+    const memFiles = new Map<string, string>();
+    const initialStore = {
+      books: [
+        {
+          id: "book-test-1",
+          title: "Quiet Paper",
+          authors: ["Mila"],
+          synopsis: "",
+          categories: [],
+          spineColor: "#263B59",
+          spineTextColor: "#F4F2ED",
+          status: "reading",
+          format: "kindle",
+          isFavorite: false,
+          isPersonalJournal: false,
+          progressMode: "percent",
+          currentPage: 0,
+          percentComplete: 10,
+          source: "manual",
+          createdAt: now,
+          updatedAt: now
+        }
+      ],
+      collections: [],
+      journalPages: [],
+      readingSessions: [],
+      readerAnnotations: [],
+      settings: {
+        id: "default",
+        yearlyGoal: 24,
+        birthdayLetterSeen: true,
+        theme: "paper",
+        updatedAt: now
+      }
+    };
+    let latestContent = JSON.stringify(initialStore);
+
+    vi.doMock("node:fs/promises", () => ({
+      default: {
+        mkdir: vi.fn().mockResolvedValue(undefined),
+        readFile: vi.fn().mockImplementation(async () => latestContent),
+        writeFile: vi.fn().mockImplementation(async (p: string, data: string) => {
+          memFiles.set(p, data);
+        }),
+        rename: vi.fn().mockImplementation(async (from: string) => {
+          latestContent = memFiles.get(from) ?? latestContent;
+        }),
+        unlink: vi.fn().mockResolvedValue(undefined)
+      }
+    }));
+
+    const storage = await import("@/lib/storage");
+    const created = await storage.upsertReaderAnnotation({
+      bookId: "book-test-1",
+      format: "epub",
+      color: "sage",
+      style: "underline",
+      text: "Warm lantern",
+      note: "First thought",
+      cfiRange: "epubcfi(/6/4!/4/2,/1:0,/1:12)"
+    });
+    expect(created).not.toBeNull();
+    expect(created?.style).toBe("underline");
+    expect(created?.notes).toHaveLength(1);
+
+    // Re-highlighting the same range without overwriting notes preserves existing notes
+    const recolored = await storage.upsertReaderAnnotation({
+      bookId: "book-test-1",
+      format: "epub",
+      color: "rose",
+      text: "Warm lantern",
+      cfiRange: "epubcfi(/6/4!/4/2,/1:0,/1:12)"
+    });
+    expect(recolored?.color).toBe("rose");
+    expect(recolored?.style).toBe("underline");
+    expect(recolored?.notes).toHaveLength(1);
+
+    // Add 2nd note, edit 1st note, delete 2nd note, delete 1st (last) note -> highlight stays intact
+    const withTwo = await storage.updateReaderAnnotation(
+      "book-test-1",
+      created!.id,
+      { addNoteText: "Second thought" }
+    );
+    expect(withTwo?.notes).toHaveLength(2);
+    const n1 = withTwo!.notes![0];
+    const n2 = withTwo!.notes![1];
+
+    const edited = await storage.updateReaderAnnotation(
+      "book-test-1",
+      created!.id,
+      { updateNote: { id: n1.id, text: "First thought refined" } }
+    );
+    expect(edited?.notes?.[0].text).toBe("First thought refined");
+    expect(edited?.notes?.[1].text).toBe("Second thought");
+
+    const afterDel2 = await storage.updateReaderAnnotation(
+      "book-test-1",
+      created!.id,
+      { deleteNoteId: n2.id }
+    );
+    expect(afterDel2?.notes).toHaveLength(1);
+
+    const afterDelLast = await storage.updateReaderAnnotation(
+      "book-test-1",
+      created!.id,
+      { deleteNoteId: n1.id }
+    );
+    expect(afterDelLast).not.toBeNull();
+    expect(afterDelLast?.notes).toEqual([]);
+    expect(afterDelLast?.note).toBeUndefined();
+
+    // Backup restore preserves style and multi-notes idempotently
+    await storage.restoreLibraryBackup({
+      version: 2,
+      exportedAt: now,
+      books: [],
+      collections: [],
+      journalPages: [],
+      readingSessions: [],
+      readerAnnotations: [
+        {
+          id: "ann-restored-1",
+          bookId: "book-test-1",
+          format: "pdf",
+          color: "cobalt",
+          style: "underline",
+          text: "Restored line",
+          notes: [
+            { id: "rn-1", text: "Note A", createdAt: now, updatedAt: now },
+            { id: "rn-2", text: "Note B", createdAt: now, updatedAt: now }
+          ],
+          pageNumber: 2,
+          createdAt: now,
+          updatedAt: now
+        }
+      ],
+      settings: initialStore.settings as unknown as import("@/types/library").LibrarySettings
+    });
+
+    const parsed = JSON.parse(latestContent) as {
+      readerAnnotations: ReaderAnnotation[];
+    };
+    const restored = parsed.readerAnnotations.find(
+      (a) => a.id === "ann-restored-1"
+    );
+    expect(restored?.style).toBe("underline");
+    expect(restored?.notes?.map((n) => n.text)).toEqual(["Note A", "Note B"]);
   });
 });
 

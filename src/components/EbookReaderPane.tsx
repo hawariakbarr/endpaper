@@ -41,7 +41,8 @@ import { deleteCachedEbook, loadEbookWithCache } from "@/lib/ebook-cache";
 import { sanitizeEpubBuffer } from "@/lib/epub-sanitize";
 import {
   getAnnotationNotes,
-  getAnnotationStyleKind
+  getAnnotationStyleKind,
+  groupAnnotationsByLocation
 } from "@/lib/reader-annotations";
 import {
   PDF_ZOOM_DEFAULT,
@@ -474,6 +475,7 @@ export function EbookReaderPane({
   const [highlightFilterColor, setHighlightFilterColor] = useState<
     AnnotationColor | "all"
   >("all");
+  const [highlightNotesOnly, setHighlightNotesOnly] = useState(false);
   const [drawerShowNotes, setDrawerShowNotes] = useState(true);
   const [quoteToast, setQuoteToast] = useState<string | null>(null);
   const [autoTimerEnabled, setAutoTimerEnabled] = useState(false);
@@ -551,6 +553,8 @@ export function EbookReaderPane({
   annotationsRef.current = annotations;
   const activeAnnotationRef = useRef(activeAnnotation);
   activeAnnotationRef.current = activeAnnotation;
+  const savingAnnotationRef = useRef(savingAnnotation);
+  savingAnnotationRef.current = savingAnnotation;
   const selectedPassageRef = useRef(selectedPassage);
   selectedPassageRef.current = selectedPassage;
   const lastHighlightClickAtRef = useRef<number>(0);
@@ -570,6 +574,7 @@ export function EbookReaderPane({
   const appliedTypographySigRef = useRef<string>("");
   const dispatchKindleTapRef = useRef<(viewportX: number) => void>(() => {});
   const readerKeyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  const recomputeEpubNoteBadgesRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     lastSyncedBookmarkRef.current = book.ebookBookmark;
@@ -767,6 +772,7 @@ export function EbookReaderPane({
         lastH = nextH;
         try {
           epubRenditionRef.current?.resize?.(nextW, nextH);
+          requestAnimationFrame(() => recomputeEpubNoteBadgesRef.current());
         } catch {
           // ignore if rendition is mid-destroy
         }
@@ -1391,6 +1397,7 @@ export function EbookReaderPane({
     });
     setEpubNoteBadges(next);
   }, [book.ebookFormat]);
+  recomputeEpubNoteBadgesRef.current = recomputeEpubNoteBadges;
 
   // Sync persistent EPUB highlights & underlines onto epub.js rendition (respecting showAnnotations & light/dark theme)
   useEffect(() => {
@@ -1457,8 +1464,6 @@ export function EbookReaderPane({
             // marks-pane passes className directly to classList.add() — MUST be a single token with no spaces
             hasNote ? "endpaper-ul-noted" : "endpaper-ul",
             {
-              stroke: palette.border,
-              "stroke-opacity": "0.92",
               "mix-blend-mode": palette.mixBlendMode
             }
           );
@@ -1589,6 +1594,12 @@ export function EbookReaderPane({
     if (book.ebookFormat !== "pdf") return;
     let selTimer: number | null = null;
     const capturePdfSelection = () => {
+      if (
+        savingAnnotationRef.current ||
+        activeAnnotationRef.current?.composerMode
+      ) {
+        return;
+      }
       const sel = window.getSelection();
       const layer = pdfTextLayerRef.current;
       const fallback = pdfTextContainerRef.current;
@@ -2106,6 +2117,9 @@ export function EbookReaderPane({
   ) => {
     if (!selectedPassage || !onUpsertAnnotation || !book.ebookFormat) return;
     const style = styleOverride ?? readerPrefs.defaultAnnotationStyle;
+    const passage = selectedPassage;
+    clearReaderSelection();
+    savingAnnotationRef.current = true;
     setSavingAnnotation(true);
     try {
       updatePrefs({
@@ -2117,21 +2131,18 @@ export function EbookReaderPane({
         format: book.ebookFormat,
         color,
         style,
-        text: selectedPassage.text,
-        location: selectedPassage.location,
-        ...(selectedPassage.cfiRange
-          ? { cfiRange: selectedPassage.cfiRange }
-          : {}),
+        text: passage.text,
+        location: passage.location,
+        ...(passage.cfiRange ? { cfiRange: passage.cfiRange } : {}),
         ...(book.ebookFormat === "pdf"
           ? {
-              pageNumber: selectedPassage.pageNumber ?? pdfPage,
-              rects: selectedPassage.rects
+              pageNumber: passage.pageNumber ?? pdfPage,
+              rects: passage.rects
             }
           : {})
       });
       setSelectedPassage(null);
       setPendingNoteDraft(false);
-      clearReaderSelection();
       if (openNoteEditor) {
         setAnnotationNoteInput("");
         setActiveAnnotation({ annotation: saved, composerMode: "add" });
@@ -2143,6 +2154,7 @@ export function EbookReaderPane({
     } catch {
       showToast("Could not save highlight.");
     } finally {
+      savingAnnotationRef.current = false;
       setSavingAnnotation(false);
     }
   };
@@ -3194,21 +3206,39 @@ export function EbookReaderPane({
                         <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setHighlightFilterColor("all")}
+                            onClick={() => {
+                              setHighlightFilterColor("all");
+                              setHighlightNotesOnly(false);
+                            }}
                             className={`lbl h-7 rounded-full border px-2.5 text-[10px] ${
-                              highlightFilterColor === "all"
+                              highlightFilterColor === "all" && !highlightNotesOnly
                                 ? "border-transparent bg-[var(--ink)] text-[var(--sheet)]"
                                 : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)]"
                             }`}
                           >
                             All
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => setHighlightNotesOnly((v) => !v)}
+                            className={`lbl h-7 rounded-full border px-2.5 text-[10px] ${
+                              highlightNotesOnly
+                                ? "border-transparent bg-[var(--ink)] text-[var(--sheet)]"
+                                : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)]"
+                            }`}
+                          >
+                            With Notes
+                          </button>
                           {ANNOTATION_PALETTE.map((c) => (
                             <button
                               key={c.id}
                               type="button"
                               aria-label={`Filter ${c.label}`}
-                              onClick={() => setHighlightFilterColor(c.id)}
+                              onClick={() =>
+                                setHighlightFilterColor((prev) =>
+                                  prev === c.id ? "all" : c.id
+                                )
+                              }
                               className={`flex h-7 w-7 items-center justify-center rounded-full border ${
                                 highlightFilterColor === c.id
                                   ? "border-[var(--ink)] ring-1 ring-[var(--ink)]"
@@ -3228,111 +3258,147 @@ export function EbookReaderPane({
                         <p className="py-6 text-center text-xs text-[var(--muted)]">
                           No highlights yet. Select any passage in the book to highlight in color or add a hidden reading note.
                         </p>
-                      ) : (
-                        <ul className="space-y-2">
-                          {annotations
-                            .filter(
-                              (a) =>
-                                highlightFilterColor === "all" ||
-                                a.color === highlightFilterColor
-                            )
-                            .map((ann) => {
-                              const pal = getAnnotationStyle(ann.color, readerTheme);
-                              const styleKind = getAnnotationStyleKind(ann);
-                              const annNotes = getAnnotationNotes(ann);
-                              return (
-                                <li
-                                  key={ann.id}
-                                  className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3"
-                                  style={{ borderLeft: `3px solid ${pal.swatch}` }}
-                                >
-                                  <p className="serif text-sm leading-relaxed text-[var(--ink)]">
-                                    &ldquo;{ann.text}&rdquo;
-                                  </p>
-                                  {drawerShowNotes && annNotes.length > 0 && (
-                                    <ul className="mt-2 space-y-1.5">
-                                      {annNotes.map((n) => (
-                                        <li
-                                          key={n.id}
-                                          className="rounded-lg border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 py-2 text-xs leading-relaxed text-[var(--ink)]"
-                                        >
-                                          {n.text}
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  )}
-                                  <div className="mt-2 flex items-center justify-between gap-2">
-                                    <span className="mono truncate text-[10px] text-[var(--muted)]">
-                                      {ann.location ||
-                                        (ann.pageNumber
-                                          ? `Page ${ann.pageNumber}`
-                                          : "Highlight")}
-                                      {styleKind === "underline"
-                                        ? " · Underline"
-                                        : ""}
-                                      {annNotes.length > 0
-                                        ? ` · ${annNotes.length} ${annNotes.length === 1 ? "note" : "notes"}`
-                                        : ""}
-                                    </span>
-                                    <div className="flex shrink-0 items-center gap-1.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (!readerPrefs.showAnnotations) {
-                                            updatePrefs({ showAnnotations: true });
-                                          }
-                                          handleJumpToLocation({
-                                            cfi: ann.cfiRange,
-                                            pageNumber: ann.pageNumber
-                                          });
-                                          setAnnotationNoteInput("");
-                                          setActiveAnnotation({
-                                            annotation: ann,
-                                            composerMode: null
-                                          });
+                      ) : (() => {
+                        const drawerFiltered = annotations.filter((a) => {
+                          if (
+                            highlightFilterColor !== "all" &&
+                            a.color !== highlightFilterColor
+                          ) {
+                            return false;
+                          }
+                          if (
+                            highlightNotesOnly &&
+                            getAnnotationNotes(a).length === 0
+                          ) {
+                            return false;
+                          }
+                          return true;
+                        });
+                        const drawerGroups =
+                          groupAnnotationsByLocation(drawerFiltered);
+                        if (drawerGroups.length === 0) {
+                          return (
+                            <p className="py-6 text-center text-xs text-[var(--muted)]">
+                              No highlights match the current filter.
+                            </p>
+                          );
+                        }
+                        return (
+                          <div className="space-y-4">
+                            {drawerGroups.map((group) => (
+                              <div key={group.key}>
+                                <p className="lbl mb-1.5 text-[9.5px] text-[var(--muted)]">
+                                  {group.label}
+                                </p>
+                                <ul className="space-y-2">
+                                  {group.items.map((ann) => {
+                                    const pal = getAnnotationStyle(
+                                      ann.color,
+                                      readerTheme
+                                    );
+                                    const styleKind = getAnnotationStyleKind(ann);
+                                    const annNotes = getAnnotationNotes(ann);
+                                    return (
+                                      <li
+                                        key={ann.id}
+                                        className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3"
+                                        style={{
+                                          borderLeft: `3px solid ${pal.swatch}`
                                         }}
-                                        className="lbl rounded-full bg-[var(--cobalt-soft)] px-2.5 py-0.5 text-[10px] text-[var(--cobalt)] hover:bg-[var(--cobalt)] hover:text-white"
                                       >
-                                        Jump
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handlePromoteAnnotationToQuote(ann)
-                                        }
-                                        className="lbl rounded-full border border-[var(--hairline)] px-2 py-0.5 text-[10px] text-[var(--ink)] hover:border-[var(--cobalt)]"
-                                        title="Save to Mila's Quotes"
-                                      >
-                                        Quote
-                                      </button>
-                                      {onDeleteAnnotation && (
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            if (
-                                              activeAnnotation?.annotation.id ===
-                                              ann.id
-                                            ) {
-                                              setActiveAnnotation(null);
-                                            }
-                                            void onDeleteAnnotation(
-                                              book.id,
-                                              ann.id
-                                            );
-                                          }}
-                                          aria-label="Delete highlight"
-                                          className="flex h-6 w-6 items-center justify-center text-[var(--muted)] hover:text-[var(--danger)]"
-                                        >
-                                          <Trash size={12} />
-                                        </button>
-                                      )}
-                                    </div>
-                                  </div>
-                                </li>
-                              );
-                            })}
-                        </ul>
-                      )}
+                                        <p className="serif text-sm leading-relaxed text-[var(--ink)]">
+                                          &ldquo;{ann.text}&rdquo;
+                                        </p>
+                                        {drawerShowNotes && annNotes.length > 0 && (
+                                          <ul className="mt-2 space-y-1.5">
+                                            {annNotes.map((n) => (
+                                              <li
+                                                key={n.id}
+                                                className="rounded-lg border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 py-2 text-xs leading-relaxed text-[var(--ink)]"
+                                              >
+                                                {n.text}
+                                              </li>
+                                            ))}
+                                          </ul>
+                                        )}
+                                        <div className="mt-2 flex items-center justify-between gap-2">
+                                          <span className="mono truncate text-[10px] text-[var(--muted)]">
+                                            {ann.location ||
+                                              (ann.pageNumber
+                                                ? `Page ${ann.pageNumber}`
+                                                : "Highlight")}
+                                            {styleKind === "underline"
+                                              ? " · Underline"
+                                              : ""}
+                                            {annNotes.length > 0
+                                              ? ` · ${annNotes.length} ${annNotes.length === 1 ? "note" : "notes"}`
+                                              : ""}
+                                          </span>
+                                          <div className="flex shrink-0 items-center gap-1.5">
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                if (!readerPrefs.showAnnotations) {
+                                                  updatePrefs({
+                                                    showAnnotations: true
+                                                  });
+                                                }
+                                                handleJumpToLocation({
+                                                  cfi: ann.cfiRange,
+                                                  pageNumber: ann.pageNumber
+                                                });
+                                                setAnnotationNoteInput("");
+                                                setActiveAnnotation({
+                                                  annotation: ann,
+                                                  composerMode: null
+                                                });
+                                              }}
+                                              className="lbl rounded-full bg-[var(--cobalt-soft)] px-2.5 py-0.5 text-[10px] text-[var(--cobalt)] hover:bg-[var(--cobalt)] hover:text-white"
+                                            >
+                                              Jump
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handlePromoteAnnotationToQuote(ann)
+                                              }
+                                              className="lbl rounded-full border border-[var(--hairline)] px-2 py-0.5 text-[10px] text-[var(--ink)] hover:border-[var(--cobalt)]"
+                                              title="Save to Mila's Quotes"
+                                            >
+                                              Quote
+                                            </button>
+                                            {onDeleteAnnotation && (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  if (
+                                                    activeAnnotation?.annotation
+                                                      .id === ann.id
+                                                  ) {
+                                                    setActiveAnnotation(null);
+                                                  }
+                                                  void onDeleteAnnotation(
+                                                    book.id,
+                                                    ann.id
+                                                  );
+                                                }}
+                                                aria-label="Delete highlight"
+                                                className="flex h-6 w-6 items-center justify-center text-[var(--muted)] hover:text-[var(--danger)]"
+                                              >
+                                                <Trash size={12} />
+                                              </button>
+                                            )}
+                                          </div>
+                                        </div>
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
 
@@ -3707,11 +3773,11 @@ export function EbookReaderPane({
                                     aria-label={`Open ${annNotes.length} ${annNotes.length === 1 ? "note" : "notes"} for ${ann.text.slice(0, 32)}`}
                                     onClick={openPdfInspector}
                                     style={{
-                                      left: `${Math.min(93, (lastRect.x + lastRect.w) * 100)}%`,
-                                      top: `${Math.max(0.5, lastRect.y * 100 - 1.2)}%`,
+                                      left: `${Math.max(1.5, Math.min(89, (lastRect.x + lastRect.w) * 100))}%`,
+                                      top: `${Math.max(1.5, Math.min(93, lastRect.y * 100 - 0.8))}%`,
                                       backgroundColor: pal.swatch
                                     }}
-                                    className="pointer-events-auto absolute flex h-5 min-w-5 -translate-y-1/2 items-center justify-center gap-0.5 rounded-full px-1 text-[9.5px] font-semibold text-white shadow-sm ring-1 ring-white/80 transition-transform hover:scale-110"
+                                    className="pointer-events-auto absolute flex h-5 min-w-5 items-center justify-center gap-0.5 rounded-full px-1 text-[9.5px] font-semibold text-white shadow-sm ring-1 ring-white/80 transition-transform hover:scale-110"
                                   >
                                     <Note size={10} weight="fill" />
                                     {annNotes.length > 1 && (

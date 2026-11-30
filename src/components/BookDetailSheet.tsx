@@ -246,6 +246,7 @@ export function BookDetailSheet({
       setSplitView(false);
       setFocusMode(false);
       setKindleModeActive(false);
+      setPendingJumpAnnotation(null);
       setEditingDetails(false);
       setEditDraft(null);
       setEditError(null);
@@ -259,6 +260,7 @@ export function BookDetailSheet({
     setSplitView(false);
     setFocusMode(false);
     setKindleModeActive(false);
+    setPendingJumpAnnotation(null);
     setLastSessionToast(null);
     setActiveView("journal");
     setProgressInput(
@@ -279,6 +281,18 @@ export function BookDetailSheet({
       flushPendingSaveRef.current();
     };
   }, [book?.id, initialPageId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const showNotesTab = Boolean(
+    book &&
+      !book.isPersonalJournal &&
+      (Boolean(book.ebookFormat) || annotations.length > 0)
+  );
+
+  useEffect(() => {
+    if (activeView === "notes" && !showNotesTab) {
+      setActiveView("journal");
+    }
+  }, [activeView, showNotesTab]);
 
   // Bind local editable copy of selected page only when switching books/pages (never clobbering active typing)
   useEffect(() => {
@@ -1017,9 +1031,6 @@ export function BookDetailSheet({
 
   const hideSheetHeader = (focusMode || kindleModeActive) && activeView === "read";
   const effectiveSplitView = splitView && !kindleModeActive;
-  const showNotesTab =
-    !book.isPersonalJournal &&
-    (Boolean(book.ebookFormat) || annotations.length > 0);
 
   return (
     <div

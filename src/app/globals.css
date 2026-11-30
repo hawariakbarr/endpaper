@@ -752,7 +752,12 @@
   color: transparent;
 }
 
-/* EPUB Apple Books-style colored underline overrides (marks-pane hardcodes stroke="black" on <line>) */
+/* EPUB Apple Books-style colored underline overrides (marks-pane hardcodes stroke="black" on <line> and emits an unstroked <rect fill="none">) */
+g.endpaper-ul rect,
+g.endpaper-ul-noted rect {
+  stroke: none !important;
+  fill: none !important;
+}
 g.endpaper-ul line,
 g.endpaper-ul-noted line {
   stroke-width: 2.25px !important;
