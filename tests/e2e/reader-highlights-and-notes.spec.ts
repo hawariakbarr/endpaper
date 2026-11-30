@@ -36,6 +36,9 @@ test.describe.serial("Reader Multi-Color Highlights, Hide/Show Notes & Quote Coe
       .getByRole("button", { name: "Annotated Quiet Reader", exact: true })
       .click();
 
+    // Plain physical book with no ebook and 0 highlights hides the Notes tab
+    await expect(page.getByTestId("book-notes-tab-btn")).toHaveCount(0);
+
     await page
       .locator("[data-modal='true']")
       .getByRole("button", { name: /^Read(\s|$)/i })
@@ -92,27 +95,44 @@ test.describe.serial("Reader Multi-Color Highlights, Hide/Show Notes & Quote Coe
     const getEpubSvgHighlightStats = async () => {
       return await epubViewport.evaluate((vp) => {
         const gs = Array.from(vp.querySelectorAll("svg g"));
-        const populated = gs.filter((g) => g.querySelectorAll("rect").length > 0);
-        const emptyOrphans = gs.filter((g) => g.querySelectorAll("rect").length === 0);
-        const noted = populated.filter((g) =>
-          g.classList.contains("endpaper-hl-noted")
+        const populated = gs.filter(
+          (g) => g.querySelectorAll("rect").length > 0
+        );
+        const emptyOrphans = gs.filter(
+          (g) => g.querySelectorAll("rect").length === 0
+        );
+        const noted = populated.filter(
+          (g) =>
+            g.classList.contains("endpaper-hl-noted") ||
+            g.classList.contains("endpaper-ul-noted")
+        );
+        const underlined = populated.filter(
+          (g) =>
+            g.classList.contains("endpaper-ul") ||
+            g.classList.contains("endpaper-ul-noted")
         );
         return {
           totalG: gs.length,
           populatedG: populated.length,
           emptyOrphans: emptyOrphans.length,
-          notedG: noted.length
+          notedG: noted.length,
+          underlinedG: underlined.length
         };
       });
     };
 
-    // 2. Select text -> Unified Selection Action Card opens cleanly inside viewport with 5 colors, + Note, Save Quote
+    // Notes tab is now visible once an ebook is attached
+    await expect(page.getByTestId("book-notes-tab-btn")).toBeVisible();
+
+    // 2. Select text -> Unified Selection Action Card opens cleanly inside viewport with Highlight/Underline toggle, 5 colors, + Note, Save Quote
     await selectInEpub("Reading quietly on any phone");
     const actionCard = page.getByTestId("selection-action-card");
     await expect(actionCard).toBeVisible();
     await assertWithinViewport(page, actionCard, "Selection Action Card");
     await assertNoHorizontalOverflow(page, "Selection Action Card");
 
+    await expect(actionCard.getByRole("button", { name: "Highlight style" })).toBeVisible();
+    await expect(actionCard.getByRole("button", { name: "Underline style" })).toBeVisible();
     await expect(actionCard.getByRole("button", { name: "Highlight Amber" })).toBeVisible();
     await expect(actionCard.getByRole("button", { name: "Highlight Sage" })).toBeVisible();
     await expect(actionCard.getByRole("button", { name: "Highlight Terracotta" })).toBeVisible();
@@ -126,9 +146,10 @@ test.describe.serial("Reader Multi-Color Highlights, Hide/Show Notes & Quote Coe
       .poll(async () => (await getEpubSvgHighlightStats()).populatedG)
       .toBe(1);
 
-    // 3. Select second passage -> + Note -> type note -> change color while editing (must NOT close textarea!) -> save hidden note
-    const notedCenter = await selectInEpub("Warm archival paper");
+    // 3. Select second passage -> switch to Underline style -> + Note -> change color mid-edit -> add 2nd note -> verify badge count "2"!
+    await selectInEpub("Warm archival paper");
     await expect(actionCard).toBeVisible();
+    await actionCard.getByRole("button", { name: "Underline style" }).click();
     await actionCard.getByRole("button", { name: "+ Note" }).click();
     const noteInput = page.getByTestId("annotation-note-input");
     await expect(noteInput).toBeVisible();
@@ -138,21 +159,44 @@ test.describe.serial("Reader Multi-Color Highlights, Hide/Show Notes & Quote Coe
     await expect(noteInput).toHaveValue("Read this line again on Sunday");
     await actionCard.getByRole("button", { name: "Save Note" }).click();
 
-    // Note is visible in inspector card AND both EPUB highlights (including noted highlight!) actually render with 0 orphan <g>s
     await expect(actionCard.getByText("Read this line again on Sunday")).toBeVisible();
+
+    // Add a 2nd note onto the SAME underlined passage!
+    await actionCard.getByRole("button", { name: /Add note/i }).click();
+    await page.getByTestId("annotation-note-input").fill("Second thought on reread");
+    await actionCard.getByRole("button", { name: "Save Note" }).click();
+    await expect(actionCard.getByTestId("annotation-note-item")).toHaveCount(2);
+    await expect(actionCard.getByText("Second thought on reread")).toBeVisible();
+
+    // Verify 2 SVG marks (1 highlight + 1 noted underline) with 0 orphan <g>s
     await expect
       .poll(async () => await getEpubSvgHighlightStats())
-      .toEqual({ totalG: 2, populatedG: 2, emptyOrphans: 0, notedG: 1 });
+      .toEqual({
+        totalG: 2,
+        populatedG: 2,
+        emptyOrphans: 0,
+        notedG: 1,
+        underlinedG: 1
+      });
 
     await actionCard.getByRole("button", { name: "Hide note" }).click();
     await expect(actionCard).toBeHidden();
 
-    // Tapping directly on the noted highlight re-opens the inspector card and shows the hidden note
-    await page.mouse.click(notedCenter.x, notedCenter.y);
+    // On-page clickable note badge shows count "2", fits in viewport, and opens multi-note inspector on tap!
+    const epubBadge = page.getByTestId("epub-note-badge").first();
+    await expect(epubBadge).toBeVisible();
+    await expect(epubBadge).toContainText("2");
+    await assertWithinViewport(page, epubBadge, "EPUB Note Badge");
+    await epubBadge.click();
     await expect(page.getByTestId("annotation-inspector-card")).toBeVisible();
-    await expect(actionCard.getByText("Read this line again on Sunday")).toBeVisible();
+    await expect(actionCard.getByTestId("annotation-note-item")).toHaveCount(2);
+
+    // Delete 2nd note -> 1st note remains, badge stays visible without count "2", highlight remains!
+    await actionCard.getByRole("button", { name: "Delete note entry" }).nth(1).click();
+    await expect(actionCard.getByTestId("annotation-note-item")).toHaveCount(1);
     await actionCard.getByRole("button", { name: "Hide note" }).click();
-    await expect(actionCard).toBeHidden();
+    await expect(epubBadge).toBeVisible();
+    await expect(epubBadge).not.toContainText("2");
 
     // 4. Open Reader Drawer -> Highlights (2) tab shows both items and lets us promote one to Quote + toggle global visibility
     await page.getByTestId("reader-drawer-toggle").click();
@@ -171,20 +215,79 @@ test.describe.serial("Reader Multi-Color Highlights, Hide/Show Notes & Quote Coe
     await drawer.getByRole("button", { name: "Quote", exact: true }).first().click();
     await expect(drawer.getByRole("button", { name: /Quotes \(1\)/i })).toBeVisible();
 
-    // Global Show/Hide annotations toggle hides EPUB highlight SVG nodes and restores them cleanly
+    // Global Show/Hide annotations toggle hides EPUB marks + badges and restores them cleanly
     await drawer.getByRole("button", { name: /Shown on page/i }).click();
     await expect(drawer.getByRole("button", { name: /Hidden on page/i })).toBeVisible();
     await expect
       .poll(async () => (await getEpubSvgHighlightStats()).populatedG)
       .toBe(0);
+    await expect(page.getByTestId("epub-note-badge")).toHaveCount(0);
     await drawer.getByRole("button", { name: /Hidden on page/i }).click();
     await expect(drawer.getByRole("button", { name: /Shown on page/i })).toBeVisible();
     await expect
       .poll(async () => await getEpubSvgHighlightStats())
-      .toEqual({ totalG: 2, populatedG: 2, emptyOrphans: 0, notedG: 1 });
+      .toEqual({
+        totalG: 2,
+        populatedG: 2,
+        emptyOrphans: 0,
+        notedG: 1,
+        underlinedG: 1
+      });
+    await expect(page.getByTestId("epub-note-badge")).toHaveCount(1);
     await page.getByRole("button", { name: "Close reader drawer" }).click();
 
-    // 5. Full reload persistence check: EPUB highlights (2) including the noted highlight survive reload and render cleanly!
+    // 4b. Open per-book Notes (2) tab: verify chapter grouping, search, filters, inline + Add note, Send to Book Journal, and Jump to word!
+    await page.getByTestId("book-notes-tab-btn").click();
+    const notesTab = page.getByTestId("book-notes-tab");
+    await expect(notesTab).toBeVisible();
+    await assertNoHorizontalOverflow(page, "Per-book Notes Tab");
+    await expect(notesTab.getByTestId("book-note-card")).toHaveCount(2);
+
+    // Search filters by note body text
+    await notesTab.getByTestId("book-notes-search").fill("Sunday");
+    await expect(notesTab.getByTestId("book-note-card")).toHaveCount(1);
+    await notesTab.getByTestId("book-notes-search").fill("");
+    await expect(notesTab.getByTestId("book-note-card")).toHaveCount(2);
+
+    // With Notes filter narrows to the 1 noted passage
+    await notesTab.getByRole("button", { name: /With Notes \(1\)/i }).click();
+    await expect(notesTab.getByTestId("book-note-card")).toHaveCount(1);
+
+    // Add a 2nd note right inside the Notes tab
+    await notesTab.getByRole("button", { name: "Add note", exact: true }).click();
+    await notesTab
+      .getByTestId("book-notes-inline-input")
+      .fill("Added from Notes tab");
+    await notesTab.getByRole("button", { name: "Save Note" }).click();
+    await expect(notesTab.getByText("Added from Notes tab")).toBeVisible();
+
+    // Send to Book Journal appends cleanly to Journal body text
+    await notesTab.getByRole("button", { name: "Send to Book Journal" }).click();
+    await expect(notesTab.getByTestId("book-notes-toast")).toContainText(
+      /Book Journal/i
+    );
+    await page
+      .locator("[data-modal='true']")
+      .getByRole("button", { name: /^Journal \(/i })
+      .click();
+    await expect(page.locator("textarea").first()).toHaveValue(
+      /Warm archival paper/i
+    );
+    await expect(page.locator("textarea").first()).toHaveValue(
+      /Added from Notes tab/i
+    );
+
+    // Return to Notes tab -> Jump to word switches to Read tab and opens Inspector Card!
+    await page.getByTestId("book-notes-tab-btn").click();
+    await expect(notesTab).toBeVisible();
+    await notesTab.getByRole("button", { name: /With Notes \(1\)/i }).click();
+    await notesTab.getByRole("button", { name: "Jump to word" }).click();
+    await expect(page.getByTestId("epub-viewport")).toBeVisible();
+    await expect(page.getByTestId("annotation-inspector-card")).toBeVisible();
+    await expect(actionCard.getByText("Added from Notes tab")).toBeVisible();
+    await actionCard.getByRole("button", { name: "Hide note" }).click();
+
+    // 5. Full reload persistence check: EPUB highlights (2), underline style, and 2-note badge survive reload cleanly!
     await page.reload({ waitUntil: "load" });
     await page.getByRole("button", { name: "Switch to catalog index view" }).click();
     await page
@@ -199,14 +302,16 @@ test.describe.serial("Reader Multi-Color Highlights, Hide/Show Notes & Quote Coe
     });
     await expect
       .poll(async () => await getEpubSvgHighlightStats(), { timeout: 10_000 })
-      .toEqual({ totalG: 2, populatedG: 2, emptyOrphans: 0, notedG: 1 });
-    await page.getByTestId("reader-drawer-toggle").click();
-    await expect(
-      page.getByTestId("reader-drawer").getByRole("button", { name: /Highlights \(2\)/i })
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Close reader drawer" }).click();
+      .toEqual({
+        totalG: 2,
+        populatedG: 2,
+        emptyOrphans: 0,
+        notedG: 1,
+        underlinedG: 1
+      });
+    await expect(page.getByTestId("epub-note-badge").first()).toContainText("2");
 
-    // 6. Replace with PDF and verify direct TextLayer selection + normalized highlight rects + zoom sync!
+    // 6. Replace with PDF and verify Underline style + multi-note + clickable pdf-note-badge + deleting last note keeps underline!
     const pdfBytes = await makeMultiPagePdfBuffer();
     await page
       .getByTestId("ebook-reader-pane")
@@ -235,19 +340,30 @@ test.describe.serial("Reader Multi-Color Highlights, Hide/Show Notes & Quote Coe
     });
 
     await expect(actionCard).toBeVisible();
-    await actionCard.getByRole("button", { name: "Highlight Cobalt" }).click();
-    await expect(page.getByTestId("pdf-highlight-rect").first()).toBeVisible();
+    await actionCard.getByRole("button", { name: "Underline style" }).click();
+    await actionCard.getByRole("button", { name: "+ Note" }).click();
+    await page.getByTestId("annotation-note-input").fill("PDF margin thought");
+    await actionCard.getByRole("button", { name: "Save Note" }).click();
+    await expect(actionCard.getByText("PDF margin thought")).toBeVisible();
+    await actionCard.getByRole("button", { name: "Hide note" }).click();
 
-    // Tap the rendered PDF highlight rect -> opens Annotation Inspector Card
-    await page.getByTestId("pdf-highlight-rect").first().click();
+    await expect(page.getByTestId("pdf-highlight-rect").first()).toHaveAttribute(
+      "data-annotation-style",
+      "underline"
+    );
+    const pdfBadge = page.getByTestId("pdf-note-badge").first();
+    await expect(pdfBadge).toBeVisible();
+    await pdfBadge.click();
     await expect(page.getByTestId("annotation-inspector-card")).toBeVisible();
-    await page
-      .getByTestId("annotation-inspector-card")
-      .getByRole("button", { name: "Hide note" })
-      .click();
-    await expect(page.getByTestId("annotation-inspector-card")).toBeHidden();
+    await expect(actionCard.getByText("PDF margin thought")).toBeVisible();
 
-    // Toggle global visibility in Kindle Aa menu -> hides PDF highlight rect, then restores it
+    // Deleting the last remaining note removes the badge while keeping the underline intact!
+    await actionCard.getByRole("button", { name: "Delete note entry" }).first().click();
+    await expect(page.getByTestId("pdf-note-badge")).toHaveCount(0);
+    await expect(page.getByTestId("pdf-highlight-rect").first()).toBeVisible();
+    await actionCard.getByRole("button", { name: "Hide note" }).click();
+
+    // Toggle global visibility in Kindle Aa menu -> hides PDF mark, then restores it
     await page.getByTestId("kindle-mode-toggle").click();
     await page.getByTestId("kindle-aa-toggle").click();
     await page.getByTestId("kindle-aa-toggle-annotations").click();

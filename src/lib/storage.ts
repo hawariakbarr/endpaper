@@ -188,7 +188,20 @@ async function writeLocalStore(store: LocalStoreShape): Promise<void> {
   await fs.mkdir(DATA_DIR, { recursive: true });
   const tempPath = `${DATA_FILE}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
   await fs.writeFile(tempPath, JSON.stringify(store, null, 2), "utf8");
-  await fs.rename(tempPath, DATA_FILE);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      await fs.rename(tempPath, DATA_FILE);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if ((code === "EPERM" || code === "EBUSY") && attempt < 4) {
+        await new Promise((r) => setTimeout(r, 35 * (attempt + 1)));
+        continue;
+      }
+      await fs.unlink(tempPath).catch(() => undefined);
+      throw err;
+    }
+  }
 }
 
 // ============================================================================
