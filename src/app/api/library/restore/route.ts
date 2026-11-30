@@ -110,13 +110,22 @@ const backupSessionSchema = z.object({
   createdAt: z.string().optional()
 });
 
+const backupAnnotationNoteSchema = z.object({
+  id: z.string().min(1).max(120),
+  text: z.string().min(1).max(2000),
+  createdAt: z.string().optional(),
+  updatedAt: z.string().optional()
+});
+
 const backupAnnotationSchema = z.object({
   id: z.string().min(1),
   bookId: z.string().min(1),
   format: z.enum(["epub", "pdf"]),
   color: z.enum(["amber", "sage", "terracotta", "cobalt", "rose"]),
+  style: z.enum(["highlight", "underline"]).optional(),
   text: z.string().min(1).max(8000),
   note: z.string().max(2000).optional(),
+  notes: z.array(backupAnnotationNoteSchema).max(100).optional(),
   location: z.string().max(240).optional(),
   cfiRange: z.string().max(500).optional(),
   pageNumber: z.number().int().min(1).max(10000).optional(),

@@ -7,6 +7,7 @@ import {
   BookOpenText,
   Camera,
   Check,
+  HighlighterCircle,
   Notebook,
   Pause,
   PencilSimple,
@@ -20,6 +21,7 @@ import {
 } from "@phosphor-icons/react";
 import type {
   AnnotationColor,
+  AnnotationStyle,
   Book,
   BookFormat,
   BookGenre,
@@ -41,8 +43,10 @@ import { extractClosestArchivalSwatch } from "@/lib/color-extract";
 import { languageDisplayName } from "@/lib/language";
 import { INK_BLOBS, computeInkBlobRadius } from "@/lib/shelf-math";
 import { formatLocalIsoDate } from "@/lib/reading-metrics";
+import { formatAnnotationForJournal } from "@/lib/reader-annotations";
 import { deleteCachedEbook } from "@/lib/ebook-cache";
 import { BookCoverGraphic } from "@/components/BookArtwork";
+import { BookNotesTab } from "@/components/BookNotesTab";
 import { CollectionChecklist } from "@/components/CollectionChecklist";
 import { HybridJournalCanvas } from "@/components/HybridJournalCanvas";
 import type { ReaderProgressUpdate } from "@/components/EbookReaderPane";
@@ -73,6 +77,7 @@ interface BookDetailSheetProps {
     input: {
       format: "epub" | "pdf";
       color: AnnotationColor;
+      style?: AnnotationStyle;
       text: string;
       note?: string;
       location?: string;
@@ -84,7 +89,14 @@ interface BookDetailSheetProps {
   onUpdateAnnotation?: (
     bookId: string,
     annotationId: string,
-    patch: { color?: AnnotationColor; note?: string }
+    patch: {
+      color?: AnnotationColor;
+      style?: AnnotationStyle;
+      note?: string;
+      addNoteText?: string;
+      updateNote?: { id: string; text: string };
+      deleteNoteId?: string;
+    }
   ) => Promise<ReaderAnnotation>;
   onDeleteAnnotation?: (bookId: string, annotationId: string) => Promise<void>;
   onCreateCollection: (input: {
@@ -136,9 +148,15 @@ export function BookDetailSheet({
   onPageDeleted,
   onSessionLogged
 }: BookDetailSheetProps) {
-  const [activeView, setActiveView] = useState<"read" | "journal" | "overview">(
-    "journal"
-  );
+  const [activeView, setActiveView] = useState<
+    "read" | "notes" | "journal" | "overview"
+  >("journal");
+  const [pendingJumpAnnotation, setPendingJumpAnnotation] = useState<{
+    annotationId: string;
+    cfiRange?: string;
+    pageNumber?: number;
+    nonce: number;
+  } | null>(null);
   const [splitView, setSplitView] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [kindleModeActive, setKindleModeActive] = useState(false);
@@ -228,6 +246,7 @@ export function BookDetailSheet({
       setSplitView(false);
       setFocusMode(false);
       setKindleModeActive(false);
+      setPendingJumpAnnotation(null);
       setEditingDetails(false);
       setEditDraft(null);
       setEditError(null);
@@ -241,6 +260,7 @@ export function BookDetailSheet({
     setSplitView(false);
     setFocusMode(false);
     setKindleModeActive(false);
+    setPendingJumpAnnotation(null);
     setLastSessionToast(null);
     setActiveView("journal");
     setProgressInput(
@@ -261,6 +281,18 @@ export function BookDetailSheet({
       flushPendingSaveRef.current();
     };
   }, [book?.id, initialPageId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const showNotesTab = Boolean(
+    book &&
+      !book.isPersonalJournal &&
+      (Boolean(book.ebookFormat) || annotations.length > 0)
+  );
+
+  useEffect(() => {
+    if (activeView === "notes" && !showNotesTab) {
+      setActiveView("journal");
+    }
+  }, [activeView, showNotesTab]);
 
   // Bind local editable copy of selected page only when switching books/pages (never clobbering active typing)
   useEffect(() => {
@@ -933,6 +965,52 @@ export function BookDetailSheet({
     void persistPage(updatedPage);
   };
 
+  const handleSendAnnotationToJournal = (ann: ReaderAnnotation) => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+
+    const targetPage: JournalPage = localPage || {
+      id: `draft-${book.id}-1`,
+      bookId: book.id,
+      pageNumber: 1,
+      entryDate: formatLocalIsoDate(),
+      title: "Reading notes",
+      paperStyle: "ruled",
+      bodyText: "",
+      inkStrokes: [],
+      spatialNotes: [],
+      quotes: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+
+    const block = formatAnnotationForJournal(ann);
+    const prevBody = targetPage.bodyText.trimEnd();
+    const nextBody = prevBody ? `${prevBody}\n\n${block}` : block;
+
+    const updatedPage: JournalPage = {
+      ...targetPage,
+      bodyText: nextBody,
+      updatedAt: new Date().toISOString()
+    };
+    dirtyPageRef.current = updatedPage;
+    setLocalPage(updatedPage);
+    void persistPage(updatedPage);
+  };
+
+  const handleJumpToAnnotationFromNotes = (ann: ReaderAnnotation) => {
+    flushPendingSave();
+    setPendingJumpAnnotation({
+      annotationId: ann.id,
+      cfiRange: ann.cfiRange,
+      pageNumber: ann.pageNumber,
+      nonce: Date.now()
+    });
+    setActiveView("read");
+  };
+
   const handleDeleteBook = async () => {
     const res = await fetch(`/api/books/${encodeURIComponent(book.id)}`, {
       method: "DELETE"
@@ -992,7 +1070,7 @@ export function BookDetailSheet({
             </div>
           </div>
 
-          {/* Segmented Pill Toggle: Read / Journal / Book & Progress */}
+          {/* Segmented Pill Toggle: Read / Notes / Journal / Book & Progress */}
           <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5 sm:gap-1 sm:p-1">
             {!book.isPersonalJournal && (
               <button
@@ -1001,13 +1079,13 @@ export function BookDetailSheet({
                   flushPendingSave();
                   setActiveView("read");
                 }}
-                className={`lbl flex h-8 items-center gap-1 rounded-full px-2.5 transition-colors sm:gap-1.5 sm:px-3.5 ${
+                className={`lbl flex h-8 items-center gap-1 rounded-full px-2 transition-colors sm:gap-1.5 sm:px-3.5 ${
                   activeView === "read"
                     ? "bg-[var(--sage)] text-white"
                     : "text-[var(--muted)] hover:text-[var(--ink)]"
                 }`}
               >
-                <BookOpen size={14} />
+                <BookOpen size={14} className="hidden min-[440px]:inline" />
                 Read
                 {book.ebookFormat && (
                   <span
@@ -1022,8 +1100,35 @@ export function BookDetailSheet({
                 )}
               </button>
             )}
+            {showNotesTab && (
+              <button
+                type="button"
+                data-testid="book-notes-tab-btn"
+                aria-label={`Notes (${annotations.length})`}
+                onClick={() => {
+                  flushPendingSave();
+                  setFocusMode(false);
+                  setActiveView("notes");
+                }}
+                className={`lbl flex h-8 items-center gap-1 rounded-full px-2 transition-colors sm:gap-1.5 sm:px-3.5 ${
+                  activeView === "notes"
+                    ? "bg-[var(--terracotta,#B85D3B)] text-white"
+                    : "text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                <HighlighterCircle
+                  size={14}
+                  className="hidden min-[440px]:inline"
+                />
+                <span className="sm:hidden">Notes</span>
+                <span className="hidden sm:inline">
+                  Notes ({annotations.length})
+                </span>
+              </button>
+            )}
             <button
               type="button"
+              aria-label={`Journal (${Math.max(1, sortedPages.length)})`}
               onClick={() => {
                 setFocusMode(false);
                 setActiveView("journal");
@@ -1034,8 +1139,11 @@ export function BookDetailSheet({
                   : "text-[var(--muted)] hover:text-[var(--ink)]"
               }`}
             >
-              <Notebook size={14} />
-              <span>Journal ({Math.max(1, sortedPages.length)})</span>
+              <Notebook size={14} className="hidden min-[440px]:inline" />
+              <span className="sm:hidden">Journal</span>
+              <span className="hidden sm:inline">
+                Journal ({Math.max(1, sortedPages.length)})
+              </span>
             </button>
             <button
               type="button"
@@ -1045,13 +1153,13 @@ export function BookDetailSheet({
                 setActiveView("overview");
               }}
               aria-label={book.isPersonalJournal ? "Binding" : "Book & Progress"}
-              className={`lbl flex h-8 items-center gap-1 rounded-full px-2.5 transition-colors sm:gap-1.5 sm:px-3.5 ${
+              className={`lbl flex h-8 items-center gap-1 rounded-full px-2 transition-colors sm:gap-1.5 sm:px-3.5 ${
                 activeView === "overview"
                   ? "bg-[var(--ink)] text-[var(--sheet)]"
                   : "text-[var(--muted)] hover:text-[var(--ink)]"
               }`}
             >
-              <BookOpenText size={14} />
+              <BookOpenText size={14} className="hidden min-[440px]:inline" />
               <span className="sm:hidden">
                 {book.isPersonalJournal ? "Binding" : "Info"}
               </span>
@@ -1148,6 +1256,8 @@ export function BookDetailSheet({
                 onUpsertAnnotation={onUpsertAnnotation}
                 onUpdateAnnotation={onUpdateAnnotation}
                 onDeleteAnnotation={onDeleteAnnotation}
+                pendingJumpAnnotation={pendingJumpAnnotation}
+                onJumpAnnotationHandled={() => setPendingJumpAnnotation(null)}
               />
             </div>
 
@@ -1182,6 +1292,17 @@ export function BookDetailSheet({
               </div>
             )}
           </div>
+        ) : activeView === "notes" && showNotesTab ? (
+          <BookNotesTab
+            book={book}
+            annotations={annotations}
+            onUpdateAnnotation={onUpdateAnnotation}
+            onDeleteAnnotation={onDeleteAnnotation}
+            onJumpToWord={handleJumpToAnnotationFromNotes}
+            onSaveQuote={handleSaveReaderQuote}
+            onSendToJournal={handleSendAnnotationToJournal}
+            onOpenReader={() => setActiveView("read")}
+          />
         ) : activeView === "journal" ? (
           <div className="mx-auto max-w-4xl px-4 py-6 sm:px-8">
             {/* Compact reading progress bar right above journal for non-personal books */}

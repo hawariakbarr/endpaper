@@ -16,9 +16,15 @@ import {
   normalizeBookGenre
 } from "@/lib/categorization";
 import { deleteEbookFile } from "@/lib/ebook-storage";
+import {
+  getAnnotationNotes,
+  getAnnotationStyleKind,
+  normalizeReaderAnnotation
+} from "@/lib/reader-annotations";
 import { deterministicSpineColor, pickContrastTextColor } from "@/lib/spine";
 import type {
   AnnotationColor,
+  AnnotationStyle,
   Book,
   BookQuote,
   Collection,
@@ -30,6 +36,7 @@ import type {
   LibrarySnapshot,
   PdfNormalizedRect,
   ReaderAnnotation,
+  ReaderAnnotationNote,
   ReadingSession
 } from "@/types/library";
 
@@ -157,7 +164,7 @@ async function readLocalStore(): Promise<
       ? parsed.collections
       : [];
     const readerAnnotations = Array.isArray(parsed.readerAnnotations)
-      ? parsed.readerAnnotations
+      ? parsed.readerAnnotations.map(normalizeReaderAnnotation)
       : [];
     const validColIds = new Set(collections.map((c) => c.id));
     return {
@@ -181,7 +188,20 @@ async function writeLocalStore(store: LocalStoreShape): Promise<void> {
   await fs.mkdir(DATA_DIR, { recursive: true });
   const tempPath = `${DATA_FILE}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
   await fs.writeFile(tempPath, JSON.stringify(store, null, 2), "utf8");
-  await fs.rename(tempPath, DATA_FILE);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      await fs.rename(tempPath, DATA_FILE);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if ((code === "EPERM" || code === "EBUSY") && attempt < 4) {
+        await new Promise((r) => setTimeout(r, 35 * (attempt + 1)));
+        continue;
+      }
+      await fs.unlink(tempPath).catch(() => undefined);
+      throw err;
+    }
+  }
 }
 
 // ============================================================================
@@ -1106,8 +1126,10 @@ export async function upsertReaderAnnotation(input: {
   bookId: string;
   format: "epub" | "pdf";
   color: AnnotationColor;
+  style?: AnnotationStyle;
   text: string;
   note?: string;
+  notes?: ReaderAnnotationNote[];
   location?: string;
   cfiRange?: string;
   pageNumber?: number;
@@ -1117,6 +1139,34 @@ export async function upsertReaderAnnotation(input: {
   const cleanText = input.text.trim();
   const cleanNote = input.note?.trim() || undefined;
   const cleanLocation = input.location?.trim() || undefined;
+  const incomingStyle: AnnotationStyle =
+    input.style === "underline" ? "underline" : "highlight";
+
+  const buildIncomingNotes = (): ReaderAnnotationNote[] | undefined => {
+    if (Array.isArray(input.notes)) {
+      return input.notes
+        .filter((n) => n && typeof n.text === "string" && n.text.trim().length > 0)
+        .map((n) => ({
+          id: n.id || `note-${crypto.randomBytes(5).toString("hex")}`,
+          text: n.text.trim(),
+          createdAt: n.createdAt || now,
+          updatedAt: n.updatedAt || n.createdAt || now
+        }));
+    }
+    if (input.note !== undefined) {
+      return cleanNote
+        ? [
+            {
+              id: `note-${crypto.randomBytes(5).toString("hex")}`,
+              text: cleanNote,
+              createdAt: now,
+              updatedAt: now
+            }
+          ]
+        : [];
+    }
+    return undefined;
+  };
 
   return withLocalStoreLock(async () => {
     const store = await readLocalStore();
@@ -1134,29 +1184,39 @@ export async function upsertReaderAnnotation(input: {
     );
 
     if (existingIdx >= 0) {
-      const existing = store.readerAnnotations[existingIdx];
-      const updated: ReaderAnnotation = {
+      const existing = normalizeReaderAnnotation(
+        store.readerAnnotations[existingIdx]
+      );
+      const explicitNotes = buildIncomingNotes();
+      const mergedNotes =
+        explicitNotes !== undefined ? explicitNotes : getAnnotationNotes(existing);
+      const updated = normalizeReaderAnnotation({
         ...existing,
         color: input.color,
-        ...(input.note !== undefined ? { note: cleanNote } : {}),
+        style: input.style ? incomingStyle : getAnnotationStyleKind(existing),
+        notes: mergedNotes,
+        note: mergedNotes[0]?.text,
         ...(cleanLocation ? { location: cleanLocation } : {}),
         ...(input.rects && input.rects.length > 0
           ? { rects: input.rects }
           : {}),
         updatedAt: now
-      };
+      });
       store.readerAnnotations[existingIdx] = updated;
       await writeLocalStore(store);
       return updated;
     }
 
-    const created: ReaderAnnotation = {
+    const initialNotes = buildIncomingNotes() ?? [];
+    const created = normalizeReaderAnnotation({
       id: `ann-${crypto.randomBytes(6).toString("hex")}`,
       bookId: input.bookId,
       format: input.format,
       color: input.color,
+      style: incomingStyle,
       text: cleanText,
-      ...(cleanNote ? { note: cleanNote } : {}),
+      notes: initialNotes,
+      note: initialNotes[0]?.text,
       ...(cleanLocation ? { location: cleanLocation } : {}),
       ...(input.cfiRange ? { cfiRange: input.cfiRange } : {}),
       ...(typeof input.pageNumber === "number"
@@ -1165,7 +1225,7 @@ export async function upsertReaderAnnotation(input: {
       ...(input.rects && input.rects.length > 0 ? { rects: input.rects } : {}),
       createdAt: now,
       updatedAt: now
-    };
+    });
     store.readerAnnotations.push(created);
     await writeLocalStore(store);
     return created;
@@ -1175,7 +1235,14 @@ export async function upsertReaderAnnotation(input: {
 export async function updateReaderAnnotation(
   bookId: string,
   annotationId: string,
-  patch: { color?: AnnotationColor; note?: string }
+  patch: {
+    color?: AnnotationColor;
+    style?: AnnotationStyle;
+    note?: string;
+    addNoteText?: string;
+    updateNote?: { id: string; text: string };
+    deleteNoteId?: string;
+  }
 ): Promise<ReaderAnnotation | null> {
   const now = new Date().toISOString();
   return withLocalStoreLock(async () => {
@@ -1184,15 +1251,66 @@ export async function updateReaderAnnotation(
       (a) => a.id === annotationId && a.bookId === bookId
     );
     if (idx < 0) return null;
-    const prev = store.readerAnnotations[idx];
-    const cleanNote =
-      patch.note !== undefined ? patch.note.trim() || undefined : prev.note;
-    const updated: ReaderAnnotation = {
+    const prev = normalizeReaderAnnotation(store.readerAnnotations[idx]);
+    let nextNotes = [...getAnnotationNotes(prev)];
+
+    if (patch.addNoteText !== undefined) {
+      const trimmed = patch.addNoteText.trim();
+      if (trimmed.length > 0) {
+        nextNotes.push({
+          id: `note-${crypto.randomBytes(5).toString("hex")}`,
+          text: trimmed,
+          createdAt: now,
+          updatedAt: now
+        });
+      }
+    } else if (patch.updateNote !== undefined) {
+      const targetId = patch.updateNote.id;
+      const trimmed = patch.updateNote.text.trim();
+      const targetIdx = nextNotes.findIndex((n) => n.id === targetId);
+      if (targetIdx >= 0) {
+        if (trimmed.length === 0) {
+          nextNotes.splice(targetIdx, 1);
+        } else {
+          nextNotes[targetIdx] = {
+            ...nextNotes[targetIdx],
+            text: trimmed,
+            updatedAt: now
+          };
+        }
+      }
+    } else if (patch.deleteNoteId !== undefined) {
+      nextNotes = nextNotes.filter((n) => n.id !== patch.deleteNoteId);
+    } else if (patch.note !== undefined) {
+      const trimmed = patch.note.trim();
+      if (!trimmed) {
+        nextNotes = [];
+      } else if (nextNotes.length > 0) {
+        nextNotes[0] = {
+          ...nextNotes[0],
+          text: trimmed,
+          updatedAt: now
+        };
+      } else {
+        nextNotes = [
+          {
+            id: `note-${crypto.randomBytes(5).toString("hex")}`,
+            text: trimmed,
+            createdAt: now,
+            updatedAt: now
+          }
+        ];
+      }
+    }
+
+    const updated = normalizeReaderAnnotation({
       ...prev,
       ...(patch.color ? { color: patch.color } : {}),
-      ...(cleanNote ? { note: cleanNote } : { note: undefined }),
+      ...(patch.style ? { style: patch.style } : {}),
+      notes: nextNotes,
+      note: nextNotes[0]?.text,
       updatedAt: now
-    };
+    });
     store.readerAnnotations[idx] = updated;
     await writeLocalStore(store);
     return updated;
@@ -1720,12 +1838,12 @@ export async function restoreLibraryBackup(
         bookIdMap.get(ann.bookId) ||
         (existingBookIds.has(ann.bookId) ? ann.bookId : null);
       if (!mappedBookId) continue;
-      const mapped: ReaderAnnotation = {
+      const mapped: ReaderAnnotation = normalizeReaderAnnotation({
         ...ann,
         bookId: mappedBookId,
         createdAt: ann.createdAt || now,
         updatedAt: ann.updatedAt || now
-      };
+      });
       const key = annotationDedupKey(mapped);
       if (existingAnnotationKeys.has(key)) continue;
       existingAnnotationIds.add(mapped.id);

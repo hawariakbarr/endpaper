@@ -752,6 +752,58 @@
   color: transparent;
 }
 
+/* EPUB Apple Books-style colored underline overrides (marks-pane hardcodes stroke="black" on <line> and emits an unstroked <rect fill="none">) */
+g.endpaper-ul rect,
+g.endpaper-ul-noted rect {
+  stroke: none !important;
+  fill: none !important;
+}
+g.endpaper-ul line,
+g.endpaper-ul-noted line {
+  stroke-width: 2.25px !important;
+  stroke-opacity: 0.92 !important;
+}
+g.endpaper-ul[data-color="amber"] line,
+g.endpaper-ul-noted[data-color="amber"] line {
+  stroke: #b7791f !important;
+}
+g.endpaper-ul[data-color="sage"] line,
+g.endpaper-ul-noted[data-color="sage"] line {
+  stroke: #4d6b57 !important;
+}
+g.endpaper-ul[data-color="terracotta"] line,
+g.endpaper-ul-noted[data-color="terracotta"] line {
+  stroke: #b85d3b !important;
+}
+g.endpaper-ul[data-color="cobalt"] line,
+g.endpaper-ul-noted[data-color="cobalt"] line {
+  stroke: #34598f !important;
+}
+g.endpaper-ul[data-color="rose"] line,
+g.endpaper-ul-noted[data-color="rose"] line {
+  stroke: #9e465e !important;
+}
+[data-reader-theme="night"] g.endpaper-ul[data-color="amber"] line,
+[data-reader-theme="night"] g.endpaper-ul-noted[data-color="amber"] line {
+  stroke: #f2c14e !important;
+}
+[data-reader-theme="night"] g.endpaper-ul[data-color="sage"] line,
+[data-reader-theme="night"] g.endpaper-ul-noted[data-color="sage"] line {
+  stroke: #85b894 !important;
+}
+[data-reader-theme="night"] g.endpaper-ul[data-color="terracotta"] line,
+[data-reader-theme="night"] g.endpaper-ul-noted[data-color="terracotta"] line {
+  stroke: #e28d6b !important;
+}
+[data-reader-theme="night"] g.endpaper-ul[data-color="cobalt"] line,
+[data-reader-theme="night"] g.endpaper-ul-noted[data-color="cobalt"] line {
+  stroke: #7ca7e2 !important;
+}
+[data-reader-theme="night"] g.endpaper-ul[data-color="rose"] line,
+[data-reader-theme="night"] g.endpaper-ul-noted[data-color="rose"] line {
+  stroke: #e593a8 !important;
+}
+
 /* Subtle cloth weave for generated book spines */
 .cloth-texture {
   background-image:

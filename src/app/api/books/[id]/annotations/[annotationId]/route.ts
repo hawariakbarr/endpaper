@@ -6,11 +6,26 @@ import { deleteReaderAnnotation, updateReaderAnnotation } from "@/lib/storage";
 const patchAnnotationSchema = z
   .object({
     color: z.enum(["amber", "sage", "terracotta", "cobalt", "rose"]).optional(),
-    note: z.string().max(2000).optional()
+    style: z.enum(["highlight", "underline"]).optional(),
+    note: z.string().max(2000).optional(),
+    addNoteText: z.string().trim().min(1).max(2000).optional(),
+    updateNote: z
+      .object({
+        id: z.string().min(1).max(120),
+        text: z.string().max(2000)
+      })
+      .optional(),
+    deleteNoteId: z.string().min(1).max(120).optional()
   })
   .refine(
-    (d) => d.color !== undefined || d.note !== undefined,
-    "Provide color or note to update."
+    (d) =>
+      d.color !== undefined ||
+      d.style !== undefined ||
+      d.note !== undefined ||
+      d.addNoteText !== undefined ||
+      d.updateNote !== undefined ||
+      d.deleteNoteId !== undefined,
+    "Provide at least one annotation field or note mutation to update."
   );
 
 export async function PATCH(
