@@ -15,6 +15,7 @@ import {
 import { BIRTHDAY_CONFIG } from "@/config/birthday";
 import type {
   AnnotationColor,
+  AnnotationStyle,
   Book,
   BookStatus,
   Collection,
@@ -327,6 +328,7 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
       input: {
         format: "epub" | "pdf";
         color: AnnotationColor;
+        style?: AnnotationStyle;
         text: string;
         note?: string;
         location?: string;
@@ -369,7 +371,14 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
     async (
       bookId: string,
       annotationId: string,
-      patch: { color?: AnnotationColor; note?: string }
+      patch: {
+        color?: AnnotationColor;
+        style?: AnnotationStyle;
+        note?: string;
+        addNoteText?: string;
+        updateNote?: { id: string; text: string };
+        deleteNoteId?: string;
+      }
     ) => {
       const res = await fetch(
         `/api/books/${encodeURIComponent(bookId)}/annotations/${encodeURIComponent(annotationId)}`,

@@ -17,9 +17,13 @@ import {
   MagnifyingGlass,
   MagnifyingGlassMinus,
   MagnifyingGlassPlus,
+  Note,
   NotePencil,
+  PencilSimple,
+  Plus,
   Quotes,
   SlidersHorizontal,
+  TextUnderline,
   Timer,
   Trash,
   UploadSimple,
@@ -27,6 +31,7 @@ import {
 } from "@phosphor-icons/react";
 import type {
   AnnotationColor,
+  AnnotationStyle,
   Book,
   BookQuote,
   PdfNormalizedRect,
@@ -34,6 +39,10 @@ import type {
 } from "@/types/library";
 import { deleteCachedEbook, loadEbookWithCache } from "@/lib/ebook-cache";
 import { sanitizeEpubBuffer } from "@/lib/epub-sanitize";
+import {
+  getAnnotationNotes,
+  getAnnotationStyleKind
+} from "@/lib/reader-annotations";
 import {
   PDF_ZOOM_DEFAULT,
   PDF_ZOOM_MAX,
@@ -200,6 +209,7 @@ interface EbookReaderPaneProps {
     input: {
       format: "epub" | "pdf";
       color: AnnotationColor;
+      style?: AnnotationStyle;
       text: string;
       note?: string;
       location?: string;
@@ -211,9 +221,23 @@ interface EbookReaderPaneProps {
   onUpdateAnnotation?: (
     bookId: string,
     annotationId: string,
-    patch: { color?: AnnotationColor; note?: string }
+    patch: {
+      color?: AnnotationColor;
+      style?: AnnotationStyle;
+      note?: string;
+      addNoteText?: string;
+      updateNote?: { id: string; text: string };
+      deleteNoteId?: string;
+    }
   ) => Promise<ReaderAnnotation>;
   onDeleteAnnotation?: (bookId: string, annotationId: string) => Promise<void>;
+  pendingJumpAnnotation?: {
+    annotationId: string;
+    cfiRange?: string;
+    pageNumber?: number;
+    nonce: number;
+  } | null;
+  onJumpAnnotationHandled?: () => void;
 }
 
 const READER_THEMES: Record<
@@ -336,7 +360,9 @@ export function EbookReaderPane({
   annotations = [],
   onUpsertAnnotation,
   onUpdateAnnotation,
-  onDeleteAnnotation
+  onDeleteAnnotation,
+  pendingJumpAnnotation,
+  onJumpAnnotationHandled
 }: EbookReaderPaneProps) {
   const [readerPrefs, setReaderPrefs] = useState<ReaderPrefs>(() =>
     loadReaderPrefs(book.id, defaultTheme)
@@ -433,10 +459,18 @@ export function EbookReaderPane({
   const [pendingNoteDraft, setPendingNoteDraft] = useState(false);
   const [activeAnnotation, setActiveAnnotation] = useState<{
     annotation: ReaderAnnotation;
-    editing: boolean;
+    composerMode: "add" | string | null;
   } | null>(null);
   const [annotationNoteInput, setAnnotationNoteInput] = useState("");
   const [savingAnnotation, setSavingAnnotation] = useState(false);
+  const [epubNoteBadges, setEpubNoteBadges] = useState<
+    Array<{
+      annotation: ReaderAnnotation;
+      noteCount: number;
+      left: number;
+      top: number;
+    }>
+  >([]);
   const [highlightFilterColor, setHighlightFilterColor] = useState<
     AnnotationColor | "all"
   >("all");
@@ -520,7 +554,10 @@ export function EbookReaderPane({
   const selectedPassageRef = useRef(selectedPassage);
   selectedPassageRef.current = selectedPassage;
   const lastHighlightClickAtRef = useRef<number>(0);
-  const epubRenderedCfisRef = useRef<Set<string>>(new Set());
+  const epubRenderedMarksRef = useRef<Map<string, "highlight" | "underline">>(
+    new Map()
+  );
+  const handledJumpNonceRef = useRef<number>(0);
   const epubReadyNonceState = useState(0);
   const epubReadyNonce = epubReadyNonceState[0];
   const bumpEpubReadyNonce = epubReadyNonceState[1];
@@ -1011,7 +1048,7 @@ export function EbookReaderPane({
               if (Date.now() - lastHighlightClickAtRef.current < 320) return;
               if (
                 activeAnnotationRef.current &&
-                !activeAnnotationRef.current.editing
+                !activeAnnotationRef.current.composerMode
               ) {
                 setActiveAnnotation(null);
               }
@@ -1296,15 +1333,74 @@ export function EbookReaderPane({
     emitProgressDebounced
   ]);
 
-  // Sync persistent EPUB highlights onto epub.js rendition (respecting showAnnotations & light/dark theme)
+  const recomputeEpubNoteBadges = useCallback(() => {
+    if (
+      book.ebookFormat !== "epub" ||
+      !readerPrefsRef.current.showAnnotations ||
+      !epubContainerRef.current
+    ) {
+      setEpubNoteBadges([]);
+      return;
+    }
+    const container = epubContainerRef.current;
+    const vp = container.getBoundingClientRect();
+    if (vp.width <= 0 || vp.height <= 0) {
+      setEpubNoteBadges([]);
+      return;
+    }
+    const annById = new Map(annotationsRef.current.map((a) => [a.id, a]));
+    const next: Array<{
+      annotation: ReaderAnnotation;
+      noteCount: number;
+      left: number;
+      top: number;
+    }> = [];
+    const seen = new Set<string>();
+    const groups = container.querySelectorAll("svg g[data-id]");
+    groups.forEach((g) => {
+      const id = g.getAttribute("data-id");
+      if (!id || seen.has(id)) return;
+      const ann = annById.get(id);
+      if (!ann) return;
+      const noteCount = getAnnotationNotes(ann).length;
+      if (noteCount === 0) return;
+      const rects = g.querySelectorAll("rect");
+      if (rects.length === 0) return;
+      const lastRect = rects[rects.length - 1].getBoundingClientRect();
+      if (
+        lastRect.width <= 0 ||
+        lastRect.height <= 0 ||
+        lastRect.right < vp.left + 2 ||
+        lastRect.left > vp.right - 2 ||
+        lastRect.bottom < vp.top + 2 ||
+        lastRect.top > vp.bottom - 2
+      ) {
+        return;
+      }
+      seen.add(id);
+      const badgeW = noteCount > 1 ? 30 : 22;
+      const left = Math.max(
+        4,
+        Math.min(vp.width - badgeW - 4, lastRect.right - vp.left - 2)
+      );
+      const top = Math.max(
+        4,
+        Math.min(vp.height - 24, lastRect.top - vp.top - 8)
+      );
+      next.push({ annotation: ann, noteCount, left, top });
+    });
+    setEpubNoteBadges(next);
+  }, [book.ebookFormat]);
+
+  // Sync persistent EPUB highlights & underlines onto epub.js rendition (respecting showAnnotations & light/dark theme)
   useEffect(() => {
     if (book.ebookFormat !== "epub") return;
     const rendition = epubRenditionRef.current;
     if (!rendition?.annotations) return;
 
-    for (const oldCfi of epubRenderedCfisRef.current) {
+    for (const [oldCfi, oldKind] of epubRenderedMarksRef.current.entries()) {
       try {
-        rendition.annotations.remove(oldCfi, "highlight");
+        rendition.annotations.remove(oldCfi, oldKind);
       } catch {
         // ignore if view detached
       }
@@ -1328,9 +1424,12 @@ export function EbookReaderPane({
         );
       }
     }
-    epubRenderedCfisRef.current.clear();
+    epubRenderedMarksRef.current.clear();
 
-    if (!readerPrefs.showAnnotations) return;
+    if (!readerPrefs.showAnnotations) {
+      setEpubNoteBadges([]);
+      return;
+    }
 
     const epubAnns = annotations.filter(
       (a) => a.format === "epub" && a.cfiRange
@@ -1338,45 +1437,151 @@ export function EbookReaderPane({
     for (const ann of epubAnns) {
       if (!ann.cfiRange) continue;
       const palette = getAnnotationStyle(ann.color, readerTheme);
-      const hasNote = Boolean(ann.note && ann.note.trim().length > 0);
+      const styleKind = getAnnotationStyleKind(ann);
+      const notes = getAnnotationNotes(ann);
+      const hasNote = notes.length > 0;
+      const onMarkClick = (evt?: Event) => {
+        if (evt?.type === "touchstart") return;
+        lastHighlightClickAtRef.current = Date.now();
+        setSelectedPassage(null);
+        setPendingNoteDraft(false);
+        setAnnotationNoteInput("");
+        setActiveAnnotation({ annotation: ann, composerMode: null });
+      };
       try {
-        rendition.annotations.highlight(
-          ann.cfiRange,
-          { id: ann.id },
-          (evt?: Event) => {
-            if (evt?.type === "touchstart") return;
-            lastHighlightClickAtRef.current = Date.now();
-            setSelectedPassage(null);
-            setPendingNoteDraft(false);
-            setAnnotationNoteInput(ann.note || "");
-            setActiveAnnotation({ annotation: ann, editing: false });
-          },
-          // marks-pane passes className directly to classList.add() — MUST be a single token with no spaces
-          hasNote ? "endpaper-hl-noted" : "endpaper-hl",
-          {
-            fill: palette.fill,
-            "fill-opacity": palette.opacity,
-            "mix-blend-mode": palette.mixBlendMode,
-            ...(hasNote
-              ? {
-                  stroke: palette.border,
-                  "stroke-width": "1.5",
-                  "stroke-opacity": "0.95"
-                }
-              : {})
-          }
-        );
-        epubRenderedCfisRef.current.add(ann.cfiRange);
+        if (styleKind === "underline") {
+          rendition.annotations.underline(
+            ann.cfiRange,
+            { id: ann.id, color: ann.color },
+            onMarkClick,
+            // marks-pane passes className directly to classList.add() — MUST be a single token with no spaces
+            hasNote ? "endpaper-ul-noted" : "endpaper-ul",
+            {
+              stroke: palette.border,
+              "stroke-opacity": "0.92",
+              "mix-blend-mode": palette.mixBlendMode
+            }
+          );
+        } else {
+          rendition.annotations.highlight(
+            ann.cfiRange,
+            { id: ann.id, color: ann.color },
+            onMarkClick,
+            hasNote ? "endpaper-hl-noted" : "endpaper-hl",
+            {
+              fill: palette.fill,
+              "fill-opacity": palette.opacity,
+              "mix-blend-mode": palette.mixBlendMode,
+              ...(hasNote
+                ? {
+                    stroke: palette.border,
+                    "stroke-width": "1.5",
+                    "stroke-opacity": "0.95"
+                  }
+                : {})
+            }
+          );
+        }
+        epubRenderedMarksRef.current.set(ann.cfiRange, styleKind);
       } catch {
         // ignore invalid CFI
       }
     }
+    const raf = requestAnimationFrame(() => recomputeEpubNoteBadges());
+    return () => cancelAnimationFrame(raf);
   }, [
     book.ebookFormat,
     annotations,
     readerPrefs.showAnnotations,
     readerTheme,
-    epubReadyNonce
+    epubReadyNonce,
+    recomputeEpubNoteBadges
+  ]);
+
+  // Reposition EPUB clickable note badges after page turns, typography reflows, or viewport resizes
+  useEffect(() => {
+    if (book.ebookFormat !== "epub") return;
+    const raf = requestAnimationFrame(() => recomputeEpubNoteBadges());
+    const timer = window.setTimeout(() => recomputeEpubNoteBadges(), 180);
+    const onWinResize = () => recomputeEpubNoteBadges();
+    window.addEventListener("resize", onWinResize);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+      window.removeEventListener("resize", onWinResize);
+    };
+  }, [
+    book.ebookFormat,
+    currentEpubCfi,
+    readerPrefs.fontSizePct,
+    readerPrefs.lineHeight,
+    readerPrefs.fontFamily,
+    readerPrefs.margins,
+    readerPrefs.showAnnotations,
+    recomputeEpubNoteBadges
+  ]);
+
+  // Keep activeAnnotation synchronized with latest annotations prop (e.g. edits from Notes tab or Drawer)
+  useEffect(() => {
+    setActiveAnnotation((prev) => {
+      if (!prev) return null;
+      const fresh = annotations.find((a) => a.id === prev.annotation.id);
+      if (!fresh) return null;
+      if (fresh === prev.annotation) return prev;
+      return { ...prev, annotation: fresh };
+    });
+  }, [annotations]);
+
+  // Handle cross-tab "Jump to word" requests from BookDetailSheet's Notes tab (including cold mounts)
+  useEffect(() => {
+    if (!pendingJumpAnnotation) return;
+    if (handledJumpNonceRef.current === pendingJumpAnnotation.nonce) return;
+
+    const isEpubReady =
+      book.ebookFormat === "epub" &&
+      epubReadyNonce > 0 &&
+      Boolean(epubRenditionRef.current);
+    const isPdfReady = book.ebookFormat === "pdf" && pdfNumPages > 0;
+    if (!isEpubReady && !isPdfReady) return;
+
+    handledJumpNonceRef.current = pendingJumpAnnotation.nonce;
+    if (!readerPrefsRef.current.showAnnotations) {
+      updatePrefs({ showAnnotations: true });
+    }
+    if (
+      book.ebookFormat === "epub" &&
+      pendingJumpAnnotation.cfiRange &&
+      epubRenditionRef.current?.display
+    ) {
+      void epubRenditionRef.current.display(pendingJumpAnnotation.cfiRange);
+    } else if (
+      book.ebookFormat === "pdf" &&
+      typeof pendingJumpAnnotation.pageNumber === "number"
+    ) {
+      const clamped = Math.max(
+        1,
+        Math.min(pdfNumPages, pendingJumpAnnotation.pageNumber)
+      );
+      setPdfPage(clamped);
+    }
+    const targetAnn = annotations.find(
+      (a) => a.id === pendingJumpAnnotation.annotationId
+    );
+    if (targetAnn) {
+      setSelectedPassage(null);
+      setPendingNoteDraft(false);
+      setAnnotationNoteInput("");
+      setActiveAnnotation({ annotation: targetAnn, composerMode: null });
+    }
+    onJumpAnnotationHandled?.();
+  }, [
+    pendingJumpAnnotation,
+    book.ebookFormat,
+    epubReadyNonce,
+    pdfNumPages,
+    annotations,
+    updatePrefs,
+    onJumpAnnotationHandled
   ]);
 
   // Listen to iOS Safari / desktop selectionchange inside PDF transparent TextLayer or fallback text box
@@ -1554,7 +1759,7 @@ export function EbookReaderPane({
         if (Date.now() - lastHighlightClickAtRef.current < 320) return;
         if (
           activeAnnotationRef.current &&
-          !activeAnnotationRef.current.editing
+          !activeAnnotationRef.current.composerMode
         ) {
           setActiveAnnotation(null);
         }
@@ -1896,15 +2101,22 @@ export function EbookReaderPane({
 
   const handleCreateHighlightFromSelection = async (
     color: AnnotationColor,
-    openNoteEditor = false
+    openNoteEditor = false,
+    styleOverride?: AnnotationStyle
   ) => {
     if (!selectedPassage || !onUpsertAnnotation || !book.ebookFormat) return;
+    const style = styleOverride ?? readerPrefs.defaultAnnotationStyle;
     setSavingAnnotation(true);
     try {
-      updatePrefs({ defaultHighlightColor: color, showAnnotations: true });
+      updatePrefs({
+        defaultHighlightColor: color,
+        defaultAnnotationStyle: style,
+        showAnnotations: true
+      });
       const saved = await onUpsertAnnotation(book.id, {
         format: book.ebookFormat,
         color,
+        style,
         text: selectedPassage.text,
         location: selectedPassage.location,
         ...(selectedPassage.cfiRange
@@ -1921,10 +2133,12 @@ export function EbookReaderPane({
       setPendingNoteDraft(false);
       clearReaderSelection();
       if (openNoteEditor) {
-        setAnnotationNoteInput(saved.note || "");
-        setActiveAnnotation({ annotation: saved, editing: true });
+        setAnnotationNoteInput("");
+        setActiveAnnotation({ annotation: saved, composerMode: "add" });
       } else {
-        showToast("Highlighted passage.");
+        showToast(
+          style === "underline" ? "Underlined passage." : "Highlighted passage."
+        );
       }
     } catch {
       showToast("Could not save highlight.");
@@ -1935,7 +2149,11 @@ export function EbookReaderPane({
 
   const handleUpdateActiveAnnotation = async (patch: {
     color?: AnnotationColor;
+    style?: AnnotationStyle;
     note?: string;
+    addNoteText?: string;
+    updateNote?: { id: string; text: string };
+    deleteNoteId?: string;
     closeAfter?: boolean;
   }) => {
     if (!activeAnnotation || !onUpdateAnnotation) return;
@@ -1946,22 +2164,39 @@ export function EbookReaderPane({
         activeAnnotation.annotation.id,
         {
           ...(patch.color ? { color: patch.color } : {}),
-          ...(patch.note !== undefined ? { note: patch.note } : {})
+          ...(patch.style ? { style: patch.style } : {}),
+          ...(patch.note !== undefined ? { note: patch.note } : {}),
+          ...(patch.addNoteText !== undefined
+            ? { addNoteText: patch.addNoteText }
+            : {}),
+          ...(patch.updateNote ? { updateNote: patch.updateNote } : {}),
+          ...(patch.deleteNoteId ? { deleteNoteId: patch.deleteNoteId } : {})
         }
       );
-      if (patch.color) {
-        updatePrefs({ defaultHighlightColor: patch.color, showAnnotations: true });
+      if (patch.color || patch.style) {
+        updatePrefs({
+          ...(patch.color ? { defaultHighlightColor: patch.color } : {}),
+          ...(patch.style ? { defaultAnnotationStyle: patch.style } : {}),
+          showAnnotations: true
+        });
       }
+      const isNoteSave =
+        patch.note !== undefined ||
+        patch.addNoteText !== undefined ||
+        patch.updateNote !== undefined;
       if (patch.closeAfter) {
         setActiveAnnotation(null);
       } else {
+        if (isNoteSave) {
+          setAnnotationNoteInput("");
+        }
         setActiveAnnotation((prev) =>
           prev
             ? {
                 annotation: updated,
-                editing: patch.note !== undefined ? false : prev.editing
+                composerMode: isNoteSave ? null : prev.composerMode
               }
-            : { annotation: updated, editing: false }
+            : { annotation: updated, composerMode: null }
         );
       }
     } catch {
@@ -2128,6 +2363,7 @@ export function EbookReaderPane({
   return (
     <div
       data-testid="ebook-reader-pane"
+      data-reader-theme={readerTheme}
       className={`flex h-full flex-col ${
         focusMode ? "bg-[var(--paper)]" : ""
       }`}
@@ -2943,7 +3179,7 @@ export function EbookReaderPane({
                             : "Hidden on page"}
                         </button>
 
-                        {annotations.some((a) => a.note) && (
+                        {annotations.some((a) => getAnnotationNotes(a).length > 0) && (
                           <button
                             type="button"
                             onClick={() => setDrawerShowNotes((v) => !v)}
@@ -3002,6 +3238,8 @@ export function EbookReaderPane({
                             )
                             .map((ann) => {
                               const pal = getAnnotationStyle(ann.color, readerTheme);
+                              const styleKind = getAnnotationStyleKind(ann);
+                              const annNotes = getAnnotationNotes(ann);
                               return (
                                 <li
                                   key={ann.id}
@@ -3011,10 +3249,17 @@ export function EbookReaderPane({
                                   <p className="serif text-sm leading-relaxed text-[var(--ink)]">
                                     &ldquo;{ann.text}&rdquo;
                                   </p>
-                                  {drawerShowNotes && ann.note && (
-                                    <p className="mt-2 rounded-lg border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 py-2 text-xs leading-relaxed text-[var(--ink)]">
-                                      {ann.note}
-                                    </p>
+                                  {drawerShowNotes && annNotes.length > 0 && (
+                                    <ul className="mt-2 space-y-1.5">
+                                      {annNotes.map((n) => (
+                                        <li
+                                          key={n.id}
+                                          className="rounded-lg border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 py-2 text-xs leading-relaxed text-[var(--ink)]"
+                                        >
+                                          {n.text}
+                                        </li>
+                                      ))}
+                                    </ul>
                                   )}
                                   <div className="mt-2 flex items-center justify-between gap-2">
                                     <span className="mono truncate text-[10px] text-[var(--muted)]">
@@ -3022,6 +3267,12 @@ export function EbookReaderPane({
                                         (ann.pageNumber
                                           ? `Page ${ann.pageNumber}`
                                           : "Highlight")}
+                                      {styleKind === "underline"
+                                        ? " · Underline"
+                                        : ""}
+                                      {annNotes.length > 0
+                                        ? ` · ${annNotes.length} ${annNotes.length === 1 ? "note" : "notes"}`
+                                        : ""}
                                     </span>
                                     <div className="flex shrink-0 items-center gap-1.5">
                                       <button
@@ -3034,10 +3285,10 @@ export function EbookReaderPane({
                                             cfi: ann.cfiRange,
                                             pageNumber: ann.pageNumber
                                           });
-                                          setAnnotationNoteInput(ann.note || "");
+                                          setAnnotationNoteInput("");
                                           setActiveAnnotation({
                                             annotation: ann,
-                                            editing: false
+                                            composerMode: null
                                           });
                                         }}
                                         className="lbl rounded-full bg-[var(--cobalt-soft)] px-2.5 py-0.5 text-[10px] text-[var(--cobalt)] hover:bg-[var(--cobalt)] hover:text-white"
@@ -3313,11 +3564,53 @@ export function EbookReaderPane({
                     : "py-1"
                 }`}
               >
-                <div
-                  ref={epubContainerRef}
-                  data-testid="epub-viewport"
-                  className="h-full w-full"
-                />
+                <div className="relative h-full w-full">
+                  <div
+                    ref={epubContainerRef}
+                    data-testid="epub-viewport"
+                    className="h-full w-full"
+                  />
+                  {readerPrefs.showAnnotations && epubNoteBadges.length > 0 && (
+                    <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+                      {epubNoteBadges.map((b) => {
+                        const pal = getAnnotationStyle(
+                          b.annotation.color,
+                          readerTheme
+                        );
+                        return (
+                          <button
+                            key={b.annotation.id}
+                            type="button"
+                            data-testid="epub-note-badge"
+                            data-annotation-id={b.annotation.id}
+                            data-kindle-chrome="true"
+                            aria-label={`Open ${b.noteCount} ${b.noteCount === 1 ? "note" : "notes"} for ${b.annotation.text.slice(0, 32)}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              lastHighlightClickAtRef.current = Date.now();
+                              setSelectedPassage(null);
+                              setPendingNoteDraft(false);
+                              setAnnotationNoteInput("");
+                              setActiveAnnotation({
+                                annotation: b.annotation,
+                                composerMode: null
+                              });
+                            }}
+                            style={{
+                              left: `${b.left}px`,
+                              top: `${b.top}px`,
+                              backgroundColor: pal.swatch
+                            }}
+                            className="pointer-events-auto absolute flex h-5 min-w-5 items-center justify-center gap-0.5 rounded-full px-1 text-[9.5px] font-semibold text-white shadow-sm ring-1 ring-white/80 transition-transform hover:scale-110"
+                          >
+                            <Note size={10} weight="fill" />
+                            {b.noteCount > 1 && <span>{b.noteCount}</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
             ) : (
               <div
@@ -3340,7 +3633,7 @@ export function EbookReaderPane({
                       data-zoom-multiplier={pdfZoomMultiplier.toFixed(2)}
                       className="block shrink-0 rounded-lg shadow-md"
                     />
-                    {/* Persistent normalized PDF highlights & hidden-note markers */}
+                    {/* Persistent normalized PDF highlights, underlines & clickable note badges */}
                     {readerPrefs.showAnnotations && (
                       <div
                         data-testid="pdf-highlights-layer"
@@ -3356,44 +3649,78 @@ export function EbookReaderPane({
                           )
                           .map((ann) => {
                             const pal = getAnnotationStyle(ann.color, readerTheme);
-                            const hasNote = Boolean(
-                              ann.note && ann.note.trim().length > 0
+                            const styleKind = getAnnotationStyleKind(ann);
+                            const annNotes = getAnnotationNotes(ann);
+                            const hasNote = annNotes.length > 0;
+                            const lastRect = ann.rects![ann.rects!.length - 1];
+                            const openPdfInspector = (
+                              e: React.MouseEvent<HTMLButtonElement>
+                            ) => {
+                              e.stopPropagation();
+                              lastHighlightClickAtRef.current = Date.now();
+                              setSelectedPassage(null);
+                              setPendingNoteDraft(false);
+                              setAnnotationNoteInput("");
+                              setActiveAnnotation({
+                                annotation: ann,
+                                composerMode: null
+                              });
+                            };
+                            return (
+                              <div key={ann.id}>
+                                {ann.rects!.map((rect, idx) => (
+                                  <button
+                                    key={`${ann.id}-${idx}`}
+                                    type="button"
+                                    data-testid="pdf-highlight-rect"
+                                    data-annotation-style={styleKind}
+                                    data-kindle-chrome="true"
+                                    aria-label={
+                                      hasNote
+                                        ? `${styleKind === "underline" ? "Underline" : "Highlight"} with ${annNotes.length} ${annNotes.length === 1 ? "note" : "notes"}: ${ann.text.slice(0, 40)}`
+                                        : `${styleKind === "underline" ? "Underline" : "Highlight"}: ${ann.text.slice(0, 40)}`
+                                    }
+                                    onClick={openPdfInspector}
+                                    style={{
+                                      left: `${rect.x * 100}%`,
+                                      top: `${rect.y * 100}%`,
+                                      width: `${rect.w * 100}%`,
+                                      height: `${rect.h * 100}%`,
+                                      backgroundColor:
+                                        styleKind === "underline"
+                                          ? "transparent"
+                                          : pal.fillRgba,
+                                      borderBottom:
+                                        styleKind === "underline" || hasNote
+                                          ? `2px solid ${pal.border}`
+                                          : undefined
+                                    }}
+                                    className="pointer-events-auto absolute rounded-[2px] transition-opacity hover:opacity-75"
+                                  />
+                                ))}
+                                {hasNote && lastRect && (
+                                  <button
+                                    type="button"
+                                    data-testid="pdf-note-badge"
+                                    data-annotation-id={ann.id}
+                                    data-kindle-chrome="true"
+                                    aria-label={`Open ${annNotes.length} ${annNotes.length === 1 ? "note" : "notes"} for ${ann.text.slice(0, 32)}`}
+                                    onClick={openPdfInspector}
+                                    style={{
+                                      left: `${Math.min(93, (lastRect.x + lastRect.w) * 100)}%`,
+                                      top: `${Math.max(0.5, lastRect.y * 100 - 1.2)}%`,
+                                      backgroundColor: pal.swatch
+                                    }}
+                                    className="pointer-events-auto absolute flex h-5 min-w-5 -translate-y-1/2 items-center justify-center gap-0.5 rounded-full px-1 text-[9.5px] font-semibold text-white shadow-sm ring-1 ring-white/80 transition-transform hover:scale-110"
+                                  >
+                                    <Note size={10} weight="fill" />
+                                    {annNotes.length > 1 && (
+                                      <span>{annNotes.length}</span>
+                                    )}
+                                  </button>
+                                )}
+                              </div>
                             );
-                            return ann.rects!.map((rect, idx) => (
-                              <button
-                                key={`${ann.id}-${idx}`}
-                                type="button"
-                                data-testid="pdf-highlight-rect"
-                                data-kindle-chrome="true"
-                                aria-label={
-                                  hasNote
-                                    ? `Highlight with note: ${ann.text.slice(0, 40)}`
-                                    : `Highlight: ${ann.text.slice(0, 40)}`
-                                }
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  lastHighlightClickAtRef.current = Date.now();
-                                  setSelectedPassage(null);
-                                  setPendingNoteDraft(false);
-                                  setAnnotationNoteInput(ann.note || "");
-                                  setActiveAnnotation({
-                                    annotation: ann,
-                                    editing: false
-                                  });
-                                }}
-                                style={{
-                                  left: `${rect.x * 100}%`,
-                                  top: `${rect.y * 100}%`,
-                                  width: `${rect.w * 100}%`,
-                                  height: `${rect.h * 100}%`,
-                                  backgroundColor: pal.fillRgba,
-                                  borderBottom: hasNote
-                                    ? `2px solid ${pal.border}`
-                                    : undefined
-                                }}
-                                className="pointer-events-auto absolute rounded-[2px] transition-opacity hover:opacity-70"
-                              />
-                            ));
                           })}
                       </div>
                     )}
@@ -3713,36 +4040,93 @@ export function EbookReaderPane({
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div
-                        className="flex items-center gap-1.5"
-                        role="group"
-                        aria-label="Highlight color"
-                      >
-                        <HighlighterCircle
-                          size={15}
-                          className="text-[var(--muted)]"
-                        />
-                        {ANNOTATION_PALETTE.map((c) => (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <div
+                          className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
+                          role="group"
+                          aria-label="Annotation style"
+                        >
                           <button
-                            key={c.id}
                             type="button"
-                            disabled={savingAnnotation}
-                            aria-label={`Highlight ${c.label}`}
-                            onClick={() =>
-                              void handleCreateHighlightFromSelection(c.id, false)
+                            aria-label="Highlight style"
+                            aria-pressed={
+                              readerPrefs.defaultAnnotationStyle === "highlight"
                             }
-                            className={`flex h-7 w-7 items-center justify-center rounded-full border transition-transform hover:scale-110 ${
-                              readerPrefs.defaultHighlightColor === c.id
-                                ? "border-[var(--ink)] ring-1 ring-[var(--ink)]"
-                                : "border-[var(--hairline)]"
+                            onClick={() =>
+                              updatePrefs({ defaultAnnotationStyle: "highlight" })
+                            }
+                            className={`flex h-6 w-7 items-center justify-center rounded-full transition-colors ${
+                              readerPrefs.defaultAnnotationStyle === "highlight"
+                                ? "bg-[var(--ink)] text-[var(--sheet)]"
+                                : "text-[var(--muted)] hover:text-[var(--ink)]"
                             }`}
+                            title="Highlight fill"
                           >
-                            <span
-                              className="h-4 w-4 rounded-full"
-                              style={{ backgroundColor: c.swatch }}
-                            />
+                            <HighlighterCircle size={13} />
                           </button>
-                        ))}
+                          <button
+                            type="button"
+                            aria-label="Underline style"
+                            aria-pressed={
+                              readerPrefs.defaultAnnotationStyle === "underline"
+                            }
+                            onClick={() =>
+                              updatePrefs({ defaultAnnotationStyle: "underline" })
+                            }
+                            className={`flex h-6 w-7 items-center justify-center rounded-full transition-colors ${
+                              readerPrefs.defaultAnnotationStyle === "underline"
+                                ? "bg-[var(--ink)] text-[var(--sheet)]"
+                                : "text-[var(--muted)] hover:text-[var(--ink)]"
+                            }`}
+                            title="Underline"
+                          >
+                            <TextUnderline size={13} />
+                          </button>
+                        </div>
+
+                        <div
+                          className="flex items-center gap-1.5"
+                          role="group"
+                          aria-label="Highlight color"
+                        >
+                          {ANNOTATION_PALETTE.map((c) => (
+                            <button
+                              key={c.id}
+                              type="button"
+                              disabled={savingAnnotation}
+                              aria-label={`Highlight ${c.label}`}
+                              onClick={() =>
+                                void handleCreateHighlightFromSelection(
+                                  c.id,
+                                  false
+                                )
+                              }
+                              className={`flex h-7 w-7 items-center justify-center rounded-full border transition-transform hover:scale-110 ${
+                                readerPrefs.defaultHighlightColor === c.id
+                                  ? "border-[var(--ink)] ring-1 ring-[var(--ink)]"
+                                  : "border-[var(--hairline)]"
+                              }`}
+                            >
+                              {readerPrefs.defaultAnnotationStyle ===
+                              "underline" ? (
+                                <span
+                                  className="serif text-xs font-semibold leading-none"
+                                  style={{
+                                    color: "var(--ink)",
+                                    borderBottom: `2.5px solid ${c.swatch}`
+                                  }}
+                                >
+                                  A
+                                </span>
+                              ) : (
+                                <span
+                                  className="h-4 w-4 rounded-full"
+                                  style={{ backgroundColor: c.swatch }}
+                                />
+                              )}
+                            </button>
+                          ))}
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-1.5">
@@ -3777,143 +4161,318 @@ export function EbookReaderPane({
                     )}
                   </div>
                 ) : activeAnnotation ? (
-                  <div
-                    data-testid="annotation-inspector-card"
-                    className="flex flex-col gap-2.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <p className="serif line-clamp-2 text-xs italic text-[var(--muted)]">
-                          &ldquo;{activeAnnotation.annotation.text}&rdquo;
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setActiveAnnotation(null)}
-                        className="lbl shrink-0 rounded-full border border-[var(--hairline)] px-2.5 py-1 text-[10px] text-[var(--ink)]"
-                        aria-label="Hide note"
+                  (() => {
+                    const activeNotes = getAnnotationNotes(
+                      activeAnnotation.annotation
+                    );
+                    const activeStyleKind = getAnnotationStyleKind(
+                      activeAnnotation.annotation
+                    );
+                    const isComposing = activeAnnotation.composerMode !== null;
+                    return (
+                      <div
+                        data-testid="annotation-inspector-card"
+                        className="flex flex-col gap-2.5"
                       >
-                        Hide
-                      </button>
-                    </div>
-
-                    {activeAnnotation.editing ? (
-                      <div className="flex flex-col gap-2">
-                        <textarea
-                          autoFocus
-                          rows={2}
-                          value={annotationNoteInput}
-                          onChange={(e) => setAnnotationNoteInput(e.target.value)}
-                          placeholder="Write your note for this passage..."
-                          data-testid="annotation-note-input"
-                          className="stationery-input serif w-full p-2.5 text-base leading-snug sm:text-sm"
-                        />
-                        <div className="flex items-center justify-end gap-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <p className="serif line-clamp-2 text-xs italic text-[var(--muted)]">
+                              &ldquo;{activeAnnotation.annotation.text}&rdquo;
+                            </p>
+                          </div>
                           <button
                             type="button"
-                            onClick={() =>
-                              setActiveAnnotation((prev) =>
-                                prev ? { ...prev, editing: false } : null
-                              )
-                            }
-                            className="lbl box-btn h-8 px-3 text-[10.5px]"
+                            onClick={() => setActiveAnnotation(null)}
+                            className="lbl shrink-0 rounded-full border border-[var(--hairline)] px-2.5 py-1 text-[10px] text-[var(--ink)]"
+                            aria-label="Hide note"
                           >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            disabled={savingAnnotation}
-                            onClick={() =>
-                              void handleUpdateActiveAnnotation({
-                                note: annotationNoteInput,
-                                closeAfter: false
-                              })
-                            }
-                            className="lbl box-btn box-btn-solid h-8 px-3.5 text-[10.5px]"
-                          >
-                            Save Note
+                            Hide
                           </button>
                         </div>
-                      </div>
-                    ) : activeAnnotation.annotation.note ? (
-                      <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--ink)]">
-                        {activeAnnotation.annotation.note}
-                      </div>
-                    ) : null}
 
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div
-                        className="flex items-center gap-1.5"
-                        role="group"
-                        aria-label="Change highlight color"
-                      >
-                        {ANNOTATION_PALETTE.map((c) => (
-                          <button
-                            key={c.id}
-                            type="button"
-                            disabled={savingAnnotation}
-                            aria-label={`Change color to ${c.label}`}
-                            onClick={() =>
-                              void handleUpdateActiveAnnotation({ color: c.id })
-                            }
-                            className={`flex h-7 w-7 items-center justify-center rounded-full border ${
-                              activeAnnotation.annotation.color === c.id
-                                ? "border-[var(--ink)] ring-1 ring-[var(--ink)]"
-                                : "border-[var(--hairline)]"
-                            }`}
+                        {activeNotes.length > 0 && (
+                          <ul
+                            data-testid="annotation-notes-thread"
+                            className="max-h-36 space-y-1.5 overflow-y-auto pr-0.5"
                           >
-                            <span
-                              className="h-4 w-4 rounded-full"
-                              style={{ backgroundColor: c.swatch }}
-                            />
-                          </button>
-                        ))}
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        {!activeAnnotation.editing && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setAnnotationNoteInput(
-                                activeAnnotation.annotation.note || ""
+                            {activeNotes.map((noteItem) => {
+                              const isEditingThis =
+                                activeAnnotation.composerMode === noteItem.id;
+                              return (
+                                <li
+                                  key={noteItem.id}
+                                  data-testid="annotation-note-item"
+                                  className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--ink)]"
+                                >
+                                  {isEditingThis ? (
+                                    <div className="flex flex-col gap-2">
+                                      <textarea
+                                        autoFocus
+                                        rows={2}
+                                        value={annotationNoteInput}
+                                        onChange={(e) =>
+                                          setAnnotationNoteInput(e.target.value)
+                                        }
+                                        placeholder="Edit your note..."
+                                        data-testid="annotation-note-input"
+                                        className="stationery-input serif w-full p-2 text-base leading-snug sm:text-sm"
+                                      />
+                                      <div className="flex items-center justify-end gap-2">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setActiveAnnotation((prev) =>
+                                              prev
+                                                ? { ...prev, composerMode: null }
+                                                : null
+                                            )
+                                          }
+                                          className="lbl box-btn h-7 px-2.5 text-[10px]"
+                                        >
+                                          Cancel
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={savingAnnotation}
+                                          onClick={() =>
+                                            void handleUpdateActiveAnnotation({
+                                              updateNote: {
+                                                id: noteItem.id,
+                                                text: annotationNoteInput
+                                              }
+                                            })
+                                          }
+                                          className="lbl box-btn box-btn-solid h-7 px-3 text-[10px]"
+                                        >
+                                          Save Note
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="min-w-0 flex-1">
+                                        <p className="whitespace-pre-wrap leading-relaxed">
+                                          {noteItem.text}
+                                        </p>
+                                        <p className="mono mt-1 text-[9.5px] text-[var(--muted)]">
+                                          {new Date(
+                                            noteItem.updatedAt ||
+                                              noteItem.createdAt
+                                          ).toLocaleString(undefined, {
+                                            month: "short",
+                                            day: "numeric",
+                                            hour: "numeric",
+                                            minute: "2-digit"
+                                          })}
+                                        </p>
+                                      </div>
+                                      <div className="flex shrink-0 items-center gap-1">
+                                        <button
+                                          type="button"
+                                          aria-label="Edit note entry"
+                                          onClick={() => {
+                                            setAnnotationNoteInput(noteItem.text);
+                                            setActiveAnnotation((prev) =>
+                                              prev
+                                                ? {
+                                                    ...prev,
+                                                    composerMode: noteItem.id
+                                                  }
+                                                : null
+                                            );
+                                          }}
+                                          className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--sheet)] hover:text-[var(--ink)]"
+                                        >
+                                          <PencilSimple size={12} />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={savingAnnotation}
+                                          aria-label="Delete note entry"
+                                          onClick={() =>
+                                            void handleUpdateActiveAnnotation({
+                                              deleteNoteId: noteItem.id
+                                            })
+                                          }
+                                          className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--sheet)] hover:text-[var(--danger)]"
+                                        >
+                                          <Trash size={12} />
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+                                </li>
                               );
-                              setActiveAnnotation((prev) =>
-                                prev ? { ...prev, editing: true } : null
-                              );
-                            }}
-                            className="lbl box-btn h-8 px-2.5 text-[10.5px]"
-                          >
-                            <NotePencil size={13} />
-                            {activeAnnotation.annotation.note
-                              ? "Edit Note"
-                              : "+ Note"}
-                          </button>
+                            })}
+                          </ul>
                         )}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handlePromoteAnnotationToQuote(
-                              activeAnnotation.annotation
-                            )
-                          }
-                          className="lbl box-btn h-8 px-2.5 text-[10.5px]"
-                        >
-                          <Quotes size={12} />
-                          Save Quote
-                        </button>
-                        <button
-                          type="button"
-                          disabled={savingAnnotation}
-                          onClick={() => void handleDeleteActiveAnnotation()}
-                          aria-label="Delete highlight"
-                          className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--hairline)] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
-                        >
-                          <Trash size={13} />
-                        </button>
+
+                        {activeAnnotation.composerMode === "add" && (
+                          <div className="flex flex-col gap-2">
+                            <textarea
+                              autoFocus
+                              rows={2}
+                              value={annotationNoteInput}
+                              onChange={(e) =>
+                                setAnnotationNoteInput(e.target.value)
+                              }
+                              placeholder="Write your note for this passage..."
+                              data-testid="annotation-note-input"
+                              className="stationery-input serif w-full p-2.5 text-base leading-snug sm:text-sm"
+                            />
+                            <div className="flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setActiveAnnotation((prev) =>
+                                    prev ? { ...prev, composerMode: null } : null
+                                  )
+                                }
+                                className="lbl box-btn h-8 px-3 text-[10.5px]"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                disabled={
+                                  savingAnnotation ||
+                                  annotationNoteInput.trim().length === 0
+                                }
+                                onClick={() =>
+                                  void handleUpdateActiveAnnotation({
+                                    addNoteText: annotationNoteInput
+                                  })
+                                }
+                                className="lbl box-btn box-btn-solid h-8 px-3.5 text-[10.5px]"
+                              >
+                                Save Note
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <div
+                              className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
+                              role="group"
+                              aria-label="Change annotation style"
+                            >
+                              <button
+                                type="button"
+                                disabled={savingAnnotation}
+                                aria-label="Use highlight style"
+                                aria-pressed={activeStyleKind === "highlight"}
+                                onClick={() =>
+                                  void handleUpdateActiveAnnotation({
+                                    style: "highlight"
+                                  })
+                                }
+                                className={`flex h-6 w-7 items-center justify-center rounded-full transition-colors ${
+                                  activeStyleKind === "highlight"
+                                    ? "bg-[var(--ink)] text-[var(--sheet)]"
+                                    : "text-[var(--muted)] hover:text-[var(--ink)]"
+                                }`}
+                                title="Highlight fill"
+                              >
+                                <HighlighterCircle size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingAnnotation}
+                                aria-label="Use underline style"
+                                aria-pressed={activeStyleKind === "underline"}
+                                onClick={() =>
+                                  void handleUpdateActiveAnnotation({
+                                    style: "underline"
+                                  })
+                                }
+                                className={`flex h-6 w-7 items-center justify-center rounded-full transition-colors ${
+                                  activeStyleKind === "underline"
+                                    ? "bg-[var(--ink)] text-[var(--sheet)]"
+                                    : "text-[var(--muted)] hover:text-[var(--ink)]"
+                                }`}
+                                title="Underline"
+                              >
+                                <TextUnderline size={13} />
+                              </button>
+                            </div>
+
+                            <div
+                              className="flex items-center gap-1.5"
+                              role="group"
+                              aria-label="Change highlight color"
+                            >
+                              {ANNOTATION_PALETTE.map((c) => (
+                                <button
+                                  key={c.id}
+                                  type="button"
+                                  disabled={savingAnnotation}
+                                  aria-label={`Change color to ${c.label}`}
+                                  onClick={() =>
+                                    void handleUpdateActiveAnnotation({
+                                      color: c.id
+                                    })
+                                  }
+                                  className={`flex h-7 w-7 items-center justify-center rounded-full border ${
+                                    activeAnnotation.annotation.color === c.id
+                                      ? "border-[var(--ink)] ring-1 ring-[var(--ink)]"
+                                      : "border-[var(--hairline)]"
+                                  }`}
+                                >
+                                  <span
+                                    className="h-4 w-4 rounded-full"
+                                    style={{ backgroundColor: c.swatch }}
+                                  />
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            {!isComposing && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAnnotationNoteInput("");
+                                  setActiveAnnotation((prev) =>
+                                    prev ? { ...prev, composerMode: "add" } : null
+                                  );
+                                }}
+                                className="lbl box-btn h-8 px-2.5 text-[10.5px]"
+                              >
+                                <Plus size={12} weight="bold" />
+                                {activeNotes.length > 0
+                                  ? "Add note"
+                                  : "Note"}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handlePromoteAnnotationToQuote(
+                                  activeAnnotation.annotation
+                                )
+                              }
+                              className="lbl box-btn h-8 px-2.5 text-[10.5px]"
+                            >
+                              <Quotes size={12} />
+                              Save Quote
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingAnnotation}
+                              onClick={() => void handleDeleteActiveAnnotation()}
+                              aria-label="Delete highlight"
+                              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--hairline)] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                            >
+                              <Trash size={13} />
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
+                    );
+                  })()
                 ) : (
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-medium text-[var(--cobalt)]">
