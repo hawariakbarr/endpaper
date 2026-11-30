@@ -490,7 +490,7 @@ describe("Async Ebook Attach Jobs Seam", () => {
     expect(updateBook).toHaveBeenCalledTimes(1);
   });
 
-  it("maps LibgenDownloadError to 502, LibgenInvalidRefError to 400, and 50 MB errors to 413", () => {
+  it("maps LibgenDownloadError to 502, LibgenInvalidRefError to 400, and size-limit errors to 413", () => {
     expect(mapAttachError(new LibgenDownloadError("CDN unreachable"))).toEqual({
       message: "CDN unreachable",
       status: 502
@@ -500,9 +500,9 @@ describe("Async Ebook Attach Jobs Seam", () => {
       status: 400
     });
     expect(
-      mapAttachError(new Error("Remote ebook exceeds the 50 MB size limit."))
+      mapAttachError(new Error("Remote ebook exceeds the 150 MB size limit."))
     ).toEqual({
-      message: "Remote ebook exceeds the 50 MB size limit.",
+      message: "Remote ebook exceeds the 150 MB size limit.",
       status: 413
     });
   });

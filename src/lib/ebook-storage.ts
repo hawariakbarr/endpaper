@@ -4,7 +4,33 @@ import crypto from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { EbookFormat } from "@/types/library";
 
-export const MAX_EBOOK_BYTES = 50 * 1024 * 1024; // 50 MB max per ebook
+export const MAX_EBOOK_MB = 150;
+export const MAX_EBOOK_BYTES = MAX_EBOOK_MB * 1024 * 1024; // 150 MB max per ebook
+export const REMOTE_EBOOK_SIZE_ERROR = `Remote ebook exceeds the ${MAX_EBOOK_MB} MB size limit.`;
+
+export function parseSizeStringToBytes(
+  raw?: string | number | null
+): number | null {
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) && raw >= 0 ? raw : null;
+  }
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) {
+    const num = Number(trimmed);
+    return Number.isFinite(num) && num >= 0 ? num : null;
+  }
+  const match = /(\d+(?:[.,]\d+)?)\s*(GB|GIB|MB|MIB|KB|KIB|B)\b/i.exec(trimmed);
+  if (!match) return null;
+  const value = Number(match[1].replace(",", "."));
+  if (!Number.isFinite(value) || value < 0) return null;
+  const unit = match[2].toUpperCase();
+  if (unit === "GB" || unit === "GIB") return Math.round(value * 1024 * 1024 * 1024);
+  if (unit === "MB" || unit === "MIB") return Math.round(value * 1024 * 1024);
+  if (unit === "KB" || unit === "KIB") return Math.round(value * 1024);
+  return Math.round(value);
+}
 
 const EBOOKS_DIR = path.join(process.cwd(), ".data", "ebooks");
 const EBOOKS_BUCKET = "ebooks";
@@ -186,13 +212,13 @@ export async function fetchApprovedRemoteBuffer(
 
     const declaredLen = Number(res.headers.get("content-length") || 0);
     if (declaredLen > maxBytes) {
-      throw new Error("Remote ebook exceeds the 50 MB size limit.");
+      throw new Error(REMOTE_EBOOK_SIZE_ERROR);
     }
 
     if (!res.body) {
       const ab = await res.arrayBuffer();
       if (ab.byteLength > maxBytes) {
-        throw new Error("Remote ebook exceeds the 50 MB size limit.");
+        throw new Error(REMOTE_EBOOK_SIZE_ERROR);
       }
       return Buffer.from(ab);
     }
@@ -207,7 +233,7 @@ export async function fetchApprovedRemoteBuffer(
         total += value.byteLength;
         if (total > maxBytes) {
           await reader.cancel().catch(() => undefined);
-          throw new Error("Remote ebook exceeds the 50 MB size limit.");
+          throw new Error(REMOTE_EBOOK_SIZE_ERROR);
         }
         chunks.push(value);
       }
@@ -227,7 +253,7 @@ export async function saveEbookFile(
     throw new Error("Ebook file is empty.");
   }
   if (buffer.length > MAX_EBOOK_BYTES) {
-    throw new Error("Ebook file exceeds the 50 MB size limit.");
+    throw new Error(`Ebook file exceeds the ${MAX_EBOOK_MB} MB size limit.`);
   }
   if (!validateEbookMagicBytes(buffer, format)) {
     throw new Error(

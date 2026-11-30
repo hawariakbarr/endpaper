@@ -103,7 +103,7 @@ export function mapAttachError(err: unknown): { message: string; status: number 
   const msg = err instanceof Error ? err.message : "Failed to attach ebook";
   const status = msg.includes("approved")
     ? 403
-    : msg.includes("50 MB")
+    : /size limit|ebook limit|upload limit/i.test(msg)
       ? 413
       : 400;
   return { message: msg, status };

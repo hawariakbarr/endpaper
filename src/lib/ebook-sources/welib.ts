@@ -2,7 +2,9 @@ import path from "node:path";
 import zlib from "node:zlib";
 import {
   MAX_EBOOK_BYTES,
-  isBlockedMetadataHost
+  REMOTE_EBOOK_SIZE_ERROR,
+  isBlockedMetadataHost,
+  parseSizeStringToBytes
 } from "@/lib/ebook-storage";
 import type { EbookFormat, EbookMatch } from "@/types/library";
 import { languageLabelSuffix, normalizeToIsoLanguage } from "@/lib/language";
@@ -11,7 +13,7 @@ const WELIB_BASE = "https://welib.gl";
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const SLOW_DOWNLOAD_TIMEOUT_MS = 20_000;
-const CDN_TIMEOUT_MS = 45_000;
+const CDN_TIMEOUT_MS = 60_000;
 const MD5_RETRY_SLEEP_MS = 60_000;
 const MAX_COUNTDOWN_SLEEP_SECONDS = 35;
 
@@ -137,13 +139,13 @@ async function readResponseBytesBounded(
 ): Promise<Buffer> {
   const declaredLen = Number(res.headers.get("content-length") || 0);
   if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
-    throw new Error("Remote ebook exceeds the 50 MB size limit.");
+    throw new Error(REMOTE_EBOOK_SIZE_ERROR);
   }
 
   if (!res.body) {
     const ab = await res.arrayBuffer();
     if (ab.byteLength > maxBytes) {
-      throw new Error("Remote ebook exceeds the 50 MB size limit.");
+      throw new Error(REMOTE_EBOOK_SIZE_ERROR);
     }
     return Buffer.from(ab);
   }
@@ -158,7 +160,7 @@ async function readResponseBytesBounded(
       total += value.byteLength;
       if (total > maxBytes) {
         await reader.cancel().catch(() => undefined);
-        throw new Error("Remote ebook exceeds the 50 MB size limit.");
+        throw new Error(REMOTE_EBOOK_SIZE_ERROR);
       }
       chunks.push(value);
     }
@@ -274,6 +276,10 @@ export function parseWelibSearchHtml(html: string): EbookMatch[] {
     const sizeToken = tokens.find((t) =>
       /^\d+(?:\.\d+)?\s*(?:KB|MB|GB|B)$/i.test(t)
     );
+    const sizeBytes = parseSizeStringToBytes(sizeToken);
+    if (sizeBytes !== null && sizeBytes > MAX_EBOOK_BYTES) {
+      continue;
+    }
     const yearToken = tokens.find((t) => /^(1\d{3}|20\d{2})$/.test(t));
     const publishedYear = yearToken ? Number(yearToken) : undefined;
     const languageToken = tokens.find(

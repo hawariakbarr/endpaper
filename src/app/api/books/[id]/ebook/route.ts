@@ -6,6 +6,7 @@ import {
   fetchApprovedRemoteBuffer,
   isApprovedRemoteEbookUrl,
   MAX_EBOOK_BYTES,
+  MAX_EBOOK_MB,
   readEbookFile,
   saveEbookFile
 } from "@/lib/ebook-storage";
@@ -200,7 +201,7 @@ export async function POST(
       }
       if (file.size > MAX_EBOOK_BYTES) {
         return NextResponse.json(
-          { error: "File exceeds the 50 MB ebook limit." },
+          { error: `File exceeds the ${MAX_EBOOK_MB} MB ebook limit.` },
           { status: 413 }
         );
       }

@@ -1365,7 +1365,7 @@ export function EbookReaderPane({
               Read {book.title} in your built-in reader
             </h3>
             <p className="mt-2 max-w-md text-sm leading-relaxed text-[var(--muted)]">
-              Attach your own EPUB or PDF file (up to 50 MB). It stays private
+              Attach your own EPUB or PDF file (up to 150 MB). It stays private
               in your library, caches offline in your browser, syncs your page
               bookmark automatically, and saves highlights straight into
               Mila&apos;s Quotes.

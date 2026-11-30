@@ -449,5 +449,35 @@ describe("Z-Library EAPI client", () => {
       expect(results.some((m) => m.source === "zlib")).toBe(false);
       expect(results.some((m) => m.source === "welib")).toBe(false);
     });
+
+    it("keeps illustrated books <= 150 MB and filters out results > MAX_EBOOK_BYTES", () => {
+      const parsed = parseZlibSearchPayload({
+        success: 1,
+        books: [
+          {
+            id: 86069616,
+            hash: "fc7496",
+            title: "Murakami T",
+            author: "Haruki Murakami",
+            extension: "epub",
+            filesize: 97853235,
+            filesizeString: "93.32 MB",
+            language: "English"
+          },
+          {
+            id: 99999999,
+            hash: "aa11bb",
+            title: "Huge Art Omnibus",
+            author: "Haruki Murakami",
+            extension: "pdf",
+            filesize: 185 * 1024 * 1024,
+            filesizeString: "185.0 MB",
+            language: "English"
+          }
+        ]
+      });
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0].downloadUrl).toBe("zlib:86069616:fc7496");
+    });
   });
 });

@@ -3,7 +3,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {
   MAX_EBOOK_BYTES,
-  isBlockedMetadataHost
+  REMOTE_EBOOK_SIZE_ERROR,
+  isBlockedMetadataHost,
+  parseSizeStringToBytes
 } from "@/lib/ebook-storage";
 import type { EbookFormat, EbookMatch } from "@/types/library";
 import { languageLabelSuffix, normalizeToIsoLanguage } from "@/lib/language";
@@ -11,7 +13,7 @@ import { languageLabelSuffix, normalizeToIsoLanguage } from "@/lib/language";
 const DEFAULT_ZLIB_DOMAIN = "https://z-lib.gd";
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const EAPI_TIMEOUT_MS = 15_000;
-const CDN_TIMEOUT_MS = 30_000;
+const CDN_TIMEOUT_MS = 60_000;
 
 export class ZlibInvalidRefError extends Error {
   constructor(message: string) {
@@ -107,13 +109,13 @@ async function readResponseBytesBounded(
 ): Promise<Buffer> {
   const declaredLen = Number(res.headers.get("content-length") || 0);
   if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
-    throw new Error("Remote ebook exceeds the 50 MB size limit.");
+    throw new Error(REMOTE_EBOOK_SIZE_ERROR);
   }
 
   if (!res.body) {
     const ab = await res.arrayBuffer();
     if (ab.byteLength > maxBytes) {
-      throw new Error("Remote ebook exceeds the 50 MB size limit.");
+      throw new Error(REMOTE_EBOOK_SIZE_ERROR);
     }
     return Buffer.from(ab);
   }
@@ -128,7 +130,7 @@ async function readResponseBytesBounded(
       total += value.byteLength;
       if (total > maxBytes) {
         await reader.cancel().catch(() => undefined);
-        throw new Error("Remote ebook exceeds the 50 MB size limit.");
+        throw new Error(REMOTE_EBOOK_SIZE_ERROR);
       }
       chunks.push(value);
     }
@@ -203,6 +205,13 @@ export function parseZlibSearchPayload(json: unknown): EbookMatch[] {
     const hashStr = typeof item.hash === "string" ? item.hash.trim() : "";
     const title = typeof item.title === "string" ? item.title.trim() : "";
     if (!/^\d+$/.test(idStr) || !/^[a-zA-Z0-9]{4,16}$/.test(hashStr) || !title) {
+      continue;
+    }
+
+    const sizeBytes =
+      parseSizeStringToBytes(item.filesize) ??
+      parseSizeStringToBytes(item.filesizeString);
+    if (sizeBytes !== null && sizeBytes > MAX_EBOOK_BYTES) {
       continue;
     }
 

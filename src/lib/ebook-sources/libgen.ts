@@ -2,7 +2,12 @@ import http from "node:http";
 import https from "node:https";
 import { SocksProxyAgent } from "socks-proxy-agent";
 import type { EbookFormat, EbookMatch } from "@/types/library";
-import { isBlockedMetadataHost } from "@/lib/ebook-storage";
+import {
+  MAX_EBOOK_BYTES,
+  REMOTE_EBOOK_SIZE_ERROR,
+  isBlockedMetadataHost,
+  parseSizeStringToBytes
+} from "@/lib/ebook-storage";
 import { languageLabelSuffix, normalizeToIsoLanguage } from "@/lib/language";
 
 const DEFAULT_LIBGEN_DOMAIN = "https://libgen.li";
@@ -15,8 +20,7 @@ const DEFAULT_MIN_THROTTLE_PROBE_MS = 10_000;
 const DEFAULT_PROGRESS_INTERVAL_MS = 400;
 const THROTTLE_CHECK_MIN_BYTES = 4 * 1024 * 1024;
 const PREFERRED_MAX_EPUB_BYTES = 8 * 1024 * 1024;
-const MAX_EBOOK_BYTES = 50 * 1024 * 1024;
-const SIZE_LIMIT_ERROR_MESSAGE = "Remote ebook exceeds the 50 MB size limit.";
+const SIZE_LIMIT_ERROR_MESSAGE = REMOTE_EBOOK_SIZE_ERROR;
 const MAX_REDIRECT_HOPS = 5;
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -500,6 +504,10 @@ export function parseLibgenSearchHtml(html: string): EbookMatch[] {
 
     const sizeMatch = /\/file\.php\?id=\d+"[^>]*>([^<]+)</i.exec(row);
     const sizeToken = sizeMatch ? stripTags(sizeMatch[1]) : "";
+    const sizeBytes = parseSizeStringToBytes(sizeToken);
+    if (sizeBytes !== null && sizeBytes > MAX_EBOOK_BYTES) {
+      continue;
+    }
 
     const label = `${
       sizeToken ? `LibGen · ${ext} · ${sizeToken}` : `LibGen · ${ext}`
@@ -531,23 +539,11 @@ export function parseLibgenSourceRef(ref: string): string {
   return match[1].toLowerCase();
 }
 
-function parseSizeLabelToBytes(label: string): number | null {
-  const match = /(\d+(?:\.\d+)?)\s*(GB|MB|KB|B)\b/i.exec(label);
-  if (!match) return null;
-  const value = Number(match[1]);
-  if (!Number.isFinite(value) || value < 0) return null;
-  const unit = match[2].toUpperCase();
-  if (unit === "GB") return value * 1024 * 1024 * 1024;
-  if (unit === "MB") return value * 1024 * 1024;
-  if (unit === "KB") return value * 1024;
-  return value;
-}
-
 function rankByPreferredSize(matches: EbookMatch[]): EbookMatch[] {
   const preferred: EbookMatch[] = [];
   const oversized: EbookMatch[] = [];
   for (const match of matches) {
-    const bytes = parseSizeLabelToBytes(match.label);
+    const bytes = parseSizeStringToBytes(match.label);
     if (bytes !== null && bytes > PREFERRED_MAX_EPUB_BYTES) {
       oversized.push(match);
     } else {

@@ -212,7 +212,7 @@ describe("LibGen libgen.li client", () => {
       ).rejects.toThrow(LibgenDownloadError);
     });
 
-    it("throws a 50 MB limit error (not LibgenDownloadError) when Content-Length exceeds 50 MB", async () => {
+    it("throws a 150 MB limit error (not LibgenDownloadError) when Content-Length exceeds 150 MB", async () => {
       const adsHtml = `<a href="get.php?md5=17ba04c1dd9cde1eb29d31d88e8696d8&amp;key=KEY1">dl</a>`;
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
@@ -221,7 +221,7 @@ describe("LibGen libgen.li client", () => {
         }
         return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
           status: 200,
-          headers: { "content-length": String(51 * 1024 * 1024) }
+          headers: { "content-length": String(151 * 1024 * 1024) }
         });
       });
 
@@ -231,7 +231,7 @@ describe("LibGen libgen.li client", () => {
       } catch (err) {
         expect(err).toBeInstanceOf(Error);
         expect(err).not.toBeInstanceOf(LibgenDownloadError);
-        expect((err as Error).message).toContain("50 MB");
+        expect((err as Error).message).toContain("150 MB");
       }
     });
 
@@ -424,6 +424,16 @@ describe("LibGen libgen.li client", () => {
       });
       const matches = await discoverLegalEbooks("anything");
       expect(Array.isArray(matches)).toBe(true);
+    });
+
+    it("keeps rows <= 150 MB and filters out rows > MAX_EBOOK_BYTES in parseLibgenSearchHtml", () => {
+      const html = `<table>
+        <tr><td><a href="edition.php?id=1">Murakami T</a></td><td>Haruki Murakami</td><td>Pub</td><td><nobr>2021</nobr></td><td>English</td><td>0</td><td><nobr><a href="/file.php?id=1">93 MB</a></nobr></td><td>epub</td><td><a href="/ads.php?md5=a732ec1040c283c456550ddbb4c6066b">1</a></td></tr>
+        <tr><td><a href="edition.php?id=2">Giant Scan</a></td><td>Haruki Murakami</td><td>Pub</td><td><nobr>2021</nobr></td><td>English</td><td>0</td><td><nobr><a href="/file.php?id=2">195 MB</a></nobr></td><td>pdf</td><td><a href="/ads.php?md5=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb">1</a></td></tr>
+      </table>`;
+      const parsed = parseLibgenSearchHtml(html);
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0].downloadUrl).toBe("libgen:a732ec1040c283c456550ddbb4c6066b");
     });
   });
 });

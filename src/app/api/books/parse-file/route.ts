@@ -8,9 +8,8 @@ import {
   parsePdfMetadata
 } from "@/lib/parsers";
 import { parseLibraryCsv } from "@/lib/csv-import";
+import { MAX_EBOOK_BYTES, MAX_EBOOK_MB } from "@/lib/ebook-storage";
 import type { BookSearchCandidate } from "@/types/library";
-
-const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50MB cap for EPUB/PDF reader + parse
 
 export async function POST(request: Request) {
   if (!(await isAuthenticated())) {
@@ -27,9 +26,9 @@ export async function POST(request: Request) {
       );
     }
 
-    if (file.size > MAX_UPLOAD_BYTES) {
+    if (file.size > MAX_EBOOK_BYTES) {
       return NextResponse.json(
-        { error: "File exceeds the 50 MB upload limit." },
+        { error: `File exceeds the ${MAX_EBOOK_MB} MB upload limit.` },
         { status: 413 }
       );
     }

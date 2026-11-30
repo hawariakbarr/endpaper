@@ -434,5 +434,23 @@ describe("WeLib client", () => {
       expect(sleeps).toEqual([]);
       expect(fetchMock).toHaveBeenCalledTimes(2);
     });
+
+    it("keeps illustrated books <= 150 MB and filters out cards > MAX_EBOOK_BYTES", () => {
+      const html = `
+        <div class="book-card">
+          <a href="/md5/a732ec1040c283c456550ddbb4c6066b"><h2>Murakami T : The T-Shirts I Love</h2></a>
+          <a href="/search?q=Haruki">Haruki Murakami</a>
+          <div class="overflow-x-auto"><span>epub</span><span>97.7 MB</span><span>English</span></div>
+        </div>
+        <div class="book-card">
+          <a href="/md5/ffffffffffffffffffffffffffffffff"><h2>Oversized Scan</h2></a>
+          <a href="/search?q=Haruki">Haruki Murakami</a>
+          <div class="overflow-x-auto"><span>pdf</span><span>182.4 MB</span><span>English</span></div>
+        </div>
+      `;
+      const parsed = parseWelibSearchHtml(html);
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0].downloadUrl).toBe("welib:a732ec1040c283c456550ddbb4c6066b");
+    });
   });
 });
