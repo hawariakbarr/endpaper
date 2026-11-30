@@ -206,6 +206,24 @@ export interface JournalPage {
   updatedAt: string;
 }
 
+export type BirthdayStoryTemplate = "cover" | "dedication" | "colophon";
+export type BirthdayStoryCardTheme = "paper" | "night";
+
+export interface BirthdayStoryMeta {
+  editionSubtitle: string;
+  byline: string;
+  chapterNumber?: string;
+  specDate: string;
+  specEdition: string;
+  specGenre: string;
+  dedicationQuote: string;
+  photoFocusX: number; // 0..100
+  photoFocusY: number; // 0..100
+  photoZoom: number; // 1..2.2
+  preferredTemplate: BirthdayStoryTemplate;
+  preferredCardTheme: BirthdayStoryCardTheme;
+}
+
 export interface Book {
   id: string;
   title: string;
@@ -226,6 +244,8 @@ export interface Book {
   format: BookFormat;
   isFavorite: boolean;
   isPersonalJournal: boolean;
+  isBirthdayEdition?: boolean;
+  birthdayStoryMeta?: BirthdayStoryMeta;
   progressMode: ProgressMode;
   currentPage: number;
   percentComplete: number;
@@ -283,6 +303,7 @@ export interface LibrarySettings {
   id: string;
   yearlyGoal: number;
   birthdayLetterSeen: boolean;
+  birthdayBookSeeded?: boolean;
   theme: "paper" | "night";
   opdsUrl?: string;
   updatedAt: string;

@@ -3,10 +3,12 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
+  BIRTHDAY_EDITION_BOOK_ID,
   STARTER_BOOKS,
   STARTER_COLLECTIONS,
   STARTER_JOURNAL_PAGES,
-  STARTER_SESSIONS
+  STARTER_SESSIONS,
+  buildBirthdayEditionBook
 } from "@/config/birthday";
 import { isAiConfigured } from "@/lib/ai";
 import {
@@ -105,14 +107,19 @@ function defaultSettings(): LibrarySettings {
     id: "mila",
     yearlyGoal: 24,
     birthdayLetterSeen: false,
+    birthdayBookSeeded: true,
     theme: "paper",
     updatedAt: new Date().toISOString()
   };
 }
 
 function initialSeedStore(): LocalStoreShape {
+  const starter = structuredClone(STARTER_BOOKS);
+  const birthdayBook = buildBirthdayEditionBook();
+  const insertAt = starter[0]?.isPersonalJournal ? 1 : 0;
+  starter.splice(insertAt, 0, birthdayBook);
   return {
-    books: structuredClone(STARTER_BOOKS),
+    books: starter,
     collections: structuredClone(STARTER_COLLECTIONS),
     journalPages: structuredClone(STARTER_JOURNAL_PAGES),
     readingSessions: structuredClone(STARTER_SESSIONS),
@@ -167,11 +174,40 @@ async function readLocalStore(): Promise<
       ? parsed.readerAnnotations.map(normalizeReaderAnnotation)
       : [];
     const validColIds = new Set(collections.map((c) => c.id));
+    const books = parsed.books.map((b) => normalizeBookRecord(b, validColIds));
+    let settings = parsed.settings;
+
+    // One-time idempotent backfill of Mila's December 1 Birthday Edition keepsake book on existing live libraries
+    if (!settings?.birthdayBookSeeded) {
+      const alreadyHasBirthday = books.some(
+        (b) => b.isBirthdayEdition || b.id === BIRTHDAY_EDITION_BOOK_ID
+      );
+      if (!alreadyHasBirthday) {
+        const insertAt = books[0]?.isPersonalJournal ? 1 : 0;
+        books.splice(insertAt, 0, buildBirthdayEditionBook());
+      }
+      settings = {
+        ...defaultSettings(),
+        ...settings,
+        birthdayBookSeeded: true
+      };
+      const migrated = {
+        ...parsed,
+        books,
+        collections,
+        readerAnnotations,
+        settings
+      };
+      await writeLocalStore(migrated);
+      return migrated;
+    }
+
     return {
       ...parsed,
       collections,
       readerAnnotations,
-      books: parsed.books.map((b) => normalizeBookRecord(b, validColIds))
+      books,
+      settings
     };
   } catch {
     const seed = initialSeedStore();
@@ -510,9 +546,9 @@ export async function getLibrarySnapshot(): Promise<LibrarySnapshot> {
   }
 
   const store = await readLocalStore();
-  const books = [...store.books].sort(
-    (a, b) => Number(b.isPersonalJournal) - Number(a.isPersonalJournal)
-  );
+  const pinRank = (b: Book) =>
+    b.isPersonalJournal ? 2 : b.isBirthdayEdition ? 1 : 0;
+  const books = [...store.books].sort((a, b) => pinRank(b) - pinRank(a));
   return {
     books,
     collections: store.collections,

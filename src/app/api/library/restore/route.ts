@@ -53,6 +53,23 @@ const backupBookSchema = z.object({
   format: z.enum(["physical", "kindle", "both"]).default("physical"),
   isFavorite: z.boolean().default(false),
   isPersonalJournal: z.boolean().default(false),
+  isBirthdayEdition: z.boolean().optional(),
+  birthdayStoryMeta: z
+    .object({
+      editionSubtitle: z.string().max(120),
+      byline: z.string().max(120),
+      chapterNumber: z.string().max(24).optional(),
+      specDate: z.string().max(60),
+      specEdition: z.string().max(60),
+      specGenre: z.string().max(80),
+      dedicationQuote: z.string().max(600),
+      photoFocusX: z.number().min(0).max(100),
+      photoFocusY: z.number().min(0).max(100),
+      photoZoom: z.number().min(1).max(2.2),
+      preferredTemplate: z.enum(["cover", "dedication", "colophon"]),
+      preferredCardTheme: z.enum(["paper", "night"])
+    })
+    .optional(),
   progressMode: z.enum(["pages", "percent"]).default("pages"),
   currentPage: z.number().int().nonnegative().default(0),
   percentComplete: z.number().int().min(0).max(100).default(0),
@@ -158,6 +175,7 @@ const backupSchema = z.object({
         id: z.string(),
         yearlyGoal: z.number().int().min(1).max(365),
         birthdayLetterSeen: z.boolean(),
+        birthdayBookSeeded: z.boolean().optional(),
         theme: z.enum(["paper", "night"]),
         opdsUrl: z
           .string()

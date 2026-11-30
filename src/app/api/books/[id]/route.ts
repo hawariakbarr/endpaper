@@ -16,6 +16,21 @@ const bookGenreEnum = z.enum(
   BOOK_GENRES as unknown as [BookGenre, ...BookGenre[]]
 );
 
+const birthdayStoryMetaSchema = z.object({
+  editionSubtitle: z.string().max(120),
+  byline: z.string().max(120),
+  chapterNumber: z.string().max(24).optional(),
+  specDate: z.string().max(60),
+  specEdition: z.string().max(60),
+  specGenre: z.string().max(80),
+  dedicationQuote: z.string().max(600),
+  photoFocusX: z.number().min(0).max(100),
+  photoFocusY: z.number().min(0).max(100),
+  photoZoom: z.number().min(1).max(2.2),
+  preferredTemplate: z.enum(["cover", "dedication", "colophon"]),
+  preferredCardTheme: z.enum(["paper", "night"])
+});
+
 const patchBookSchema = z.object({
   title: z.string().trim().min(1).max(240).optional(),
   subtitle: z.string().max(240).nullable().optional(),
@@ -33,6 +48,7 @@ const patchBookSchema = z.object({
   status: z.enum(["reading", "finished", "want_to_read", "paused"]).optional(),
   format: z.enum(["physical", "kindle", "both"]).optional(),
   isFavorite: z.boolean().optional(),
+  birthdayStoryMeta: birthdayStoryMetaSchema.optional(),
   progressMode: z.enum(["pages", "percent"]).optional(),
   currentPage: z.number().int().min(0).optional(),
   percentComplete: z.number().int().min(0).max(100).optional(),
