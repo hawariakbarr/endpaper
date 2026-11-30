@@ -155,6 +155,30 @@ export function BookDetailSheet({
     [pages]
   );
 
+  const bookQuotes = useMemo(() => {
+    const seen = new Set<string>();
+    const list: BookQuote[] = [];
+    for (const p of sortedPages) {
+      const sourceQuotes =
+        localPage && p.id === localPage.id ? localPage.quotes : p.quotes;
+      for (const q of sourceQuotes) {
+        if (!seen.has(q.id)) {
+          seen.add(q.id);
+          list.push(q);
+        }
+      }
+    }
+    if (localPage && !sortedPages.some((p) => p.id === localPage.id)) {
+      for (const q of localPage.quotes) {
+        if (!seen.has(q.id)) {
+          seen.add(q.id);
+          list.push(q);
+        }
+      }
+    }
+    return list;
+  }, [sortedPages, localPage]);
+
   // Sync active tab, progress field, and stop timer cleanly when closing or switching books
   useEffect(() => {
     if (!book) {
@@ -796,6 +820,8 @@ export function BookDetailSheet({
   const handleSaveReaderQuote = (incoming: {
     text: string;
     location?: string;
+    cfi?: string;
+    pageNumber?: number;
   }) => {
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
@@ -821,6 +847,10 @@ export function BookDetailSheet({
       id: `q-${Date.now().toString(36)}`,
       text: incoming.text.trim(),
       location: incoming.location,
+      ...(incoming.cfi ? { cfi: incoming.cfi } : {}),
+      ...(typeof incoming.pageNumber === "number"
+        ? { pageNumber: incoming.pageNumber }
+        : {}),
       source: "reader",
       createdAt: new Date().toISOString()
     };
@@ -1040,6 +1070,7 @@ export function BookDetailSheet({
                 onBookUpdated={onBookUpdated}
                 onProgressSync={(u) => void handleReaderProgressSync(u)}
                 onSaveQuote={handleSaveReaderQuote}
+                savedQuotes={bookQuotes}
               />
             </div>
 

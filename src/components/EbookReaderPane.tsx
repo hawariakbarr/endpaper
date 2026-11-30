@@ -4,11 +4,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowsIn,
   ArrowsOut,
+  BookmarkSimple,
   BookOpenText,
   CaretLeft,
   CaretRight,
   Columns,
   List,
+  MagnifyingGlass,
   MagnifyingGlassMinus,
   MagnifyingGlassPlus,
   Quotes,
@@ -18,7 +20,7 @@ import {
   UploadSimple,
   X
 } from "@phosphor-icons/react";
-import type { Book } from "@/types/library";
+import type { Book, BookQuote } from "@/types/library";
 import { deleteCachedEbook, loadEbookWithCache } from "@/lib/ebook-cache";
 import { sanitizeEpubBuffer } from "@/lib/epub-sanitize";
 import {
@@ -41,6 +43,19 @@ import {
   type ReaderPrefs,
   type ReaderTheme
 } from "@/lib/reader-prefs";
+import {
+  addReaderBookmark,
+  loadReaderBookmarks,
+  removeReaderBookmark,
+  type ReaderBookmark
+} from "@/lib/reader-bookmarks";
+
+type ReaderDrawerTab = "chapters" | "bookmarks" | "quotes" | "search";
+
+interface EpubSearchHit {
+  cfi: string;
+  excerpt: string;
+}
 
 interface TocItem {
   label: string;
@@ -65,7 +80,13 @@ interface EbookReaderPaneProps {
   onStartTimer: () => void;
   onBookUpdated: (book: Book) => void;
   onProgressSync: (update: ReaderProgressUpdate) => void;
-  onSaveQuote: (quote: { text: string; location?: string }) => void;
+  onSaveQuote: (quote: {
+    text: string;
+    location?: string;
+    cfi?: string;
+    pageNumber?: number;
+  }) => void;
+  savedQuotes?: BookQuote[];
 }
 
 const READER_THEMES: Record<
@@ -171,7 +192,8 @@ export function EbookReaderPane({
   onStartTimer,
   onBookUpdated,
   onProgressSync,
-  onSaveQuote
+  onSaveQuote,
+  savedQuotes = []
 }: EbookReaderPaneProps) {
   const [readerPrefs, setReaderPrefs] = useState<ReaderPrefs>(() =>
     loadReaderPrefs(book.id, defaultTheme)
@@ -186,9 +208,16 @@ export function EbookReaderPane({
 
   useEffect(() => {
     setReaderPrefs(loadReaderPrefs(book.id, defaultTheme));
+    setBookmarks(loadReaderBookmarks(book.id));
+    setCurrentEpubCfi(
+      book.ebookFormat === "epub" && book.ebookBookmark ? book.ebookBookmark : ""
+    );
+    setEpubSearchQuery("");
+    setEpubSearchHits([]);
+    setEpubSearchDone(false);
     setShowKindleUi(false);
     setShowKindleAa(false);
-  }, [book.id, defaultTheme]);
+  }, [book.id, book.ebookFormat, book.ebookBookmark, defaultTheme]);
 
   const updatePrefs = useCallback(
     (patch: Partial<ReaderPrefs>) => {
@@ -220,7 +249,18 @@ export function EbookReaderPane({
   const [error, setError] = useState<string | null>(null);
   const [fromCache, setFromCache] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<ReaderDrawerTab>("chapters");
   const [tocItems, setTocItems] = useState<TocItem[]>([]);
+  const [currentEpubCfi, setCurrentEpubCfi] = useState<string>(
+    book.ebookFormat === "epub" && book.ebookBookmark ? book.ebookBookmark : ""
+  );
+  const [bookmarks, setBookmarks] = useState<ReaderBookmark[]>(() =>
+    loadReaderBookmarks(book.id)
+  );
+  const [epubSearchQuery, setEpubSearchQuery] = useState("");
+  const [epubSearchHits, setEpubSearchHits] = useState<EpubSearchHit[]>([]);
+  const [epubSearching, setEpubSearching] = useState(false);
+  const [epubSearchDone, setEpubSearchDone] = useState(false);
   const [chapterLabel, setChapterLabel] = useState<string>("");
   const [progressPct, setProgressPct] = useState<number>(book.percentComplete || 0);
   const [pdfPage, setPdfPage] = useState<number>(() => {
@@ -561,6 +601,7 @@ export function EbookReaderPane({
           rendition.on("relocated", (location: any) => {
             if (cancelled) return;
             const cfi: string | undefined = location?.start?.cfi;
+            if (cfi) setCurrentEpubCfi(cfi);
             const pctRaw: number | undefined = location?.start?.percentage;
             const href: string | undefined = location?.start?.href;
 
@@ -1165,7 +1206,9 @@ export function EbookReaderPane({
     if (!selectedPassage) return;
     onSaveQuote({
       text: selectedPassage.text,
-      location: selectedPassage.location
+      location: selectedPassage.location,
+      ...(selectedPassage.cfiRange ? { cfi: selectedPassage.cfiRange } : {}),
+      ...(book.ebookFormat === "pdf" ? { pageNumber: pdfPage } : {})
     });
     if (selectedPassage.cfiRange && epubRenditionRef.current?.annotations) {
       try {
@@ -1198,6 +1241,95 @@ export function EbookReaderPane({
         text: sel,
         location: `PDF p. ${pdfPage} / ${pdfNumPages}`
       });
+    }
+  };
+
+  const currentBookmarkMatch = bookmarks.find((b) =>
+    book.ebookFormat === "pdf"
+      ? b.pageNumber === pdfPage
+      : Boolean(currentEpubCfi && b.cfi === currentEpubCfi)
+  );
+
+  const handleToggleCurrentBookmark = () => {
+    if (currentBookmarkMatch) {
+      setBookmarks(removeReaderBookmark(book.id, currentBookmarkMatch.id));
+      return;
+    }
+    if (book.ebookFormat === "pdf") {
+      const label =
+        pdfNumPages > 0 ? `Page ${pdfPage} / ${pdfNumPages}` : `Page ${pdfPage}`;
+      setBookmarks(addReaderBookmark(book.id, { label, pageNumber: pdfPage }));
+    } else if (currentEpubCfi) {
+      const label = chapterLabel
+        ? `${chapterLabel} (${progressPct}%)`
+        : `${progressPct}% read`;
+      setBookmarks(
+        addReaderBookmark(book.id, { label, cfi: currentEpubCfi })
+      );
+    }
+  };
+
+  const handleJumpToLocation = (target: {
+    cfi?: string;
+    pageNumber?: number;
+  }) => {
+    if (book.ebookFormat === "pdf" && typeof target.pageNumber === "number") {
+      const clamped =
+        pdfNumPages > 0
+          ? Math.max(1, Math.min(pdfNumPages, target.pageNumber))
+          : Math.max(1, target.pageNumber);
+      setPdfPage(clamped);
+      setTocOpen(false);
+    } else if (book.ebookFormat === "epub" && target.cfi) {
+      void epubRenditionRef.current?.display?.(target.cfi);
+      setTocOpen(false);
+    }
+  };
+
+  const handleRunEpubSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = epubSearchQuery.trim();
+    const epubBook = epubBookRef.current;
+    if (!q || !epubBook || book.ebookFormat !== "epub") return;
+    setEpubSearching(true);
+    setEpubSearchDone(false);
+    const hits: EpubSearchHit[] = [];
+    try {
+      const spineItems: Array<{
+        load: (loader: unknown) => Promise<unknown>;
+        find: (query: string) => Array<{ cfi?: string; excerpt?: string }>;
+        unload: () => void;
+      }> = [];
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      epubBook.spine?.each?.((item: any) => spineItems.push(item));
+      for (const section of spineItems) {
+        if (hits.length >= 40) break;
+        try {
+          await section.load(epubBook.load.bind(epubBook));
+          const found = section.find(q) || [];
+          for (const f of found) {
+            if (f?.cfi && f?.excerpt) {
+              hits.push({
+                cfi: f.cfi,
+                excerpt: f.excerpt.replace(/\s+/g, " ").trim()
+              });
+              if (hits.length >= 40) break;
+            }
+          }
+        } catch {
+          // skip unreadable spine section
+        } finally {
+          try {
+            section.unload();
+          } catch {
+            // ignore
+          }
+        }
+      }
+      setEpubSearchHits(hits);
+    } finally {
+      setEpubSearching(false);
+      setEpubSearchDone(true);
     }
   };
 
@@ -1283,18 +1415,56 @@ export function EbookReaderPane({
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
-                {book.ebookFormat === "epub" && tocItems.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setTocOpen((v) => !v)}
-                    className="lbl box-btn h-9 shrink-0 px-2.5 sm:px-3"
-                    aria-label="Toggle table of contents"
-                    aria-expanded={tocOpen}
-                  >
-                    <List size={14} />
-                    <span>Chapters</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  data-testid="reader-drawer-toggle"
+                  onClick={() => {
+                    if (!tocOpen) {
+                      setDrawerTab(
+                        book.ebookFormat === "epub" && tocItems.length > 0
+                          ? "chapters"
+                          : "bookmarks"
+                      );
+                    }
+                    setTocOpen((v) => !v);
+                  }}
+                  className="lbl box-btn h-9 shrink-0 px-2.5 sm:px-3"
+                  aria-label="Toggle reader drawer"
+                  aria-expanded={tocOpen}
+                >
+                  <List size={14} />
+                  <span>
+                    {book.ebookFormat === "epub" ? "Contents" : "Notes"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="reader-bookmark-toggle"
+                  onClick={handleToggleCurrentBookmark}
+                  disabled={book.ebookFormat === "epub" && !currentEpubCfi}
+                  aria-pressed={Boolean(currentBookmarkMatch)}
+                  aria-label={
+                    currentBookmarkMatch
+                      ? "Remove bookmark on this page"
+                      : "Bookmark this page"
+                  }
+                  title={
+                    currentBookmarkMatch
+                      ? "Remove bookmark"
+                      : "Bookmark this page"
+                  }
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-colors sm:h-8 sm:w-8 ${
+                    currentBookmarkMatch
+                      ? "border-transparent bg-[var(--cobalt)] text-white"
+                      : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--cobalt)]"
+                  }`}
+                >
+                  <BookmarkSimple
+                    size={15}
+                    weight={currentBookmarkMatch ? "fill" : "regular"}
+                  />
+                </button>
 
                 <span className="lbl hidden rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10.5px] text-[var(--sage)] md:inline-flex">
                   {book.ebookFormat.toUpperCase()}
@@ -1818,36 +1988,262 @@ export function EbookReaderPane({
               color: activePalette.fg
             }}
           >
-            {/* EPUB Chapter TOC Slide-over Drawer */}
-            {tocOpen && tocItems.length > 0 && (
-              <aside className="absolute top-0 bottom-0 left-0 z-20 w-[min(18rem,85vw)] overflow-y-auto border-r border-[var(--hairline)] bg-[var(--sheet)] p-4 shadow-lg">
-                <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-2.5">
-                  <span className="lbl text-[var(--cobalt)]">Chapters</span>
+            {/* Unified Reader Slide-over Drawer (Chapters, Bookmarks, Quotes, Search) */}
+            {tocOpen && (
+              <aside
+                data-testid="reader-drawer"
+                className="absolute top-0 bottom-0 left-0 z-30 flex w-[min(21rem,88vw)] flex-col border-r border-[var(--hairline)] bg-[var(--sheet)] shadow-xl"
+              >
+                <div className="flex items-center justify-between border-b border-[var(--hairline)] px-4 py-3">
+                  <div className="tabs-scroll flex items-center gap-1 overflow-x-auto">
+                    {book.ebookFormat === "epub" && tocItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setDrawerTab("chapters")}
+                        className={`lbl shrink-0 rounded-full px-2.5 py-1 text-[10px] transition-colors ${
+                          drawerTab === "chapters"
+                            ? "bg-[var(--ink)] text-[var(--sheet)]"
+                            : "text-[var(--muted)] hover:text-[var(--ink)]"
+                        }`}
+                      >
+                        Chapters
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setDrawerTab("bookmarks")}
+                      className={`lbl shrink-0 rounded-full px-2.5 py-1 text-[10px] transition-colors ${
+                        drawerTab === "bookmarks"
+                          ? "bg-[var(--ink)] text-[var(--sheet)]"
+                          : "text-[var(--muted)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      Marks ({bookmarks.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDrawerTab("quotes")}
+                      className={`lbl shrink-0 rounded-full px-2.5 py-1 text-[10px] transition-colors ${
+                        drawerTab === "quotes"
+                          ? "bg-[var(--ink)] text-[var(--sheet)]"
+                          : "text-[var(--muted)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      Quotes ({savedQuotes.length})
+                    </button>
+                    {book.ebookFormat === "epub" && (
+                      <button
+                        type="button"
+                        onClick={() => setDrawerTab("search")}
+                        className={`lbl shrink-0 rounded-full px-2.5 py-1 text-[10px] transition-colors ${
+                          drawerTab === "search"
+                            ? "bg-[var(--ink)] text-[var(--sheet)]"
+                            : "text-[var(--muted)] hover:text-[var(--ink)]"
+                        }`}
+                      >
+                        Search
+                      </button>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() => setTocOpen(false)}
-                    className="flex h-8 w-8 items-center justify-center text-[var(--muted)] hover:text-[var(--ink)]"
-                    aria-label="Close chapters"
+                    className="ml-1 flex h-8 w-8 shrink-0 items-center justify-center text-[var(--muted)] hover:text-[var(--ink)]"
+                    aria-label="Close reader drawer"
                   >
                     <X size={14} />
                   </button>
                 </div>
-                <ul className="mt-2 space-y-1">
-                  {tocItems.map((item, idx) => (
-                    <li key={`${item.href}-${idx}`}>
+
+                <div className="flex-1 overflow-y-auto overscroll-contain p-3.5">
+                  {drawerTab === "chapters" && tocItems.length > 0 && (
+                    <ul className="space-y-1">
+                      {tocItems.map((item, idx) => (
+                        <li key={`${item.href}-${idx}`}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void epubRenditionRef.current?.display?.(item.href);
+                              setTocOpen(false);
+                            }}
+                            className="serif w-full rounded-lg px-2.5 py-2 text-left text-sm text-[var(--ink)] hover:bg-[var(--surface)]"
+                          >
+                            {item.label}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {drawerTab === "bookmarks" && (
+                    <div className="space-y-3">
                       <button
                         type="button"
-                        onClick={() => {
-                          void epubRenditionRef.current?.display?.(item.href);
-                          setTocOpen(false);
-                        }}
-                        className="serif w-full rounded-lg px-2.5 py-2 text-left text-sm text-[var(--ink)] hover:bg-[var(--surface)]"
+                        onClick={handleToggleCurrentBookmark}
+                        disabled={book.ebookFormat === "epub" && !currentEpubCfi}
+                        className="lbl box-btn w-full justify-center py-2 text-[10.5px]"
                       >
-                        {item.label}
+                        <BookmarkSimple
+                          size={13}
+                          weight={currentBookmarkMatch ? "fill" : "regular"}
+                        />
+                        {currentBookmarkMatch
+                          ? "Remove current page bookmark"
+                          : "Bookmark current page"}
                       </button>
-                    </li>
-                  ))}
-                </ul>
+
+                      {bookmarks.length === 0 ? (
+                        <p className="py-6 text-center text-xs text-[var(--muted)]">
+                          No bookmarks yet. Tap the bookmark icon on any page to save your place.
+                        </p>
+                      ) : (
+                        <ul className="space-y-1.5">
+                          {bookmarks.map((bm) => (
+                            <li
+                              key={bm.id}
+                              className="flex items-center justify-between gap-2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2"
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleJumpToLocation({
+                                    cfi: bm.cfi,
+                                    pageNumber: bm.pageNumber
+                                  })
+                                }
+                                className="min-w-0 flex-1 text-left"
+                              >
+                                <span className="serif block truncate text-sm text-[var(--ink)]">
+                                  {bm.label}
+                                </span>
+                                <span className="mono text-[10px] text-[var(--muted)]">
+                                  {bm.createdAt.slice(0, 10)}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBookmarks(
+                                    removeReaderBookmark(book.id, bm.id)
+                                  )
+                                }
+                                aria-label={`Delete bookmark ${bm.label}`}
+                                className="flex h-7 w-7 shrink-0 items-center justify-center text-[var(--muted)] hover:text-[var(--danger)]"
+                              >
+                                <Trash size={13} />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+
+                  {drawerTab === "quotes" && (
+                    <div className="space-y-2.5">
+                      {savedQuotes.length === 0 ? (
+                        <p className="py-6 text-center text-xs text-[var(--muted)]">
+                          No saved quotes yet. Highlight any passage in the reader to save it here and in your journal.
+                        </p>
+                      ) : (
+                        <ul className="space-y-2">
+                          {savedQuotes.map((q) => {
+                            const canJump = Boolean(
+                              (book.ebookFormat === "epub" && q.cfi) ||
+                                (book.ebookFormat === "pdf" &&
+                                  typeof q.pageNumber === "number")
+                            );
+                            return (
+                              <li
+                                key={q.id}
+                                className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3"
+                              >
+                                <p className="serif text-sm leading-relaxed italic text-[var(--ink)]">
+                                  &ldquo;{q.text}&rdquo;
+                                </p>
+                                <div className="mt-2 flex items-center justify-between gap-2">
+                                  <span className="mono truncate text-[10px] text-[var(--muted)]">
+                                    {q.location || q.source}
+                                  </span>
+                                  {canJump && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleJumpToLocation({
+                                          cfi: q.cfi,
+                                          pageNumber: q.pageNumber
+                                        })
+                                      }
+                                      className="lbl shrink-0 rounded-full bg-[var(--cobalt-soft)] px-2.5 py-0.5 text-[10px] text-[var(--cobalt)] hover:bg-[var(--cobalt)] hover:text-white"
+                                    >
+                                      Jump
+                                    </button>
+                                  )}
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+
+                  {drawerTab === "search" && book.ebookFormat === "epub" && (
+                    <div className="space-y-3">
+                      <form
+                        onSubmit={(e) => void handleRunEpubSearch(e)}
+                        className="flex gap-1.5"
+                      >
+                        <input
+                          type="search"
+                          value={epubSearchQuery}
+                          onChange={(e) => setEpubSearchQuery(e.target.value)}
+                          placeholder="Search in this book..."
+                          data-testid="epub-search-input"
+                          className="stationery-input h-9 min-w-0 flex-1 px-3 text-xs"
+                        />
+                        <button
+                          type="submit"
+                          disabled={epubSearching || !epubSearchQuery.trim()}
+                          className="lbl box-btn box-btn-solid h-9 shrink-0 px-3 text-[10px]"
+                        >
+                          <MagnifyingGlass size={13} />
+                          {epubSearching ? "..." : "Find"}
+                        </button>
+                      </form>
+
+                      {epubSearching && (
+                        <p className="py-4 text-center text-xs text-[var(--muted)]">
+                          Searching chapters...
+                        </p>
+                      )}
+
+                      {!epubSearching && epubSearchDone && epubSearchHits.length === 0 && (
+                        <p className="py-4 text-center text-xs text-[var(--muted)]">
+                          No passages matched &ldquo;{epubSearchQuery.trim()}&rdquo;.
+                        </p>
+                      )}
+
+                      {epubSearchHits.length > 0 && (
+                        <ul className="space-y-1.5">
+                          {epubSearchHits.map((hit, idx) => (
+                            <li key={`${hit.cfi}-${idx}`}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleJumpToLocation({ cfi: hit.cfi })
+                                }
+                                className="serif w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-2.5 text-left text-xs leading-relaxed text-[var(--ink)] hover:border-[var(--cobalt)]"
+                              >
+                                &hellip;{hit.excerpt}&hellip;
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
               </aside>
             )}
 

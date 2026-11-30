@@ -142,6 +142,8 @@ export interface BookQuote {
   id: string;
   text: string;
   location?: string;
+  cfi?: string;
+  pageNumber?: number;
   source: "manual" | "kindle" | "reader";
   createdAt: string;
 }

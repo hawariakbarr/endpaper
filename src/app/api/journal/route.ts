@@ -36,6 +36,8 @@ const quoteSchema = z.object({
   id: z.string(),
   text: z.string().min(1),
   location: z.string().optional(),
+  cfi: z.string().max(500).optional(),
+  pageNumber: z.number().int().min(1).max(10000).optional(),
   source: z.enum(["manual", "kindle", "reader"]),
   createdAt: z.string()
 });
