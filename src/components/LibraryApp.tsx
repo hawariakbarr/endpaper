@@ -3,13 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Books,
-  CalendarBlank,
   EnvelopeSimple,
   ListBullets,
   MagnifyingGlass,
   Moon,
   Notebook,
   Plus,
+  Sparkle,
   Sun
 } from "@phosphor-icons/react";
 import { BIRTHDAY_CONFIG } from "@/config/birthday";
@@ -38,7 +38,7 @@ import { BookDetailSheet } from "@/components/BookDetailSheet";
 import { AddBookModal } from "@/components/AddBookModal";
 import { QuickJumpModal } from "@/components/QuickJumpModal";
 import { BirthdayLetterModal } from "@/components/BirthdayLetterModal";
-import { ReadingLogModal } from "@/components/ReadingLogModal";
+import { ReadingWrapUpModal } from "@/components/ReadingWrapUpModal";
 import {
   formatAttachJobStatus,
   startAttachJobPoll
@@ -64,7 +64,7 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
   } | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showQuickJump, setShowQuickJump] = useState(false);
-  const [showReadingLog, setShowReadingLog] = useState(false);
+  const [showReadingWrapUp, setShowReadingWrapUp] = useState(false);
   const [showBirthdayLetter, setShowBirthdayLetter] = useState(
     !initialSnapshot.settings.birthdayLetterSeen
   );
@@ -577,7 +577,7 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
     Boolean(activeBook) ||
     showAddModal ||
     showQuickJump ||
-    showReadingLog ||
+    showReadingWrapUp ||
     showBirthdayLetter ||
     switcherOpen;
 
@@ -643,12 +643,13 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
 
           <button
             type="button"
-            onClick={() => setShowReadingLog(true)}
+            onClick={() => setShowReadingWrapUp(true)}
             className="lbl box-btn box-btn-cobalt hidden lg:inline-flex"
-            title="Yearly reading goal, Member Card, and Archival Stamps"
+            aria-label="Open reading wrap-up"
+            title="Reading Wrap-Up, Story Deck & Yearly Goal"
           >
-            <CalendarBlank size={14} />
-            Ledger
+            <Sparkle size={14} weight="fill" />
+            Wrap-Up
           </button>
         </div>
 
@@ -766,10 +767,11 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
         <div className="ml-auto flex items-center gap-3">
           <button
             type="button"
-            onClick={() => setShowReadingLog(true)}
+            onClick={() => setShowReadingWrapUp(true)}
             className="lbl rounded-full bg-[var(--sheet)]/90 px-3 py-1.5 text-[11px] text-[var(--muted)] shadow-xs hover:text-[var(--cobalt)] lg:hidden"
+            aria-label="Open reading wrap-up"
           >
-            Ledger
+            Wrap-Up
           </button>
           <button
             type="button"
@@ -841,12 +843,12 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
 
         <button
           type="button"
-          onClick={() => setShowReadingLog(true)}
+          onClick={() => setShowReadingWrapUp(true)}
           className="mobile-dock-btn"
-          aria-label="Open reading ledger"
+          aria-label="Open reading wrap-up"
         >
-          <CalendarBlank size={17} />
-          <span>Ledger</span>
+          <Sparkle size={17} />
+          <span>Wrap-Up</span>
         </button>
 
         <button
@@ -964,17 +966,16 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
         }
       />
 
-      <ReadingLogModal
-        open={showReadingLog}
+      <ReadingWrapUpModal
+        open={showReadingWrapUp}
         books={snapshot.books}
         journalPages={snapshot.journalPages}
         sessions={snapshot.readingSessions}
+        readerAnnotations={snapshot.readerAnnotations || []}
         settings={snapshot.settings}
-        onClose={() => setShowReadingLog(false)}
+        onClose={() => setShowReadingWrapUp(false)}
         onUpdateGoal={handleUpdateGoal}
-        onUpdateOpdsUrl={handleUpdateOpdsUrl}
         onOpenBook={(book) => setOpenBookState({ bookId: book.id })}
-        onBackupRestored={refreshSnapshot}
       />
 
       <BookDetailSheet
