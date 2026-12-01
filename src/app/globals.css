@@ -752,6 +752,12 @@
   color: transparent;
 }
 
+.pdf-text-layer span.pdf-search-match {
+  background: rgba(242, 193, 78, 0.45);
+  border-radius: 2px;
+  box-shadow: 0 0 0 2px rgba(242, 193, 78, 0.35);
+}
+
 /* EPUB Apple Books-style colored underline overrides (marks-pane hardcodes stroke="black" on <line> and emits an unstroked <rect fill="none">) */
 g.endpaper-ul rect,
 g.endpaper-ul-noted rect {
