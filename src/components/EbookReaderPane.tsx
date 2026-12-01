@@ -2798,12 +2798,19 @@ export function EbookReaderPane({
       setDictionaryLoading(true);
       setDictionaryError(null);
       try {
-        const res = await fetch(
-          `/api/dictionary?word=${encodeURIComponent(normalized)}&translate=${
-            useIndonesian ? "id" : "none"
-          }`,
-          { signal: controller.signal }
-        );
+        const params = new URLSearchParams({
+          word: normalized,
+          translate: useIndonesian ? "id" : "none"
+        });
+        if (book.title) {
+          params.set("bookTitle", book.title);
+        }
+        if (book.authors?.[0]) {
+          params.set("bookAuthor", book.authors[0]);
+        }
+        const res = await fetch(`/api/dictionary?${params.toString()}`, {
+          signal: controller.signal
+        });
         const data = (await res.json().catch(() => null)) as
           | (DictionaryLookupResult & { error?: string })
           | null;
@@ -2824,7 +2831,7 @@ export function EbookReaderPane({
         }
       }
     },
-    [dictionaryTranslateToId]
+    [book.authors, book.title, dictionaryTranslateToId]
   );
 
   const handleDefineFromSelection = useCallback(() => {
@@ -2874,18 +2881,38 @@ export function EbookReaderPane({
 
   const handleSaveDictionaryNote = useCallback(async () => {
     if (!dictionaryResult?.found || dictionarySavingNote) return;
-    const firstDef = dictionaryResult.meanings[0]?.definitions[0]?.definition;
-    const idTrans = dictionaryTranslateToId
-      ? dictionaryResult.indonesianTranslation
-      : null;
-    const detailParts = [
-      firstDef,
-      idTrans && firstDef ? `ID: ${idTrans}` : idTrans
-    ].filter(Boolean);
-    const formattedNote =
-      detailParts.length > 0
-        ? `${dictionaryResult.word} — ${detailParts.join(" · ")}`
-        : dictionaryResult.word;
+    let formattedNote: string;
+    if (
+      dictionaryResult.mode === "sentence" &&
+      dictionaryResult.sentenceExplanation
+    ) {
+      const { plainMeaning, indonesianTranslation: sentenceIdTrans } =
+        dictionaryResult.sentenceExplanation;
+      const idTrans = dictionaryTranslateToId
+        ? (sentenceIdTrans ?? dictionaryResult.indonesianTranslation)
+        : null;
+      const detailParts = [
+        plainMeaning,
+        idTrans ? `ID: ${idTrans}` : null
+      ].filter(Boolean);
+      formattedNote =
+        detailParts.length > 0
+          ? detailParts.join(" · ")
+          : dictionaryResult.query;
+    } else {
+      const firstDef = dictionaryResult.meanings[0]?.definitions[0]?.definition;
+      const idTrans = dictionaryTranslateToId
+        ? dictionaryResult.indonesianTranslation
+        : null;
+      const detailParts = [
+        firstDef,
+        idTrans && firstDef ? `ID: ${idTrans}` : idTrans
+      ].filter(Boolean);
+      formattedNote =
+        detailParts.length > 0
+          ? `${dictionaryResult.word} — ${detailParts.join(" · ")}`
+          : dictionaryResult.word;
+    }
 
     setDictionarySavingNote(true);
     try {
@@ -4261,6 +4288,7 @@ export function EbookReaderPane({
                         <input
                           ref={dictionaryInputRef}
                           type="search"
+                          maxLength={500}
                           value={dictionaryQuery}
                           onChange={(e) => {
                             const nextVal = e.target.value;
@@ -4272,7 +4300,7 @@ export function EbookReaderPane({
                               setDictionaryLoading(false);
                             }
                           }}
-                          placeholder="Look up an English word..."
+                          placeholder="Look up a word or sentence..."
                           data-testid="dictionary-search-input"
                           className="stationery-input h-9 min-w-0 flex-1 px-3 text-xs"
                         />
@@ -4325,7 +4353,105 @@ export function EbookReaderPane({
 
                       {!dictionaryLoading &&
                         !dictionaryError &&
-                        dictionaryResult?.found && (
+                        dictionaryResult?.found &&
+                        dictionaryResult.mode === "sentence" &&
+                        dictionaryResult.sentenceExplanation && (
+                          <div className="space-y-3">
+                            <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3">
+                              <span className="lbl text-[9.5px] text-[var(--muted)]">
+                                Plain Meaning
+                              </span>
+                              <p className="serif mt-1 text-xs leading-relaxed text-[var(--ink)]">
+                                {dictionaryResult.sentenceExplanation.plainMeaning}
+                              </p>
+
+                              {dictionaryResult.sentenceExplanation
+                                .indonesianTranslation && (
+                                <div className="mt-2.5 rounded-lg border border-[var(--cobalt)]/30 bg-[var(--cobalt)]/8 px-2.5 py-1.5">
+                                  <span className="lbl mr-1.5 text-[9px] text-[var(--cobalt)]">
+                                    Indonesian
+                                  </span>
+                                  <span className="serif text-xs font-medium text-[var(--ink)]">
+                                    {
+                                      dictionaryResult.sentenceExplanation
+                                        .indonesianTranslation
+                                    }
+                                  </span>
+                                </div>
+                              )}
+
+                              <div className="mt-2.5 flex flex-col gap-1">
+                                <button
+                                  type="button"
+                                  data-testid="dictionary-save-note-btn"
+                                  disabled={
+                                    !canSaveDictionaryNote ||
+                                    dictionarySavingNote
+                                  }
+                                  onClick={() => void handleSaveDictionaryNote()}
+                                  className="lbl box-btn h-8 w-full justify-center text-[10px] disabled:opacity-50"
+                                >
+                                  <NotePencil size={13} />
+                                  {dictionarySavingNote
+                                    ? "Saving..."
+                                    : "Save to Notes"}
+                                </button>
+                                {!canSaveDictionaryNote && (
+                                  <p className="text-[10px] text-[var(--muted)]">
+                                    Select a word or passage in the book to save
+                                    this note.
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            {dictionaryResult.sentenceExplanation.keyWords
+                              .length > 0 && (
+                              <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3">
+                                <span className="lbl text-[9.5px] text-[var(--muted)]">
+                                  Key Words
+                                </span>
+                                <div className="mt-2 flex flex-wrap gap-1.5">
+                                  {dictionaryResult.sentenceExplanation.keyWords.map(
+                                    (kw, idx) => (
+                                      <button
+                                        key={`${kw.word}-${idx}`}
+                                        type="button"
+                                        data-testid="dictionary-keyword-chip"
+                                        title={kw.meaning}
+                                        onClick={() => {
+                                          setDictionaryQuery(kw.word);
+                                          void lookupDictionary(
+                                            kw.word,
+                                            dictionaryTranslateToId
+                                          );
+                                        }}
+                                        className="inline-flex max-w-full flex-col items-start rounded-lg border border-[var(--hairline)] bg-[var(--paper)] px-2.5 py-1.5 text-left transition-colors hover:border-[var(--cobalt)]"
+                                      >
+                                        <span className="serif text-xs font-semibold text-[var(--ink)]">
+                                          {kw.word}
+                                        </span>
+                                        {kw.meaning && (
+                                          <span className="line-clamp-2 text-[10.5px] leading-snug text-[var(--muted)]">
+                                            {kw.meaning}
+                                          </span>
+                                        )}
+                                      </button>
+                                    )
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                      {!dictionaryLoading &&
+                        !dictionaryError &&
+                        dictionaryResult?.found &&
+                        !(
+                          dictionaryResult.mode === "sentence" &&
+                          dictionaryResult.sentenceExplanation
+                        ) && (
                           <div className="space-y-3">
                             <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3">
                               <div className="flex items-start justify-between gap-2">
@@ -4426,7 +4552,7 @@ export function EbookReaderPane({
 
                       {!dictionaryLoading && !dictionaryError && !dictionaryResult && (
                         <p className="py-4 text-center text-xs text-[var(--muted)]">
-                          Select 1–3 words in the book and tap Define, or type a word above.
+                          Select a word or sentence in the book and tap Define or Explain, or type above.
                         </p>
                       )}
                     </div>
@@ -5058,8 +5184,7 @@ export function EbookReaderPane({
 
                       <div className="flex flex-wrap items-center gap-1.5">
                         {selectedPassage.text.trim().length > 0 &&
-                          selectedPassage.text.trim().split(/\s+/).filter(Boolean)
-                            .length <= 3 && (
+                          selectedPassage.text.trim().length <= 500 && (
                           <button
                             type="button"
                             data-testid="selection-define-btn"
@@ -5067,7 +5192,9 @@ export function EbookReaderPane({
                             className="lbl box-btn h-8 px-2.5 text-[10.5px]"
                           >
                             <BookOpenText size={13} />
-                            Define
+                            {selectedPassage.text.trim().split(/\s+/).filter(Boolean).length <= 3
+                              ? "Define"
+                              : "Explain"}
                           </button>
                         )}
                         <button
