@@ -23,29 +23,77 @@ test.describe.serial("In-Book Search, Dictionary Lookup & QuickJump Notes", () =
       const url = new URL(route.request().url());
       const word = (url.searchParams.get("word") || "quietly").trim();
       const translate = url.searchParams.get("translate") === "id" ? "id" : "none";
+      const wordCount = word.split(/\s+/).filter(Boolean).length;
+
+      if (wordCount > 3) {
+        const idText =
+          translate === "id"
+            ? "Membaca dengan tenang di layar apa pun terasa nyaman dan jelas."
+            : null;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            found: true,
+            mode: "sentence",
+            query: word,
+            word,
+            phonetic: null,
+            audioUrl: null,
+            meanings: [],
+            sourceUrl: null,
+            indonesianTranslation: idText,
+            translateTo: translate,
+            sentenceExplanation: {
+              plainMeaning: "A calm, easy-to-read experience on any screen.",
+              indonesianTranslation: idText,
+              keyWords: [
+                { word: "legible", meaning: "clear enough to read" },
+                { word: "calm", meaning: "peaceful and relaxed" }
+              ],
+              provider: "ai"
+            }
+          })
+        });
+        return;
+      }
+
+      const isLegible = word.toLowerCase() === "legible";
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
           found: true,
+          mode: "word",
           query: word,
           word: word.toLowerCase(),
-          phonetic: "/ˈkwaɪətli/",
+          phonetic: isLegible ? "/ˈlɛdʒəbəl/" : "/ˈkwaɪətli/",
           audioUrl: null,
           meanings: [
             {
-              partOfSpeech: "adverb",
+              partOfSpeech: isLegible ? "adjective" : "adverb",
               definitions: [
                 {
-                  definition: "In a quiet manner; without making noise.",
-                  example: "She read quietly by the window.",
-                  synonyms: ["silently", "calmly"]
+                  definition: isLegible
+                    ? "Clear enough to read."
+                    : "In a quiet manner; without making noise.",
+                  example: isLegible
+                    ? "The handwriting was neat and legible."
+                    : "She read quietly by the window.",
+                  synonyms: isLegible
+                    ? ["readable", "clear"]
+                    : ["silently", "calmly"]
                 }
               ]
             }
           ],
           sourceUrl: null,
-          indonesianTranslation: translate === "id" ? "dengan tenang" : null,
+          indonesianTranslation:
+            translate === "id"
+              ? isLegible
+                ? "mudah dibaca"
+                : "dengan tenang"
+              : null,
           translateTo: translate
         })
       });
@@ -187,6 +235,52 @@ test.describe.serial("In-Book Search, Dictionary Lookup & QuickJump Notes", () =
     await expect(page.getByTestId("dictionary-save-note-btn")).toBeEnabled({
       timeout: 10_000
     });
+
+    // 2b. Select a multi-word sentence -> Explain -> Save to Notes -> Key-word chip drilldown
+    await epubViewport
+      .locator("iframe")
+      .first()
+      .evaluate((el, target) => {
+        const iframe = el as HTMLIFrameElement;
+        const doc = iframe.contentDocument!;
+        const win = iframe.contentWindow!;
+        const pList = Array.from(doc.querySelectorAll("p"));
+        const node =
+          pList.find((p) => (p.textContent || "").includes(target)) || pList[0];
+        const textNode = node.firstChild!;
+        const full = textNode.textContent || "";
+        const idx = Math.max(0, full.indexOf(target));
+        const range = doc.createRange();
+        range.setStart(textNode, idx);
+        range.setEnd(textNode, Math.min(full.length, idx + target.length));
+        const sel = win.getSelection()!;
+        sel.removeAllRanges();
+        sel.addRange(range);
+        node.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      }, "Reading quietly on any phone, tablet, or desktop browser should feel calm and legible.");
+
+    await expect(selectionCard).toBeVisible({ timeout: 10_000 });
+    await selectionCard.getByRole("button", { name: "Explain", exact: true }).click();
+
+    await expect(dictPanel).toContainText("Plain Meaning");
+    await expect(dictPanel).toContainText("A calm, easy-to-read experience on any screen.");
+    await expect(dictPanel).toContainText("Indonesian");
+    await expect(dictPanel).toContainText(
+      "Membaca dengan tenang di layar apa pun terasa nyaman dan jelas."
+    );
+    await assertNoHorizontalOverflow(page, "Dictionary panel with sentence explanation");
+
+    await page.getByTestId("dictionary-save-note-btn").click();
+    await expect(page.getByTestId("dictionary-save-note-btn")).toBeEnabled({
+      timeout: 10_000
+    });
+
+    const keywordChips = page.getByTestId("dictionary-keyword-chip");
+    await expect(keywordChips.first()).toContainText("legible");
+    await keywordChips.first().click();
+    await expect(dictPanel).toContainText("/ˈlɛdʒəbəl/");
+    await expect(dictPanel).toContainText("Clear enough to read.");
+    await expect(dictPanel).toContainText("mudah dibaca");
 
     await page.getByRole("button", { name: "Close book sheet" }).click();
 
