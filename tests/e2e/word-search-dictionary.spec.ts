@@ -67,6 +67,7 @@ test.describe.serial("In-Book Search, Dictionary Lookup & QuickJump Notes", () =
     await page.getByRole("button", { name: "Switch to catalog index view" }).click();
     await page
       .getByRole("button", { name: "Searchable PDF Atlas", exact: true })
+      .first()
       .click();
     await page
       .locator("[data-modal='true']")
@@ -84,6 +85,7 @@ test.describe.serial("In-Book Search, Dictionary Lookup & QuickJump Notes", () =
       });
 
     await expect(page.getByTestId("pdf-canvas")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/Loading PDF/i)).toBeHidden({ timeout: 20_000 });
     await assertNoHorizontalOverflow(page, "PDF reader loaded");
 
     await page.getByTestId("reader-drawer-toggle").click();

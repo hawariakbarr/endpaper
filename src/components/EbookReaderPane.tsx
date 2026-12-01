@@ -2633,6 +2633,29 @@ export function EbookReaderPane({
 
         if (!controller.signal.aborted && searchRunIdRef.current === runId) {
           setInBookSearchHits(hits);
+          setActiveSearchMatchIndex(hits.length > 0 ? 0 : -1);
+          const firstHit = hits[0];
+          if (firstHit) {
+            if (firstHit.format === "pdf" && typeof firstHit.pageNumber === "number") {
+              const clamped =
+                pdfNumPages > 0
+                  ? Math.max(1, Math.min(pdfNumPages, firstHit.pageNumber))
+                  : Math.max(1, firstHit.pageNumber);
+              if (clamped !== pdfPage) {
+                setPdfPage(clamped);
+              }
+              setPdfSearchHighlight({
+                query: q,
+                pageNumber: clamped,
+                nonce: Date.now()
+              });
+              searchHighlightTimerRef.current = window.setTimeout(() => {
+                setPdfSearchHighlight(null);
+              }, 3000);
+            } else if (firstHit.format === "epub" && firstHit.cfi) {
+              void epubRenditionRef.current?.display?.(firstHit.cfi);
+            }
+          }
         }
       } finally {
         if (!controller.signal.aborted && searchRunIdRef.current === runId) {
