@@ -736,6 +736,7 @@
   forced-color-adjust: none;
   user-select: text;
   -webkit-user-select: text;
+  -webkit-touch-callout: none;
 }
 
 .pdf-text-layer span,

@@ -724,7 +724,10 @@ export function EbookReaderPane({
         color: `${t.fg} !important`,
         "font-family": `${fontFamily} !important`,
         "line-height": `${lineHeight} !important`,
-        padding: `${verticalPadding} !important`
+        padding: `${verticalPadding} !important`,
+        "user-select": "text",
+        "-webkit-user-select": "text",
+        "-webkit-touch-callout": "none"
       },
       "p, div, li, blockquote": {
         color: `${t.fg} !important`,
@@ -1008,26 +1011,43 @@ export function EbookReaderPane({
             }
           });
 
+          let epubSelectTimer: number | null = null;
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           rendition.on("selected", (cfiRange: string, contents: any) => {
             if (cancelled) return;
-            const sel = contents?.window?.getSelection?.()?.toString?.().trim();
-            if (sel && sel.length >= 2) {
-              const ch = chapterLabelRef.current;
-              const pct = progressPctRef.current;
-              setActiveAnnotation(null);
-              setPendingNoteDraft(false);
-              setAnnotationNoteInput("");
-              setSelectedPassage({
-                text: sel,
-                location: ch ? `${ch} (${pct}%)` : `EPUB ${pct}%`,
-                cfiRange
-              });
-            }
+            if (epubSelectTimer !== null) window.clearTimeout(epubSelectTimer);
+            epubSelectTimer = window.setTimeout(() => {
+              epubSelectTimer = null;
+              if (cancelled) return;
+              const sel = contents?.window?.getSelection?.()?.toString?.().trim();
+              if (sel && sel.length >= 2) {
+                const ch = chapterLabelRef.current;
+                const pct = progressPctRef.current;
+                setActiveAnnotation(null);
+                setPendingNoteDraft(false);
+                setAnnotationNoteInput("");
+                setSelectedPassage({
+                  text: sel,
+                  location: ch ? `${ch} (${pct}%)` : `EPUB ${pct}%`,
+                  cfiRange
+                });
+              }
+            }, 220);
           });
 
           // Support single-finger horizontal swipe inside EPUB iframe across mobile browsers
           rendition.on("touchstart", (e: TouchEvent) => {
+            const iframeWin = (e.target as Node | null)?.ownerDocument?.defaultView;
+            const existingSel = iframeWin?.getSelection?.();
+            const hasActiveSelection = Boolean(
+              existingSel &&
+                !existingSel.isCollapsed &&
+                existingSel.toString().trim().length > 0
+            );
+            if (hasActiveSelection) {
+              epubTouchRef.current = null;
+              return;
+            }
             if (e.touches.length !== 1) {
               if (epubTouchRef.current) {
                 epubTouchRef.current.maxTouches = Math.max(
@@ -2770,6 +2790,7 @@ export function EbookReaderPane({
       if (!q) return;
       setSelectedPassage(null);
       setPendingNoteDraft(false);
+      clearReaderSelection();
       setDrawerTab("search");
       setTocOpen(true);
       setInBookSearchQuery(q);
@@ -2778,7 +2799,7 @@ export function EbookReaderPane({
         inBookSearchInputRef.current?.focus();
       }, 0);
     },
-    [runInBookSearch]
+    [clearReaderSelection, runInBookSearch]
   );
 
   const lookupDictionary = useCallback(
@@ -5067,16 +5088,16 @@ export function EbookReaderPane({
               <div
                 data-testid="selection-action-card"
                 data-kindle-chrome="true"
-                className={`pointer-events-auto absolute left-1/2 z-40 w-[min(32rem,calc(100%-1.5rem))] -translate-x-1/2 rounded-2xl border border-[var(--hairline)] bg-[var(--sheet)]/96 p-3 shadow-xl backdrop-blur-md ${
+                className={`pointer-events-auto absolute left-1/2 z-40 w-[min(32rem,calc(100%-1rem))] -translate-x-1/2 rounded-2xl border border-[var(--hairline)] bg-[var(--sheet)]/96 p-2.5 shadow-xl backdrop-blur-md sm:w-[min(32rem,calc(100%-1.5rem))] sm:p-3 ${
                   activeKindleMode && showKindleUi
-                    ? "bottom-[calc(max(0.625rem,env(safe-area-inset-bottom))+4.5rem)]"
-                    : "bottom-[max(0.75rem,env(safe-area-inset-bottom))]"
+                    ? "bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+4.5rem)]"
+                    : "bottom-[max(0.5rem,env(safe-area-inset-bottom))]"
                 }`}
               >
                 {selectedPassage ? (
-                  <div className="flex flex-col gap-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="serif line-clamp-2 min-w-0 flex-1 text-xs italic text-[var(--ink)]">
+                  <div className="flex flex-col gap-2 sm:gap-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="serif line-clamp-1 min-w-0 flex-1 text-xs italic text-[var(--ink)] sm:line-clamp-2">
                         &ldquo;{selectedPassage.text}&rdquo;
                       </p>
                       <button
@@ -5084,8 +5105,9 @@ export function EbookReaderPane({
                         onClick={() => {
                           setSelectedPassage(null);
                           setPendingNoteDraft(false);
+                          clearReaderSelection();
                         }}
-                        className="flex h-7 w-7 shrink-0 items-center justify-center text-[var(--muted)] hover:text-[var(--ink)]"
+                        className="flex h-6 w-6 shrink-0 items-center justify-center text-[var(--muted)] hover:text-[var(--ink)] sm:h-7 sm:w-7"
                         aria-label="Dismiss passage selection"
                       >
                         <X size={14} />
