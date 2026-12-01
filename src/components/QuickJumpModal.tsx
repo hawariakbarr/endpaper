@@ -4,12 +4,18 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   BookOpenText,
+  HighlighterCircle,
   MagnifyingGlass,
   NotePencil,
   Quotes,
   X
 } from "@phosphor-icons/react";
-import type { Book, Collection, JournalPage } from "@/types/library";
+import type {
+  Book,
+  Collection,
+  JournalPage,
+  ReaderAnnotation
+} from "@/types/library";
 import { getBookCollectionIds, normalizeBookGenre } from "@/lib/categorization";
 
 interface QuickJumpModalProps {
@@ -17,17 +23,23 @@ interface QuickJumpModalProps {
   books: Book[];
   collections: Collection[];
   journalPages: JournalPage[];
+  readerAnnotations?: ReaderAnnotation[];
   onClose: () => void;
   onJumpToShelf: (book: Book) => void;
-  onOpenBook: (book: Book, initialPageId?: string) => void;
+  onOpenBook: (
+    book: Book,
+    initialPageId?: string,
+    initialView?: "notes" | "read"
+  ) => void;
 }
 
 interface SearchHit {
   key: string;
   book: Book;
-  kind: "book" | "journal" | "pen_note" | "quote";
+  kind: "book" | "journal" | "pen_note" | "quote" | "highlight" | "note";
   snippet: string;
   pageId?: string;
+  initialView?: "notes" | "read";
 }
 
 export function QuickJumpModal({
@@ -35,6 +47,7 @@ export function QuickJumpModal({
   books,
   collections,
   journalPages,
+  readerAnnotations = [],
   onClose,
   onJumpToShelf,
   onOpenBook
@@ -149,8 +162,45 @@ export function QuickJumpModal({
       }
     }
 
+    for (const ann of readerAnnotations) {
+      const book = bookMap.get(ann.bookId);
+      if (!book) continue;
+
+      if (ann.text.toLowerCase().includes(q)) {
+        results.push({
+          key: `ann-${ann.id}`,
+          book,
+          kind: "highlight",
+          initialView: "notes",
+          snippet: ann.text
+        });
+      }
+
+      if (ann.notes && ann.notes.length > 0) {
+        for (const note of ann.notes) {
+          if (note.text.toLowerCase().includes(q)) {
+            results.push({
+              key: `ann-note-${note.id}`,
+              book,
+              kind: "note",
+              initialView: "notes",
+              snippet: note.text
+            });
+          }
+        }
+      } else if (ann.note && ann.note.toLowerCase().includes(q)) {
+        results.push({
+          key: `ann-note-${ann.id}`,
+          book,
+          kind: "note",
+          initialView: "notes",
+          snippet: ann.note
+        });
+      }
+    }
+
     return results.slice(0, 12);
-  }, [books, journalPages, bookMap, collectionNameMap, query]);
+  }, [books, journalPages, readerAnnotations, bookMap, collectionNameMap, query]);
 
   if (!open) return null;
 
@@ -172,7 +222,8 @@ export function QuickJumpModal({
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to a book, typed review, pen margin note, or quote..."
+            placeholder="Jump to a book, highlight, note, journal, or quote..."
+            data-testid="quick-jump-input"
             className="h-9 min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] outline-none placeholder:text-[var(--muted)]"
           />
           <kbd className="mono hidden rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-2 py-0.5 text-[10px] text-[var(--muted)] sm:inline">
@@ -191,7 +242,7 @@ export function QuickJumpModal({
         <ul className="max-h-[60dvh] divide-y divide-[var(--hairline)] overflow-y-auto">
           {hits.length === 0 ? (
             <li className="px-5 py-8 text-center text-sm text-[var(--muted)]">
-              No books or journal entries match &ldquo;{query}&rdquo;.
+              No books, highlights, or journal entries match &ldquo;{query}&rdquo;.
             </li>
           ) : (
             hits.map((hit) => (
@@ -202,14 +253,16 @@ export function QuickJumpModal({
                 <button
                   type="button"
                   onClick={() => {
-                    onOpenBook(hit.book, hit.pageId);
+                    onOpenBook(hit.book, hit.pageId, hit.initialView);
                     onClose();
                   }}
                   className="flex min-w-0 flex-1 items-start gap-3 text-left"
                 >
                   <span className="mt-1 text-[var(--cobalt)]">
-                    {hit.kind === "pen_note" ? (
+                    {hit.kind === "pen_note" || hit.kind === "note" ? (
                       <NotePencil size={15} />
+                    ) : hit.kind === "highlight" ? (
+                      <HighlighterCircle size={15} />
                     ) : hit.kind === "quote" ? (
                       <Quotes size={15} />
                     ) : (

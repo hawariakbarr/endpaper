@@ -60,6 +60,7 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
   const [openBookState, setOpenBookState] = useState<{
     bookId: string;
     pageId?: string;
+    initialView?: "story" | "read" | "notes" | "journal" | "overview";
   } | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showQuickJump, setShowQuickJump] = useState(false);
@@ -955,10 +956,11 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
         books={snapshot.books}
         collections={snapshot.collections}
         journalPages={snapshot.journalPages}
+        readerAnnotations={snapshot.readerAnnotations || []}
         onClose={() => setShowQuickJump(false)}
         onJumpToShelf={handleJumpToShelfBook}
-        onOpenBook={(book, pageId) =>
-          setOpenBookState({ bookId: book.id, pageId })
+        onOpenBook={(book, pageId, initialView) =>
+          setOpenBookState({ bookId: book.id, pageId, initialView })
         }
       />
 
@@ -981,6 +983,7 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
         pages={activeBookPages}
         annotations={activeBookAnnotations}
         initialPageId={openBookState?.pageId}
+        initialView={openBookState?.initialView}
         aiConfigured={snapshot.aiConfigured}
         theme={snapshot.settings.theme}
         onClose={() => setOpenBookState(null)}
