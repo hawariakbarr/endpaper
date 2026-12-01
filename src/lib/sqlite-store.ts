@@ -177,7 +177,7 @@ export function readStoreFromSqlite(db: DatabaseSync): LocalStoreData {
     isbn: r.isbn != null ? String(r.isbn) : undefined,
     language: r.language != null ? String(r.language) : undefined,
     categories: JSON.parse(String(r.categories || "[]")) as string[],
-    genre: r.genre != null ? String(r.genre) : undefined,
+    genre: r.genre != null ? (String(r.genre) as Book["genre"]) : undefined,
     collectionIds: r.collection_ids != null ? (JSON.parse(String(r.collection_ids)) as string[]) : undefined,
     coverUrl: r.cover_url != null ? String(r.cover_url) : undefined,
     spineColor: String(r.spine_color),
@@ -280,7 +280,7 @@ export function readStoreFromSqlite(db: DatabaseSync): LocalStoreData {
         yearlyGoal: 24,
         birthdayLetterSeen: false,
         birthdayBookSeeded: false,
-        theme: "linen",
+        theme: "paper",
         updatedAt: new Date().toISOString()
       };
 
