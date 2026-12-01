@@ -501,6 +501,8 @@ export function EbookReaderPane({
     rects?: PdfNormalizedRect[];
     pageNumber?: number;
   } | null>(null);
+  const [selectionMenuExpanded, setSelectionMenuExpanded] = useState(false);
+  const [isTouchDraggingSelection, setIsTouchDraggingSelection] = useState(false);
   const [pendingNoteDraft, setPendingNoteDraft] = useState(false);
   const [activeAnnotation, setActiveAnnotation] = useState<{
     annotation: ReaderAnnotation;
@@ -1026,6 +1028,7 @@ export function EbookReaderPane({
                 setActiveAnnotation(null);
                 setPendingNoteDraft(false);
                 setAnnotationNoteInput("");
+                setSelectionMenuExpanded(false);
                 setSelectedPassage({
                   text: sel,
                   location: ch ? `${ch} (${pct}%)` : `EPUB ${pct}%`,
@@ -1046,6 +1049,7 @@ export function EbookReaderPane({
             );
             if (hasActiveSelection) {
               epubTouchRef.current = null;
+              setIsTouchDraggingSelection(true);
               return;
             }
             if (e.touches.length !== 1) {
@@ -1064,6 +1068,7 @@ export function EbookReaderPane({
             };
           });
           rendition.on("touchend", (e: TouchEvent) => {
+            setIsTouchDraggingSelection(false);
             const touch = epubTouchRef.current;
             const changed = e.changedTouches[0];
             epubTouchRef.current = null;
@@ -1701,6 +1706,7 @@ export function EbookReaderPane({
       setActiveAnnotation(null);
       setPendingNoteDraft(false);
       setAnnotationNoteInput("");
+      setSelectionMenuExpanded(false);
       setSelectedPassage({
         text,
         location: `PDF p. ${pdfPage} / ${pdfNumPages}`,
@@ -5083,8 +5089,59 @@ export function EbookReaderPane({
                 </>
               )}
 
-            {/* Unified Docked Selection & Annotation Card (0px layout reflow, non-colliding with OS Copy bubble) */}
-            {(selectedPassage || activeAnnotation || quoteToast) && (
+            {/* Step 1: Compact floating mini-pill on text selection so handles stay unobstructed */}
+            {selectedPassage &&
+              !selectionMenuExpanded &&
+              !activeAnnotation &&
+              !quoteToast &&
+              !isTouchDraggingSelection && (
+                <div
+                  data-testid="selection-mini-trigger"
+                  data-kindle-chrome="true"
+                  className={`pointer-events-auto absolute right-3 z-40 flex items-center gap-1 rounded-full border border-[var(--hairline)] bg-[var(--sheet)]/96 py-1 pl-3 pr-1.5 shadow-lg backdrop-blur-md sm:right-5 ${
+                    activeKindleMode && showKindleUi
+                      ? "bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.5rem)]"
+                      : "bottom-[max(0.75rem,env(safe-area-inset-bottom))]"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    data-testid="selection-mini-open-btn"
+                    onClick={() => setSelectionMenuExpanded(true)}
+                    className="lbl flex items-center gap-1.5 text-[11px] font-medium text-[var(--ink)] hover:text-[var(--cobalt)]"
+                  >
+                    <BookOpenText size={13} className="text-[var(--cobalt)]" />
+                    <span>
+                      Tools &middot;{" "}
+                      {
+                        selectedPassage.text
+                          .trim()
+                          .split(/\s+/)
+                          .filter(Boolean).length
+                      }
+                      w
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedPassage(null);
+                      setSelectionMenuExpanded(false);
+                      setPendingNoteDraft(false);
+                      clearReaderSelection();
+                    }}
+                    className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+                    aria-label="Dismiss passage selection"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              )}
+
+            {/* Step 2: Expanded Docked Selection & Annotation Card (0px layout reflow, non-colliding with OS Copy bubble) */}
+            {((selectedPassage && selectionMenuExpanded) ||
+              activeAnnotation ||
+              quoteToast) && (
               <div
                 data-testid="selection-action-card"
                 data-kindle-chrome="true"

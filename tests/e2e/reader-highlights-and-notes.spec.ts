@@ -124,9 +124,13 @@ test.describe.serial("Reader Multi-Color Highlights, Hide/Show Notes & Quote Coe
     // Notes tab is now visible once an ebook is attached
     await expect(page.getByTestId("book-notes-tab-btn")).toBeVisible();
 
-    // 2. Select text -> Unified Selection Action Card opens cleanly inside viewport with Highlight/Underline toggle, 5 colors, + Note, Save Quote
+    // 2. Select text -> Mini-pill trigger opens first without blocking text, then expands Selection Action Card on tap
     await selectInEpub("Reading quietly on any phone");
+    const miniTrigger = page.getByTestId("selection-mini-trigger");
     const actionCard = page.getByTestId("selection-action-card");
+    await expect(miniTrigger).toBeVisible();
+    await expect(actionCard).toBeHidden();
+    await page.getByTestId("selection-mini-open-btn").click();
     await expect(actionCard).toBeVisible();
     await assertWithinViewport(page, actionCard, "Selection Action Card");
     await assertNoHorizontalOverflow(page, "Selection Action Card");
@@ -146,8 +150,10 @@ test.describe.serial("Reader Multi-Color Highlights, Hide/Show Notes & Quote Coe
       .poll(async () => (await getEpubSvgHighlightStats()).populatedG)
       .toBe(1);
 
-    // 3. Select second passage -> switch to Underline style -> + Note -> change color mid-edit -> add 2nd note -> verify badge count "2"!
+    // 3. Select second passage -> expand mini-pill -> switch to Underline style -> + Note -> change color mid-edit -> add 2nd note -> verify badge count "2"!
     await selectInEpub("Warm archival paper");
+    await expect(miniTrigger).toBeVisible();
+    await page.getByTestId("selection-mini-open-btn").click();
     await expect(actionCard).toBeVisible();
     await actionCard.getByRole("button", { name: "Underline style" }).click();
     await actionCard.getByRole("button", { name: "+ Note" }).click();
@@ -398,6 +404,8 @@ test.describe.serial("Reader Multi-Color Highlights, Hide/Show Notes & Quote Coe
       targetSpan.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
     });
 
+    await expect(miniTrigger).toBeVisible();
+    await page.getByTestId("selection-mini-open-btn").click();
     await expect(actionCard).toBeVisible();
     await actionCard.getByRole("button", { name: "Underline style" }).click();
     await actionCard.getByRole("button", { name: "+ Note" }).click();

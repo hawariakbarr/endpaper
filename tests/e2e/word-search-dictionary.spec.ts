@@ -217,7 +217,11 @@ test.describe.serial("In-Book Search, Dictionary Lookup & QuickJump Notes", () =
         node.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
       }, "quietly");
 
+    const miniTrigger = page.getByTestId("selection-mini-trigger");
     const selectionCard = page.getByTestId("selection-action-card");
+    await expect(miniTrigger).toBeVisible({ timeout: 10_000 });
+    await expect(selectionCard).toBeHidden();
+    await page.getByTestId("selection-mini-open-btn").click();
     await expect(selectionCard).toBeVisible({ timeout: 10_000 });
     await selectionCard.getByRole("button", { name: "Define", exact: true }).click();
 
@@ -259,6 +263,9 @@ test.describe.serial("In-Book Search, Dictionary Lookup & QuickJump Notes", () =
         node.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
       }, "Reading quietly on any phone, tablet, or desktop browser should feel calm and legible.");
 
+    await expect(miniTrigger).toBeVisible({ timeout: 10_000 });
+    await expect(selectionCard).toBeHidden();
+    await page.getByTestId("selection-mini-open-btn").click();
     await expect(selectionCard).toBeVisible({ timeout: 10_000 });
     await selectionCard.getByRole("button", { name: "Explain", exact: true }).click();
 
