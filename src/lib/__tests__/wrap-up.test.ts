@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  computeReadingAura,
   computeReadingWrapUp,
   formatWrapUpDuration,
   getAvailableWrapUpPeriods
 } from "@/lib/wrap-up";
 import type {
   Book,
+  BookGenre,
   JournalPage,
   ReaderAnnotation,
   ReadingSession
@@ -761,5 +763,159 @@ describe("wrap-up metrics and persona engine", () => {
       location: "Page 88",
       kind: "quote"
     });
+  });
+
+  it("computes deterministic readingAura for 0, 1, 2+ genres and all 14 curated genres", () => {
+    const emptyAura = computeReadingAura([]);
+    expect(emptyAura).toEqual({
+      primaryHex: "#EA580C",
+      secondaryHex: "#F59E0B",
+      tertiaryHex: "#FDE68A",
+      label: "Sunrise & Amber",
+      moodDescription: "Warm, open-paged, and ready for the first chapter."
+    });
+
+    const singleAura = computeReadingAura([
+      { genre: "Sci-Fi", count: 2, percentage: 100 }
+    ]);
+    expect(singleAura.primaryHex).toBe("#06B6D4");
+    expect(singleAura.label).toContain("Nebula Teal");
+    expect(singleAura.moodDescription).toContain("Sci-Fi");
+
+    const dualAura = computeReadingAura([
+      { genre: "Literary Fiction", count: 4, percentage: 67 },
+      { genre: "Essays", count: 2, percentage: 33 }
+    ]);
+    expect(dualAura.primaryHex).toBe("#6366F1");
+    expect(dualAura.secondaryHex).toBe("#10B981");
+    expect(dualAura.label).toBe("Indigo & Emerald");
+    expect(dualAura.moodDescription).toContain("Literary Fiction");
+    expect(dualAura.moodDescription).toContain("Essays");
+
+    const allGenres: BookGenre[] = [
+      "Literary Fiction",
+      "Japanese and Asian Lit",
+      "Fantasy",
+      "Romance",
+      "Mystery and Thriller",
+      "Sci-Fi",
+      "Historical",
+      "Manga and Comics",
+      "Essays",
+      "Self-Growth",
+      "Poetry",
+      "Non-Fiction",
+      "Children and YA",
+      "Other"
+    ];
+    const primaryHexes = allGenres.map(
+      (genre) => computeReadingAura([{ genre, count: 1, percentage: 100 }]).primaryHex
+    );
+    expect(new Set(primaryHexes).size).toBe(14);
+  });
+
+  it("computes deterministic funFacts for rich, mid-chapter, and empty libraries", () => {
+    const richBooks = Array.from({ length: 6 }, (_, idx) =>
+      makeBook({
+        id: `rich-${idx}`,
+        status: "finished",
+        pageCount: 420,
+        genre: idx < 4 ? "Literary Fiction" : "Essays",
+        finishedAt: `2026-0${idx + 1}-15`
+      })
+    );
+    const richSessions = [
+      makeSession({
+        id: "rs-1",
+        bookId: "rich-0",
+        sessionDate: "2026-01-10",
+        pagesDelta: 120,
+        durationSeconds: 315 * 60 // 315 min = 3 Jakarta-Bali flights
+      })
+    ];
+    const richSummary = computeReadingWrapUp({
+      books: richBooks,
+      readingSessions: richSessions,
+      journalPages: [
+        makeJournalPage({
+          id: "rjp-1",
+          bookId: "rich-0",
+          entryDate: "2026-01-11",
+          bodyText: "Rich note"
+        })
+      ],
+      readerAnnotations: [
+        makeAnnotation({ id: "ra-1", bookId: "rich-0", note: "Margin note" }),
+        makeAnnotation({ id: "ra-2", bookId: "rich-1" })
+      ],
+      yearlyGoal: 12,
+      period: { kind: "year", year: 2026 }
+    });
+
+    expect(richSummary.readingAura.label).toBe("Indigo & Emerald");
+    expect(richSummary.funFacts.headlineHook).toBe(
+      "You didn't just read — you lived inside 6 worlds."
+    );
+    expect(richSummary.funFacts.stackComparison).toContain("2,520 pages");
+    expect(richSummary.funFacts.stackComparison).toContain("coffee mugs");
+    expect(richSummary.funFacts.timeComparison).toContain(
+      "3 Jakarta–Bali flights"
+    );
+    expect(richSummary.funFacts.highlightTagline).toContain("2 lines kept");
+    expect(richSummary.funFacts.highlightTagline).toContain("2 notes");
+
+    const emptySummary = computeReadingWrapUp({
+      books: [],
+      readingSessions: [],
+      journalPages: [],
+      yearlyGoal: 12,
+      period: { kind: "year", year: 2026 }
+    });
+    expect(emptySummary.readingAura.label).toBe("Sunrise & Amber");
+    expect(emptySummary.funFacts.headlineHook).toContain("fresh shelf");
+    expect(emptySummary.funFacts.stackComparison).toContain("first book stack");
+    expect(emptySummary.funFacts.timeComparison).toContain("reading timer");
+    expect(emptySummary.funFacts.highlightTagline).toContain(
+      "Highlight a favorite sentence"
+    );
+
+    const midChapterSummary = computeReadingWrapUp({
+      books: [
+        makeBook({
+          id: "mid-1",
+          status: "reading",
+          pageCount: 300,
+          currentPage: 120,
+          genre: "Poetry",
+          startedAt: "2026-04-01",
+          updatedAt: "2026-04-05T10:00:00Z"
+        }),
+        makeBook({
+          id: "mid-2",
+          status: "reading",
+          pageCount: 280,
+          currentPage: 90,
+          genre: "Romance",
+          startedAt: "2026-04-02",
+          updatedAt: "2026-04-06T10:00:00Z"
+        })
+      ],
+      readingSessions: [
+        makeSession({
+          id: "ms-1",
+          bookId: "mid-1",
+          sessionDate: "2026-04-03",
+          pagesDelta: 40,
+          durationSeconds: 50 * 60
+        })
+      ],
+      journalPages: [],
+      yearlyGoal: 12,
+      period: { kind: "year", year: 2026 }
+    });
+    expect(midChapterSummary.funFacts.headlineHook).toContain("2 worlds");
+    expect(midChapterSummary.funFacts.timeComparison).toContain(
+      "café afternoon"
+    );
   });
 });

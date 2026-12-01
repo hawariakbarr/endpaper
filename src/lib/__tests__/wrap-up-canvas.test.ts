@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WrapUpSummary } from "@/lib/wrap-up";
 import {
   exportWrapUpSlidePngBlob,
+  getWrappedSlideVisual,
   isSafeWrapUpCoverUrl,
   loadCoverImagesForWrapUp,
   renderWrapUpSlideToCanvas,
@@ -70,6 +71,7 @@ function createMockCanvasContext() {
       top.y += y;
     }),
     scale: vi.fn(),
+    rotate: vi.fn(),
     beginPath: vi.fn(),
     closePath: vi.fn(),
     moveTo: vi.fn(),
@@ -77,11 +79,19 @@ function createMockCanvasContext() {
     arc: vi.fn(),
     arcTo: vi.fn(),
     quadraticCurveTo: vi.fn(),
+    bezierCurveTo: vi.fn(),
     clip: vi.fn(),
     fill: vi.fn(),
     stroke: vi.fn(),
     setLineDash: vi.fn(),
-    createLinearGradient: vi.fn(gradientMock),
+    createLinearGradient: vi.fn((...args: unknown[]) => {
+      calls.push({ method: "createLinearGradient", args });
+      return gradientMock();
+    }),
+    createRadialGradient: vi.fn((...args: unknown[]) => {
+      calls.push({ method: "createRadialGradient", args });
+      return gradientMock();
+    }),
     measureText: vi.fn((text: string) => ({
       width: text.length * 10
     })),
@@ -170,6 +180,22 @@ function makeSampleSummary(
         "Drawn to intimate voices, atmospheric prose, and stories that linger.",
       accent: "terracotta"
     },
+    readingAura: {
+      primaryHex: "#6366F1",
+      secondaryHex: "#10B981",
+      tertiaryHex: "#FDE68A",
+      label: "Indigo & Emerald",
+      moodDescription:
+        "Equal parts reflective and curious, shaped by Literary Fiction and Essays."
+    },
+    funFacts: {
+      headlineHook: "You didn't just read — you lived inside 7 worlds.",
+      stackComparison:
+        "2,485 pages stacked is ~21 cm tall — about 2.1 coffee mugs high.",
+      timeComparison:
+        "That's 14.5 Jakarta–Bali flights spent lost in chapters.",
+      highlightTagline: "14 lines kept & 6 notes tucked in the margins."
+    },
     mosaicBooks: books,
     longestBook: books[6],
     shortestBook: books[0],
@@ -236,7 +262,7 @@ const ALL_SLIDES: WrapUpSlideId[] = [
   "lines",
   "poster"
 ];
-const ALL_THEMES: WrapUpCardTheme[] = ["paper", "night"];
+const ALL_THEMES: WrapUpCardTheme[] = ["wrapped", "paper", "night"];
 
 describe("wrap-up-canvas renderer", () => {
   afterEach(() => {
@@ -244,7 +270,7 @@ describe("wrap-up-canvas renderer", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders all 6 slides across paper and night themes at exact 1080x1920 within safe zones", () => {
+  it("renders all 6 slides across wrapped, paper, and night themes at exact 1080x1920 within safe zones", () => {
     const summary = makeSampleSummary();
     const mock = createMockCanvasContext();
     const canvas = createMockCanvas(mock.ctx);
@@ -266,16 +292,27 @@ describe("wrap-up-canvas renderer", () => {
         expect(canvas.width).toBe(1080);
         expect(canvas.height).toBe(1920);
 
-        // Background fill matches theme palette
-        const bgRect = mock.fillRects.find(
-          (r) =>
-            r.x === 0 &&
-            r.y === 0 &&
-            r.w === 1080 &&
-            r.h === 1920 &&
-            r.fillStyle === expectedBg
-        );
-        expect(bgRect).toBeDefined();
+        if (theme === "wrapped") {
+          const linearGrads = mock.calls.filter(
+            (c) => c.method === "createLinearGradient"
+          );
+          const radialGrads = mock.calls.filter(
+            (c) => c.method === "createRadialGradient"
+          );
+          expect(linearGrads.length).toBeGreaterThanOrEqual(1);
+          expect(radialGrads.length).toBeGreaterThanOrEqual(3);
+        } else {
+          // Background fill matches theme palette
+          const bgRect = mock.fillRects.find(
+            (r) =>
+              r.x === 0 &&
+              r.y === 0 &&
+              r.w === 1080 &&
+              r.h === 1920 &&
+              r.fillStyle === expectedBg
+          );
+          expect(bgRect).toBeDefined();
+        }
 
         // All rendered text resides within Instagram Story safe zones (200..1690)
         expect(mock.fillTexts.length).toBeGreaterThan(5);
@@ -290,6 +327,76 @@ describe("wrap-up-canvas renderer", () => {
         expect(joinedChars).toContain("ENDPAPER");
       }
     }
+  });
+
+  it("provides distinct vibrant slide visuals and renders Reading Aura + funFacts in wrapped theme", () => {
+    const summary = makeSampleSummary();
+    const visuals = ALL_SLIDES.map((slide) =>
+      getWrappedSlideVisual(slide, summary.readingAura)
+    );
+
+    // Every slide has a distinct primary gradient midpoint
+    const midStops = visuals.map((v) => v.gradientStops[1]);
+    expect(new Set(midStops).size).toBe(6);
+
+    // Persona and Poster are driven directly by readingAura
+    const personaVisual = getWrappedSlideVisual("persona", summary.readingAura);
+    expect(personaVisual.gradientStops).toContain(summary.readingAura.primaryHex);
+    expect(personaVisual.gradientStops).toContain(
+      summary.readingAura.secondaryHex
+    );
+    expect(personaVisual.orbColors).toContain(summary.readingAura.tertiaryHex);
+
+    const posterVisual = getWrappedSlideVisual("poster", summary.readingAura);
+    expect(posterVisual.gradientStops[0]).toBe("#0C0B10");
+    expect(posterVisual.orbColors).toContain(summary.readingAura.primaryHex);
+    expect(posterVisual.orbColors).toContain(summary.readingAura.secondaryHex);
+    expect(posterVisual.hasConfetti).toBe(true);
+
+    const openingVisual = getWrappedSlideVisual("opening", summary.readingAura);
+    expect(openingVisual.hasConfetti).toBe(true);
+
+    // Verify rendered wrapped text includes funFacts on opening & rhythm and Reading Aura on persona & poster
+    const mock = createMockCanvasContext();
+    const canvas = createMockCanvas(mock.ctx);
+
+    renderWrapUpSlideToCanvas(canvas, {
+      summary,
+      slide: "opening",
+      theme: "wrapped"
+    });
+    const openingText = mock.fillTexts.map((t) => t.text).join(" ");
+    expect(openingText).toContain("7 worlds");
+    expect(openingText).toContain("coffee mugs");
+
+    mock.reset();
+    renderWrapUpSlideToCanvas(canvas, {
+      summary,
+      slide: "persona",
+      theme: "wrapped"
+    });
+    const personaText = mock.fillTexts.map((t) => t.text).join("");
+    expect(personaText).toContain("READING AURA");
+    expect(personaText).toContain("INDIGO & EMERALD");
+
+    mock.reset();
+    renderWrapUpSlideToCanvas(canvas, {
+      summary,
+      slide: "rhythm",
+      theme: "wrapped"
+    });
+    const rhythmText = mock.fillTexts.map((t) => t.text).join(" ");
+    expect(rhythmText).toContain("Jakarta–Bali");
+
+    mock.reset();
+    renderWrapUpSlideToCanvas(canvas, {
+      summary,
+      slide: "poster",
+      theme: "wrapped"
+    });
+    const posterText = mock.fillTexts.map((t) => t.text).join("");
+    expect(posterText).toContain("READING AURA");
+    expect(posterText).toContain("INDIGO & EMERALD");
   });
 
   it("handles early-reader fallback (0 finished, >0 in progress) and zero yearlyGoal on opening slide", () => {
