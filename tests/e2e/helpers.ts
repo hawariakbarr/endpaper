@@ -10,6 +10,12 @@ export const BACKUP_FILE = path.join(
   ".data",
   "library.cross-device-backup.json"
 );
+export const DB_FILE = path.join(process.cwd(), ".data", "library.db");
+export const DB_BACKUP_FILE = path.join(
+  process.cwd(),
+  ".data",
+  "library.cross-device-backup.db"
+);
 export const COVERS_DIR = path.join(process.cwd(), ".data", "covers");
 export const EBOOKS_DIR = path.join(process.cwd(), ".data", "ebooks");
 
@@ -291,6 +297,13 @@ export function createDataSnapshotLifecycle() {
       if (fs.existsSync(DATA_FILE)) {
         fs.unlinkSync(DATA_FILE);
       }
+      if (fs.existsSync(DB_FILE) && !fs.existsSync(DB_BACKUP_FILE)) {
+        fs.copyFileSync(DB_FILE, DB_BACKUP_FILE);
+      }
+      for (const suffix of ["", "-wal", "-shm"]) {
+        const p = `${DB_FILE}${suffix}`;
+        if (fs.existsSync(p)) fs.rmSync(p, { force: true });
+      }
     },
     afterAll() {
       if (fs.existsSync(DATA_FILE)) {
@@ -299,6 +312,14 @@ export function createDataSnapshotLifecycle() {
       if (fs.existsSync(BACKUP_FILE)) {
         fs.copyFileSync(BACKUP_FILE, DATA_FILE);
         fs.unlinkSync(BACKUP_FILE);
+      }
+      for (const suffix of ["", "-wal", "-shm"]) {
+        const p = `${DB_FILE}${suffix}`;
+        if (fs.existsSync(p)) fs.rmSync(p, { force: true });
+      }
+      if (fs.existsSync(DB_BACKUP_FILE)) {
+        fs.copyFileSync(DB_BACKUP_FILE, DB_FILE);
+        fs.unlinkSync(DB_BACKUP_FILE);
       }
       if (fs.existsSync(COVERS_DIR)) {
         for (const f of fs.readdirSync(COVERS_DIR)) {

@@ -23,8 +23,10 @@ import {
   Plus,
   Quotes,
   SlidersHorizontal,
+  SpeakerHigh,
   TextUnderline,
   Timer,
+  Translate,
   Trash,
   UploadSimple,
   X
@@ -73,13 +75,22 @@ import {
   removeReaderBookmark,
   type ReaderBookmark
 } from "@/lib/reader-bookmarks";
+import {
+  MAX_IN_BOOK_SEARCH_HITS,
+  findTextOccurrencesInPage,
+  splitExcerptForQuery,
+  stepSearchMatchIndex,
+  type InBookSearchHit
+} from "@/lib/in-book-search";
+import type { DictionaryLookupResult } from "@/lib/dictionary";
 
 type ReaderDrawerTab =
   | "chapters"
   | "highlights"
   | "bookmarks"
   | "quotes"
-  | "search";
+  | "search"
+  | "dictionary";
 
 const ANNOTATION_PALETTE: Array<{
   id: AnnotationColor;
@@ -165,11 +176,6 @@ function getAnnotationStyle(color: AnnotationColor, theme: ReaderTheme) {
     fillRgba: hexToRgba(fill, opacity),
     mixBlendMode: isNight ? "screen" : "multiply"
   };
-}
-
-interface EpubSearchHit {
-  cfi: string;
-  excerpt: string;
 }
 
 interface TocItem {
@@ -386,9 +392,19 @@ export function EbookReaderPane({
     setCurrentEpubCfi(
       book.ebookFormat === "epub" && book.ebookBookmark ? book.ebookBookmark : ""
     );
-    setEpubSearchQuery("");
-    setEpubSearchHits([]);
-    setEpubSearchDone(false);
+    searchAbortRef.current?.abort();
+    searchRunIdRef.current += 1;
+    if (searchHighlightTimerRef.current !== null) {
+      window.clearTimeout(searchHighlightTimerRef.current);
+      searchHighlightTimerRef.current = null;
+    }
+    epubSearchHighlightCfiRef.current = null;
+    setInBookSearchQuery("");
+    setInBookSearchHits([]);
+    setInBookSearching(false);
+    setInBookSearchDone(false);
+    setActiveSearchMatchIndex(-1);
+    setPdfSearchHighlight(null);
     setShowKindleUi(false);
     setShowKindleAa(false);
     setMobileSettingsOpen(false);
@@ -438,10 +454,38 @@ export function EbookReaderPane({
   const [bookmarks, setBookmarks] = useState<ReaderBookmark[]>(() =>
     loadReaderBookmarks(book.id)
   );
-  const [epubSearchQuery, setEpubSearchQuery] = useState("");
-  const [epubSearchHits, setEpubSearchHits] = useState<EpubSearchHit[]>([]);
-  const [epubSearching, setEpubSearching] = useState(false);
-  const [epubSearchDone, setEpubSearchDone] = useState(false);
+  const [inBookSearchQuery, setInBookSearchQuery] = useState("");
+  const [inBookSearchHits, setInBookSearchHits] = useState<InBookSearchHit[]>([]);
+  const [inBookSearching, setInBookSearching] = useState(false);
+  const [inBookSearchDone, setInBookSearchDone] = useState(false);
+  const [activeSearchMatchIndex, setActiveSearchMatchIndex] = useState<number>(-1);
+  const [pdfSearchHighlight, setPdfSearchHighlight] = useState<{
+    query: string;
+    pageNumber: number;
+    nonce: number;
+  } | null>(null);
+  const inBookSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchRunIdRef = useRef(0);
+  const searchHighlightTimerRef = useRef<number | null>(null);
+  const epubSearchHighlightCfiRef = useRef<string | null>(null);
+  const [dictionaryQuery, setDictionaryQuery] = useState("");
+  const [dictionaryTranslateToId, setDictionaryTranslateToId] = useState(false);
+  const [dictionaryLoading, setDictionaryLoading] = useState(false);
+  const [dictionaryError, setDictionaryError] = useState<string | null>(null);
+  const [dictionaryResult, setDictionaryResult] =
+    useState<DictionaryLookupResult | null>(null);
+  const [dictionaryTargetPassage, setDictionaryTargetPassage] = useState<{
+    text: string;
+    location?: string;
+    cfiRange?: string;
+    rects?: PdfNormalizedRect[];
+    pageNumber?: number;
+  } | null>(null);
+  const [dictionarySavingNote, setDictionarySavingNote] = useState(false);
+  const dictionaryInputRef = useRef<HTMLInputElement | null>(null);
+  const dictionaryAbortRef = useRef<AbortController | null>(null);
+  const dictionaryAudioRef = useRef<HTMLAudioElement | null>(null);
   const [chapterLabel, setChapterLabel] = useState<string>("");
   const [progressPct, setProgressPct] = useState<number>(book.percentComplete || 0);
   const [pdfPage, setPdfPage] = useState<number>(() => {
@@ -1799,6 +1843,23 @@ export function EbookReaderPane({
   // Keyboard arrow navigation & layered Escape dismissal (works in outer window and inside EPUB iframe)
   const handleReaderKeyDown = useCallback(
     (e: KeyboardEvent) => {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "f"
+      ) {
+        e.preventDefault();
+        e.stopImmediatePropagation?.();
+        setDrawerTab("search");
+        setTocOpen(true);
+        window.setTimeout(() => {
+          inBookSearchInputRef.current?.focus();
+          inBookSearchInputRef.current?.select();
+        }, 0);
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       const inEditable =
         target &&
@@ -2323,52 +2384,591 @@ export function EbookReaderPane({
     }
   };
 
-  const handleRunEpubSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = epubSearchQuery.trim();
-    const epubBook = epubBookRef.current;
-    if (!q || !epubBook || book.ebookFormat !== "epub") return;
-    setEpubSearching(true);
-    setEpubSearchDone(false);
-    const hits: EpubSearchHit[] = [];
-    try {
-      const spineItems: Array<{
-        load: (loader: unknown) => Promise<unknown>;
-        find: (query: string) => Array<{ cfi?: string; excerpt?: string }>;
-        unload: () => void;
-      }> = [];
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      epubBook.spine?.each?.((item: any) => spineItems.push(item));
-      for (const section of spineItems) {
-        if (hits.length >= 40) break;
+  const clearTemporarySearchHighlight = useCallback(() => {
+    if (searchHighlightTimerRef.current !== null) {
+      window.clearTimeout(searchHighlightTimerRef.current);
+      searchHighlightTimerRef.current = null;
+    }
+    setPdfSearchHighlight(null);
+
+    const textLayerEl = pdfTextLayerRef.current;
+    if (textLayerEl) {
+      const spans = textLayerEl.querySelectorAll("span.pdf-search-match");
+      spans.forEach((span) => span.classList.remove("pdf-search-match"));
+    }
+
+    const prevEpubCfi = epubSearchHighlightCfiRef.current;
+    if (prevEpubCfi) {
+      epubSearchHighlightCfiRef.current = null;
+      if (!epubRenderedMarksRef.current.has(prevEpubCfi)) {
         try {
-          await section.load(epubBook.load.bind(epubBook));
-          const found = section.find(q) || [];
-          for (const f of found) {
-            if (f?.cfi && f?.excerpt) {
-              hits.push({
-                cfi: f.cfi,
-                excerpt: f.excerpt.replace(/\s+/g, " ").trim()
-              });
-              if (hits.length >= 40) break;
-            }
-          }
+          epubRenditionRef.current?.annotations?.remove(
+            prevEpubCfi,
+            "highlight"
+          );
         } catch {
-          // skip unreadable spine section
-        } finally {
-          try {
-            section.unload();
-          } catch {
-            // ignore
+          // ignore if rendition is detached
+        }
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      searchAbortRef.current?.abort();
+      searchRunIdRef.current += 1;
+      if (searchHighlightTimerRef.current !== null) {
+        window.clearTimeout(searchHighlightTimerRef.current);
+        searchHighlightTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const applyPdfTextLayerHighlight = useCallback(
+    (query: string, targetPage: number) => {
+      const textLayerEl = pdfTextLayerRef.current;
+      if (!textLayerEl) return;
+      const spans = Array.from(textLayerEl.querySelectorAll("span"));
+      for (const span of spans) {
+        span.classList.remove("pdf-search-match");
+      }
+
+      const needle = query.trim().toLowerCase();
+      if (!needle || targetPage !== pdfPage || spans.length === 0) return;
+
+      const matchedSpans: HTMLSpanElement[] = [];
+      for (const span of spans) {
+        if ((span.textContent || "").toLowerCase().includes(needle)) {
+          matchedSpans.push(span);
+        }
+      }
+
+      // Fallback when a multi-word phrase spans adjacent pdf.js TextLayer spans
+      if (matchedSpans.length === 0) {
+        let combined = "";
+        const ranges: Array<{ span: HTMLSpanElement; start: number; end: number }> = [];
+        for (const span of spans) {
+          const text = span.textContent || "";
+          if (!text) continue;
+          const start = combined.length;
+          combined += (combined ? " " : "") + text;
+          ranges.push({ span, start, end: combined.length });
+        }
+        const idx = combined.toLowerCase().indexOf(needle);
+        if (idx !== -1) {
+          const matchEnd = idx + needle.length;
+          for (const r of ranges) {
+            if (r.end > idx && r.start < matchEnd) {
+              matchedSpans.push(r.span);
+            }
           }
         }
       }
-      setEpubSearchHits(hits);
-    } finally {
-      setEpubSearching(false);
-      setEpubSearchDone(true);
+
+      for (const span of matchedSpans) {
+        span.classList.add("pdf-search-match");
+      }
+      if (matchedSpans[0]) {
+        matchedSpans[0].scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+    },
+    [pdfPage]
+  );
+
+  useEffect(() => {
+    if (!pdfSearchHighlight) {
+      const textLayerEl = pdfTextLayerRef.current;
+      if (textLayerEl) {
+        textLayerEl
+          .querySelectorAll("span.pdf-search-match")
+          .forEach((span) => span.classList.remove("pdf-search-match"));
+      }
+      return;
     }
+    if (pdfSearchHighlight.pageNumber !== pdfPage) return;
+    const raf = requestAnimationFrame(() => {
+      applyPdfTextLayerHighlight(
+        pdfSearchHighlight.query,
+        pdfSearchHighlight.pageNumber
+      );
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [pdfSearchHighlight, pdfPage, pdfPageText, applyPdfTextLayerHighlight]);
+
+  const runInBookSearch = useCallback(
+    async (rawQuery: string) => {
+      const q = rawQuery.trim();
+      searchAbortRef.current?.abort();
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+      const runId = ++searchRunIdRef.current;
+      clearTemporarySearchHighlight();
+
+      if (!q) {
+        setInBookSearchHits([]);
+        setActiveSearchMatchIndex(-1);
+        setInBookSearching(false);
+        setInBookSearchDone(false);
+        return;
+      }
+
+      setInBookSearching(true);
+      setInBookSearchDone(false);
+      setActiveSearchMatchIndex(-1);
+      const hits: InBookSearchHit[] = [];
+
+      try {
+        if (book.ebookFormat === "pdf") {
+          const doc = pdfDocRef.current;
+          if (!doc) return;
+          const totalPages = doc.numPages || pdfNumPages || 0;
+          for (let p = 1; p <= totalPages; p += 1) {
+            if (controller.signal.aborted || searchRunIdRef.current !== runId) {
+              return;
+            }
+            if (hits.length >= MAX_IN_BOOK_SEARCH_HITS) break;
+            try {
+              const page = await doc.getPage(p);
+              if (controller.signal.aborted || searchRunIdRef.current !== runId) {
+                return;
+              }
+              const textContent = await page.getTextContent();
+              if (controller.signal.aborted || searchRunIdRef.current !== runId) {
+                return;
+              }
+              const extracted = (
+                textContent.items as Array<{ str?: string }>
+              )
+                .map((item) => item.str || "")
+                .join(" ")
+                .replace(/\s+/g, " ")
+                .trim();
+
+              const pageHits = findTextOccurrencesInPage(
+                extracted,
+                q,
+                p,
+                MAX_IN_BOOK_SEARCH_HITS - hits.length
+              );
+              for (const ph of pageHits) {
+                hits.push({
+                  id: ph.id,
+                  index: hits.length,
+                  format: "pdf",
+                  pageNumber: ph.pageNumber,
+                  locationLabel: `Page ${ph.pageNumber}`,
+                  excerpt: ph.excerpt,
+                  before: ph.before,
+                  match: ph.match,
+                  after: ph.after
+                });
+              }
+            } catch {
+              // skip unreadable page
+            }
+          }
+        } else if (book.ebookFormat === "epub") {
+          const epubBook = epubBookRef.current;
+          if (!epubBook) return;
+          const tocLabelByHref = new Map<string, string>();
+          for (const item of tocItems) {
+            const baseHref = item.href.split("#")[0];
+            if (baseHref && !tocLabelByHref.has(baseHref)) {
+              tocLabelByHref.set(baseHref, item.label);
+            }
+          }
+          const spineItems: Array<{
+            href?: string;
+            load: (loader: unknown) => Promise<unknown>;
+            find: (query: string) => Array<{ cfi?: string; excerpt?: string }>;
+            unload: () => void;
+          }> = [];
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          epubBook.spine?.each?.((item: any) => spineItems.push(item));
+
+          for (let sIdx = 0; sIdx < spineItems.length; sIdx += 1) {
+            if (controller.signal.aborted || searchRunIdRef.current !== runId) {
+              return;
+            }
+            if (hits.length >= MAX_IN_BOOK_SEARCH_HITS) break;
+            const section = spineItems[sIdx];
+            try {
+              await section.load(epubBook.load.bind(epubBook));
+              if (controller.signal.aborted || searchRunIdRef.current !== runId) {
+                return;
+              }
+              const found = section.find(q) || [];
+              const baseHref = section.href?.split("#")[0] || "";
+              const sectionLabel =
+                (baseHref && tocLabelByHref.get(baseHref)) ||
+                `Section ${sIdx + 1}`;
+              for (const f of found) {
+                if (f?.cfi && f?.excerpt) {
+                  const snippet = splitExcerptForQuery(f.excerpt, q);
+                  hits.push({
+                    id: `epub-${sIdx}-${hits.length}`,
+                    index: hits.length,
+                    format: "epub",
+                    cfi: f.cfi,
+                    locationLabel: sectionLabel,
+                    excerpt: snippet.excerpt,
+                    before: snippet.before,
+                    match: snippet.match,
+                    after: snippet.after
+                  });
+                  if (hits.length >= MAX_IN_BOOK_SEARCH_HITS) break;
+                }
+              }
+            } catch {
+              // skip unreadable spine section
+            } finally {
+              try {
+                section.unload();
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+
+        if (!controller.signal.aborted && searchRunIdRef.current === runId) {
+          setInBookSearchHits(hits);
+          setActiveSearchMatchIndex(hits.length > 0 ? 0 : -1);
+          const firstHit = hits[0];
+          if (firstHit) {
+            if (firstHit.format === "pdf" && typeof firstHit.pageNumber === "number") {
+              const clamped =
+                pdfNumPages > 0
+                  ? Math.max(1, Math.min(pdfNumPages, firstHit.pageNumber))
+                  : Math.max(1, firstHit.pageNumber);
+              if (clamped !== pdfPage) {
+                setPdfPage(clamped);
+              }
+              setPdfSearchHighlight({
+                query: q,
+                pageNumber: clamped,
+                nonce: Date.now()
+              });
+              searchHighlightTimerRef.current = window.setTimeout(() => {
+                setPdfSearchHighlight(null);
+              }, 3000);
+            } else if (firstHit.format === "epub" && firstHit.cfi) {
+              void epubRenditionRef.current?.display?.(firstHit.cfi);
+            }
+          }
+        }
+      } finally {
+        if (!controller.signal.aborted && searchRunIdRef.current === runId) {
+          setInBookSearching(false);
+          setInBookSearchDone(true);
+        }
+      }
+    },
+    [book.ebookFormat, clearTemporarySearchHighlight, pdfNumPages, tocItems]
+  );
+
+  const handleRunInBookSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    void runInBookSearch(inBookSearchQuery);
   };
+
+  const jumpToSearchHit = useCallback(
+    async (index: number) => {
+      const hit = inBookSearchHits[index];
+      if (!hit) return;
+      setActiveSearchMatchIndex(index);
+      clearTemporarySearchHighlight();
+
+      if (hit.format === "pdf" && typeof hit.pageNumber === "number") {
+        const clamped =
+          pdfNumPages > 0
+            ? Math.max(1, Math.min(pdfNumPages, hit.pageNumber))
+            : Math.max(1, hit.pageNumber);
+        if (clamped !== pdfPage) {
+          setPdfPage(clamped);
+        }
+        setPdfSearchHighlight({
+          query: inBookSearchQuery.trim(),
+          pageNumber: clamped,
+          nonce: Date.now()
+        });
+        searchHighlightTimerRef.current = window.setTimeout(() => {
+          setPdfSearchHighlight(null);
+        }, 3000);
+      } else if (hit.format === "epub" && hit.cfi) {
+        const rendition = epubRenditionRef.current;
+        if (!rendition) return;
+        try {
+          await rendition.display?.(hit.cfi);
+        } catch {
+          // ignore display error
+        }
+        if (
+          rendition.annotations &&
+          !epubRenderedMarksRef.current.has(hit.cfi)
+        ) {
+          try {
+            rendition.annotations.highlight(
+              hit.cfi,
+              { searchMatch: true },
+              undefined,
+              "endpaper-search-hl",
+              {
+                fill: "#F2C14E",
+                "fill-opacity": "0.48",
+                "mix-blend-mode": readerTheme === "night" ? "screen" : "multiply"
+              }
+            );
+            epubSearchHighlightCfiRef.current = hit.cfi;
+            searchHighlightTimerRef.current = window.setTimeout(() => {
+              const cfiToClear = epubSearchHighlightCfiRef.current;
+              if (cfiToClear && !epubRenderedMarksRef.current.has(cfiToClear)) {
+                try {
+                  epubRenditionRef.current?.annotations?.remove(
+                    cfiToClear,
+                    "highlight"
+                  );
+                } catch {
+                  // ignore
+                }
+              }
+              epubSearchHighlightCfiRef.current = null;
+            }, 3000);
+          } catch {
+            // ignore invalid CFI
+          }
+        }
+      }
+    },
+    [
+      clearTemporarySearchHighlight,
+      inBookSearchHits,
+      inBookSearchQuery,
+      pdfNumPages,
+      pdfPage,
+      readerTheme
+    ]
+  );
+
+  const handleStepSearchMatch = useCallback(
+    (delta: 1 | -1) => {
+      const nextIdx = stepSearchMatchIndex(
+        activeSearchMatchIndex,
+        delta,
+        inBookSearchHits.length
+      );
+      if (nextIdx >= 0) {
+        void jumpToSearchHit(nextIdx);
+      }
+    },
+    [activeSearchMatchIndex, inBookSearchHits.length, jumpToSearchHit]
+  );
+
+  const handleFindInBookFromSelection = useCallback(
+    (text: string) => {
+      const q = text.trim();
+      if (!q) return;
+      setSelectedPassage(null);
+      setPendingNoteDraft(false);
+      setDrawerTab("search");
+      setTocOpen(true);
+      setInBookSearchQuery(q);
+      void runInBookSearch(q);
+      window.setTimeout(() => {
+        inBookSearchInputRef.current?.focus();
+      }, 0);
+    },
+    [runInBookSearch]
+  );
+
+  const lookupDictionary = useCallback(
+    async (rawQuery: string, translateIdOverride?: boolean) => {
+      const normalized = rawQuery.trim().replace(/\s+/g, " ");
+      if (!normalized) {
+        dictionaryAbortRef.current?.abort();
+        setDictionaryResult(null);
+        setDictionaryError(null);
+        setDictionaryLoading(false);
+        return;
+      }
+      const useIndonesian = translateIdOverride ?? dictionaryTranslateToId;
+      dictionaryAbortRef.current?.abort();
+      const controller = new AbortController();
+      dictionaryAbortRef.current = controller;
+      setDictionaryLoading(true);
+      setDictionaryError(null);
+      try {
+        const res = await fetch(
+          `/api/dictionary?word=${encodeURIComponent(normalized)}&translate=${
+            useIndonesian ? "id" : "none"
+          }`,
+          { signal: controller.signal }
+        );
+        const data = (await res.json().catch(() => null)) as
+          | (DictionaryLookupResult & { error?: string })
+          | null;
+        if (controller.signal.aborted) return;
+        if (!res.ok || !data) {
+          setDictionaryResult(null);
+          setDictionaryError(data?.error || "Could not look up word.");
+          return;
+        }
+        setDictionaryResult(data);
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        setDictionaryResult(null);
+        setDictionaryError("Could not reach dictionary service.");
+      } finally {
+        if (!controller.signal.aborted) {
+          setDictionaryLoading(false);
+        }
+      }
+    },
+    [dictionaryTranslateToId]
+  );
+
+  const handleDefineFromSelection = useCallback(() => {
+    if (!selectedPassage) return;
+    const trimmed = selectedPassage.text.trim().replace(/\s+/g, " ");
+    if (!trimmed) return;
+    setDictionaryTargetPassage(selectedPassage);
+    setSelectedPassage(null);
+    setPendingNoteDraft(false);
+    clearReaderSelection();
+    setDrawerTab("dictionary");
+    setTocOpen(true);
+    setDictionaryQuery(trimmed);
+    void lookupDictionary(trimmed);
+  }, [clearReaderSelection, lookupDictionary, selectedPassage]);
+
+  const handleToggleDictionaryTranslate = useCallback(() => {
+    const next = !dictionaryTranslateToId;
+    setDictionaryTranslateToId(next);
+    if (dictionaryQuery.trim()) {
+      void lookupDictionary(dictionaryQuery, next);
+    }
+  }, [dictionaryQuery, dictionaryTranslateToId, lookupDictionary]);
+
+  const handlePlayDictionaryAudio = useCallback(() => {
+    if (!dictionaryResult?.audioUrl) return;
+    try {
+      dictionaryAudioRef.current?.pause();
+      const audio = new Audio(dictionaryResult.audioUrl);
+      dictionaryAudioRef.current = audio;
+      void audio.play().catch(() => {
+        showToast("Audio playback unavailable.");
+      });
+    } catch {
+      showToast("Audio playback unavailable.");
+    }
+  }, [dictionaryResult?.audioUrl, showToast]);
+
+  const dictionarySavePassage = selectedPassage ?? dictionaryTargetPassage;
+  const canSaveDictionaryNote = Boolean(
+    dictionaryResult?.found &&
+      (activeAnnotation ||
+        (dictionarySavePassage &&
+          book.ebookFormat &&
+          (onUpsertAnnotation || onUpdateAnnotation)))
+  );
+
+  const handleSaveDictionaryNote = useCallback(async () => {
+    if (!dictionaryResult?.found || dictionarySavingNote) return;
+    const firstDef = dictionaryResult.meanings[0]?.definitions[0]?.definition;
+    const idTrans = dictionaryTranslateToId
+      ? dictionaryResult.indonesianTranslation
+      : null;
+    const detailParts = [
+      firstDef,
+      idTrans && firstDef ? `ID: ${idTrans}` : idTrans
+    ].filter(Boolean);
+    const formattedNote =
+      detailParts.length > 0
+        ? `${dictionaryResult.word} — ${detailParts.join(" · ")}`
+        : dictionaryResult.word;
+
+    setDictionarySavingNote(true);
+    try {
+      if (activeAnnotation && onUpdateAnnotation) {
+        await onUpdateAnnotation(book.id, activeAnnotation.annotation.id, {
+          addNoteText: formattedNote
+        });
+        showToast("Saved word note.");
+        return;
+      }
+
+      const passage = selectedPassage ?? dictionaryTargetPassage;
+      if (!passage || !book.ebookFormat) return;
+
+      const existing = annotations.find((ann) => {
+        if (book.ebookFormat === "epub") {
+          return Boolean(
+            passage.cfiRange && ann.cfiRange && ann.cfiRange === passage.cfiRange
+          );
+        }
+        const targetPage = passage.pageNumber ?? pdfPage;
+        return (
+          ann.pageNumber === targetPage &&
+          ann.text.trim().toLowerCase() === passage.text.trim().toLowerCase()
+        );
+      });
+
+      if (existing && onUpdateAnnotation) {
+        await onUpdateAnnotation(book.id, existing.id, {
+          addNoteText: formattedNote
+        });
+        showToast("Saved word note.");
+        return;
+      }
+
+      if (onUpsertAnnotation) {
+        updatePrefs({ showAnnotations: true });
+        await onUpsertAnnotation(book.id, {
+          format: book.ebookFormat,
+          color: readerPrefs.defaultHighlightColor,
+          style: readerPrefs.defaultAnnotationStyle,
+          text: passage.text,
+          note: formattedNote,
+          location: passage.location,
+          ...(passage.cfiRange ? { cfiRange: passage.cfiRange } : {}),
+          ...(book.ebookFormat === "pdf"
+            ? {
+                pageNumber: passage.pageNumber ?? pdfPage,
+                rects: passage.rects
+              }
+            : {})
+        });
+        if (selectedPassage) {
+          setSelectedPassage(null);
+          setPendingNoteDraft(false);
+          clearReaderSelection();
+        }
+        showToast("Saved word note.");
+      }
+    } catch {
+      showToast("Could not save word note.");
+    } finally {
+      setDictionarySavingNote(false);
+    }
+  }, [
+    activeAnnotation,
+    annotations,
+    book.ebookFormat,
+    book.id,
+    clearReaderSelection,
+    dictionaryResult,
+    dictionarySavingNote,
+    dictionaryTargetPassage,
+    dictionaryTranslateToId,
+    onUpdateAnnotation,
+    onUpsertAnnotation,
+    pdfPage,
+    readerPrefs.defaultAnnotationStyle,
+    readerPrefs.defaultHighlightColor,
+    selectedPassage,
+    showToast,
+    updatePrefs
+  ]);
 
   const activePalette = READER_THEMES[readerTheme];
 
@@ -3073,7 +3673,7 @@ export function EbookReaderPane({
                 className="absolute top-0 bottom-0 left-0 z-30 flex w-[min(21rem,88vw)] flex-col border-r border-[var(--hairline)] bg-[var(--sheet)] shadow-xl"
               >
                 <div className="flex items-center justify-between border-b border-[var(--hairline)] px-4 py-3">
-                  <div className="tabs-scroll flex items-center gap-1 overflow-x-auto">
+                  <div className="tabs-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
                     {book.ebookFormat === "epub" && tocItems.length > 0 && (
                       <button
                         type="button"
@@ -3120,19 +3720,29 @@ export function EbookReaderPane({
                     >
                       Quotes ({savedQuotes.length})
                     </button>
-                    {book.ebookFormat === "epub" && (
-                      <button
-                        type="button"
-                        onClick={() => setDrawerTab("search")}
-                        className={`lbl shrink-0 rounded-full px-2.5 py-1 text-[10px] transition-colors ${
-                          drawerTab === "search"
-                            ? "bg-[var(--ink)] text-[var(--sheet)]"
-                            : "text-[var(--muted)] hover:text-[var(--ink)]"
-                        }`}
-                      >
-                        Search
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setDrawerTab("search")}
+                      className={`lbl shrink-0 rounded-full px-2.5 py-1 text-[10px] transition-colors ${
+                        drawerTab === "search"
+                          ? "bg-[var(--ink)] text-[var(--sheet)]"
+                          : "text-[var(--muted)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      Search
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="drawer-tab-dictionary"
+                      onClick={() => setDrawerTab("dictionary")}
+                      className={`lbl shrink-0 rounded-full px-2.5 py-1 text-[10px] transition-colors ${
+                        drawerTab === "dictionary"
+                          ? "bg-[var(--ink)] text-[var(--sheet)]"
+                          : "text-[var(--muted)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      Dictionary
+                    </button>
                   </div>
                   <button
                     type="button"
@@ -3515,58 +4125,309 @@ export function EbookReaderPane({
                     </div>
                   )}
 
-                  {drawerTab === "search" && book.ebookFormat === "epub" && (
+                  {drawerTab === "search" && (
                     <div className="space-y-3">
                       <form
-                        onSubmit={(e) => void handleRunEpubSearch(e)}
+                        onSubmit={handleRunInBookSearch}
                         className="flex gap-1.5"
                       >
                         <input
+                          ref={inBookSearchInputRef}
                           type="search"
-                          value={epubSearchQuery}
-                          onChange={(e) => setEpubSearchQuery(e.target.value)}
+                          value={inBookSearchQuery}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            setInBookSearchQuery(nextVal);
+                            searchAbortRef.current?.abort();
+                            searchRunIdRef.current += 1;
+                            setInBookSearching(false);
+                            clearTemporarySearchHighlight();
+                            if (!nextVal.trim()) {
+                              setInBookSearchHits([]);
+                              setInBookSearchDone(false);
+                              setActiveSearchMatchIndex(-1);
+                            }
+                          }}
                           placeholder="Search in this book..."
-                          data-testid="epub-search-input"
+                          data-testid="in-book-search-input"
                           className="stationery-input h-9 min-w-0 flex-1 px-3 text-xs"
                         />
                         <button
                           type="submit"
-                          disabled={epubSearching || !epubSearchQuery.trim()}
+                          disabled={inBookSearching || !inBookSearchQuery.trim()}
                           className="lbl box-btn box-btn-solid h-9 shrink-0 px-3 text-[10px]"
                         >
                           <MagnifyingGlass size={13} />
-                          {epubSearching ? "..." : "Find"}
+                          {inBookSearching ? "..." : "Find"}
                         </button>
                       </form>
 
-                      {epubSearching && (
+                      {inBookSearching && (
                         <p className="py-4 text-center text-xs text-[var(--muted)]">
-                          Searching chapters...
+                          {book.ebookFormat === "pdf"
+                            ? "Searching pages..."
+                            : "Searching chapters..."}
                         </p>
                       )}
 
-                      {!epubSearching && epubSearchDone && epubSearchHits.length === 0 && (
-                        <p className="py-4 text-center text-xs text-[var(--muted)]">
-                          No passages matched &ldquo;{epubSearchQuery.trim()}&rdquo;.
-                        </p>
-                      )}
+                      {!inBookSearching &&
+                        inBookSearchDone &&
+                        inBookSearchHits.length === 0 && (
+                          <p className="py-4 text-center text-xs text-[var(--muted)]">
+                            No passages matched &ldquo;{inBookSearchQuery.trim()}&rdquo;.
+                          </p>
+                        )}
 
-                      {epubSearchHits.length > 0 && (
-                        <ul className="space-y-1.5">
-                          {epubSearchHits.map((hit, idx) => (
-                            <li key={`${hit.cfi}-${idx}`}>
+                      {inBookSearchHits.length > 0 && (
+                        <>
+                          <div
+                            data-testid="search-match-bar"
+                            className="flex items-center justify-between rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-2.5 py-1.5"
+                          >
+                            <span className="mono text-[11px] text-[var(--muted)]">
+                              Match{" "}
+                              {activeSearchMatchIndex >= 0
+                                ? activeSearchMatchIndex + 1
+                                : 0}{" "}
+                              of {inBookSearchHits.length}
+                            </span>
+                            <div className="flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() =>
-                                  handleJumpToLocation({ cfi: hit.cfi })
-                                }
-                                className="serif w-full rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-2.5 text-left text-xs leading-relaxed text-[var(--ink)] hover:border-[var(--cobalt)]"
+                                data-testid="search-prev-match"
+                                aria-label="Previous match"
+                                onClick={() => handleStepSearchMatch(-1)}
+                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--hairline)] text-[var(--ink)] hover:border-[var(--cobalt)]"
                               >
-                                &hellip;{hit.excerpt}&hellip;
+                                <CaretLeft size={13} />
                               </button>
-                            </li>
-                          ))}
-                        </ul>
+                              <button
+                                type="button"
+                                data-testid="search-next-match"
+                                aria-label="Next match"
+                                onClick={() => handleStepSearchMatch(1)}
+                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--hairline)] text-[var(--ink)] hover:border-[var(--cobalt)]"
+                              >
+                                <CaretRight size={13} />
+                              </button>
+                            </div>
+                          </div>
+
+                          <ul className="space-y-1.5">
+                            {inBookSearchHits.map((hit, idx) => {
+                              const isActive = idx === activeSearchMatchIndex;
+                              return (
+                                <li key={hit.id}>
+                                  <button
+                                    type="button"
+                                    onClick={() => void jumpToSearchHit(idx)}
+                                    className={`serif w-full rounded-xl border p-2.5 text-left text-xs leading-relaxed text-[var(--ink)] transition-colors ${
+                                      isActive
+                                        ? "border-[var(--cobalt)] bg-[var(--surface)] ring-1 ring-[var(--cobalt)]"
+                                        : "border-[var(--hairline)] bg-[var(--surface)] hover:border-[var(--cobalt)]"
+                                    }`}
+                                  >
+                                    <span className="lbl mb-1 block text-[9.5px] text-[var(--muted)]">
+                                      {hit.locationLabel}
+                                    </span>
+                                    <span>
+                                      {hit.before}
+                                      {hit.match && (
+                                        <mark className="rounded bg-[#F2C14E]/45 px-0.5 text-[var(--ink)]">
+                                          {hit.match}
+                                        </mark>
+                                      )}
+                                      {hit.after}
+                                    </span>
+                                  </button>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {drawerTab === "dictionary" && (
+                    <div className="space-y-3" data-testid="dictionary-panel">
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void lookupDictionary(dictionaryQuery);
+                        }}
+                        className="flex items-center gap-1.5"
+                      >
+                        <input
+                          ref={dictionaryInputRef}
+                          type="search"
+                          value={dictionaryQuery}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            setDictionaryQuery(nextVal);
+                            if (!nextVal.trim()) {
+                              dictionaryAbortRef.current?.abort();
+                              setDictionaryResult(null);
+                              setDictionaryError(null);
+                              setDictionaryLoading(false);
+                            }
+                          }}
+                          placeholder="Look up an English word..."
+                          data-testid="dictionary-search-input"
+                          className="stationery-input h-9 min-w-0 flex-1 px-3 text-xs"
+                        />
+                        <button
+                          type="button"
+                          data-testid="dictionary-translate-toggle"
+                          aria-pressed={dictionaryTranslateToId}
+                          aria-label="Toggle Indonesian translation"
+                          title="Include Indonesian translation"
+                          onClick={handleToggleDictionaryTranslate}
+                          className={`lbl flex h-9 shrink-0 items-center gap-1 rounded-lg border px-2 text-[10px] transition-colors ${
+                            dictionaryTranslateToId
+                              ? "border-[var(--cobalt)] bg-[var(--cobalt)]/10 text-[var(--cobalt)]"
+                              : "border-[var(--hairline)] text-[var(--muted)] hover:text-[var(--ink)]"
+                          }`}
+                        >
+                          <Translate size={12} />
+                          ID
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={dictionaryLoading || !dictionaryQuery.trim()}
+                          className="lbl box-btn box-btn-solid h-9 shrink-0 px-2.5 text-[10px]"
+                        >
+                          <MagnifyingGlass size={13} />
+                          {dictionaryLoading ? "..." : "Look up"}
+                        </button>
+                      </form>
+
+                      {dictionaryLoading && (
+                        <p className="py-4 text-center text-xs text-[var(--muted)]">
+                          Looking up &ldquo;{dictionaryQuery.trim()}&rdquo;...
+                        </p>
+                      )}
+
+                      {!dictionaryLoading && dictionaryError && (
+                        <p className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2.5 text-xs text-[var(--terracotta)]">
+                          {dictionaryError}
+                        </p>
+                      )}
+
+                      {!dictionaryLoading &&
+                        !dictionaryError &&
+                        dictionaryResult &&
+                        !dictionaryResult.found && (
+                          <p className="py-4 text-center text-xs text-[var(--muted)]">
+                            No definition found for &ldquo;{dictionaryResult.query}&rdquo;.
+                          </p>
+                        )}
+
+                      {!dictionaryLoading &&
+                        !dictionaryError &&
+                        dictionaryResult?.found && (
+                          <div className="space-y-3">
+                            <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-baseline gap-2">
+                                    <h3 className="serif text-base font-semibold text-[var(--ink)]">
+                                      {dictionaryResult.word}
+                                    </h3>
+                                    {dictionaryResult.phonetic && (
+                                      <span className="mono text-[11px] text-[var(--muted)]">
+                                        {dictionaryResult.phonetic}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                                {dictionaryResult.audioUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={handlePlayDictionaryAudio}
+                                    aria-label={`Play pronunciation for ${dictionaryResult.word}`}
+                                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--hairline)] text-[var(--ink)] hover:border-[var(--cobalt)]"
+                                  >
+                                    <SpeakerHigh size={13} />
+                                  </button>
+                                )}
+                              </div>
+
+                              {dictionaryTranslateToId &&
+                                dictionaryResult.indonesianTranslation && (
+                                  <div className="mt-2 rounded-lg border border-[var(--cobalt)]/30 bg-[var(--cobalt)]/8 px-2.5 py-1.5">
+                                    <span className="lbl mr-1.5 text-[9px] text-[var(--cobalt)]">
+                                      ID
+                                    </span>
+                                    <span className="serif text-xs font-medium text-[var(--ink)]">
+                                      {dictionaryResult.indonesianTranslation}
+                                    </span>
+                                  </div>
+                                )}
+
+                              <div className="mt-2.5 flex flex-col gap-1">
+                                <button
+                                  type="button"
+                                  data-testid="dictionary-save-note-btn"
+                                  disabled={!canSaveDictionaryNote || dictionarySavingNote}
+                                  onClick={() => void handleSaveDictionaryNote()}
+                                  className="lbl box-btn h-8 w-full justify-center text-[10px] disabled:opacity-50"
+                                >
+                                  <NotePencil size={13} />
+                                  {dictionarySavingNote ? "Saving..." : "Save to Notes"}
+                                </button>
+                                {!canSaveDictionaryNote && (
+                                  <p className="text-[10px] text-[var(--muted)]">
+                                    Select a word or passage in the book to save this note.
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            {dictionaryResult.meanings.length > 0 && (
+                              <div className="space-y-2.5">
+                                {dictionaryResult.meanings.map((meaning, mIdx) => (
+                                  <div
+                                    key={`${meaning.partOfSpeech}-${mIdx}`}
+                                    className="space-y-1.5 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3"
+                                  >
+                                    <span className="lbl inline-block rounded-full border border-[var(--hairline)] px-2 py-0.5 text-[9.5px] text-[var(--muted)]">
+                                      {meaning.partOfSpeech}
+                                    </span>
+                                    <ol className="list-decimal space-y-2 pl-4">
+                                      {meaning.definitions.map((def, dIdx) => (
+                                        <li
+                                          key={dIdx}
+                                          className="serif text-xs leading-relaxed text-[var(--ink)]"
+                                        >
+                                          <p>{def.definition}</p>
+                                          {def.example && (
+                                            <p className="mt-0.5 italic text-[var(--muted)]">
+                                              &ldquo;{def.example}&rdquo;
+                                            </p>
+                                          )}
+                                          {def.synonyms.length > 0 && (
+                                            <p className="mt-1 text-[10.5px] text-[var(--muted)]">
+                                              <span className="lbl mr-1 text-[9px]">
+                                                Synonyms:
+                                              </span>
+                                              {def.synonyms.slice(0, 5).join(", ")}
+                                            </p>
+                                          )}
+                                        </li>
+                                      ))}
+                                    </ol>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                      {!dictionaryLoading && !dictionaryError && !dictionaryResult && (
+                        <p className="py-4 text-center text-xs text-[var(--muted)]">
+                          Select 1–3 words in the book and tap Define, or type a word above.
+                        </p>
                       )}
                     </div>
                   )}
@@ -4195,7 +5056,31 @@ export function EbookReaderPane({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {selectedPassage.text.trim().length > 0 &&
+                          selectedPassage.text.trim().split(/\s+/).filter(Boolean)
+                            .length <= 3 && (
+                          <button
+                            type="button"
+                            data-testid="selection-define-btn"
+                            onClick={handleDefineFromSelection}
+                            className="lbl box-btn h-8 px-2.5 text-[10.5px]"
+                          >
+                            <BookOpenText size={13} />
+                            Define
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          data-testid="selection-find-in-book-btn"
+                          onClick={() =>
+                            handleFindInBookFromSelection(selectedPassage.text)
+                          }
+                          className="lbl box-btn h-8 px-2.5 text-[10.5px]"
+                        >
+                          <MagnifyingGlass size={13} />
+                          Find in book
+                        </button>
                         <button
                           type="button"
                           disabled={savingAnnotation}

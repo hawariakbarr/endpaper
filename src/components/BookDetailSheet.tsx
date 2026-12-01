@@ -71,6 +71,7 @@ interface BookDetailSheetProps {
   pages: JournalPage[];
   annotations?: ReaderAnnotation[];
   initialPageId?: string;
+  initialView?: "story" | "read" | "notes" | "journal" | "overview";
   aiConfigured: boolean;
   theme: "paper" | "night";
   onClose: () => void;
@@ -137,6 +138,7 @@ export function BookDetailSheet({
   pages,
   annotations = [],
   initialPageId,
+  initialView,
   aiConfigured,
   theme,
   onClose,
@@ -264,7 +266,13 @@ export function BookDetailSheet({
     setKindleModeActive(false);
     setPendingJumpAnnotation(null);
     setLastSessionToast(null);
-    setActiveView(book.isBirthdayEdition ? "story" : "journal");
+    const defaultView = book.isBirthdayEdition ? "story" : "journal";
+    const canOpenNotes = Boolean(book.ebookFormat) || annotations.length > 0;
+    const nextView =
+      initialView === "notes" && !canOpenNotes
+        ? defaultView
+        : initialView || defaultView;
+    setActiveView(nextView);
     setProgressInput(
       book.progressMode === "percent"
         ? String(book.percentComplete)
@@ -282,7 +290,7 @@ export function BookDetailSheet({
     return () => {
       flushPendingSaveRef.current();
     };
-  }, [book?.id, initialPageId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [book?.id, initialPageId, initialView]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const showNotesTab = Boolean(
     book &&
