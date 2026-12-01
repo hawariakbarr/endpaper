@@ -6,8 +6,10 @@ import {
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const rawWord = searchParams.get("word");
+  const rawWord = searchParams.get("word") ?? searchParams.get("q");
   const translateParam = searchParams.get("translate");
+  const bookTitle = searchParams.get("bookTitle")?.trim() || undefined;
+  const bookAuthor = searchParams.get("bookAuthor")?.trim() || undefined;
 
   if (rawWord === null) {
     return NextResponse.json(
@@ -19,7 +21,11 @@ export async function GET(request: Request) {
   const translateTo = translateParam === "id" ? "id" : "none";
 
   try {
-    const result = await lookupDictionaryWord(rawWord, { translateTo });
+    const result = await lookupDictionaryWord(rawWord, {
+      translateTo,
+      bookTitle,
+      bookAuthor
+    });
     return NextResponse.json(result, { status: 200 });
   } catch (err) {
     if (err instanceof DictionaryQueryError) {

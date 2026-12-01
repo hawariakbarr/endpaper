@@ -1,7 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  classifyDictionaryMode,
   clearDictionaryCache,
   DictionaryQueryError,
+  extractUncommonWords,
   lookupDictionaryWord,
   normalizeDictionaryQuery
 } from "@/lib/dictionary";
@@ -71,9 +73,25 @@ function makeEnglishPayload(word = "serendipity") {
 }
 
 describe("dictionary helper and API route", () => {
+  const originalAiBaseUrl = process.env.AI_BASE_URL;
+  const originalAiApiKey = process.env.AI_API_KEY;
+  const originalAiTextModel = process.env.AI_TEXT_MODEL;
+
   beforeEach(() => {
     clearDictionaryCache();
+    delete process.env.AI_BASE_URL;
+    delete process.env.AI_API_KEY;
+    delete process.env.AI_TEXT_MODEL;
     vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    if (originalAiBaseUrl === undefined) delete process.env.AI_BASE_URL;
+    else process.env.AI_BASE_URL = originalAiBaseUrl;
+    if (originalAiApiKey === undefined) delete process.env.AI_API_KEY;
+    else process.env.AI_API_KEY = originalAiApiKey;
+    if (originalAiTextModel === undefined) delete process.env.AI_TEXT_MODEL;
+    else process.env.AI_TEXT_MODEL = originalAiTextModel;
   });
 
   describe("query validation and normalization", () => {
@@ -86,12 +104,32 @@ describe("dictionary helper and API route", () => {
       await expect(lookupDictionaryWord("")).rejects.toThrow(DictionaryQueryError);
     });
 
-    it("rejects queries longer than 80 characters", async () => {
-      const tooLong = "a".repeat(81);
+    it("accepts queries up to 500 characters and rejects > 500 characters", async () => {
+      const exactMax = "a".repeat(500);
+      expect(normalizeDictionaryQuery(exactMax)).toBe(exactMax);
+
+      const tooLong = "a".repeat(501);
       expect(() => normalizeDictionaryQuery(tooLong)).toThrow(DictionaryQueryError);
       await expect(lookupDictionaryWord(tooLong)).rejects.toThrow(
         DictionaryQueryError
       );
+    });
+  });
+
+  describe("word vs sentence mode classification", () => {
+    it("classifies 1-3 words without sentence punctuation as word mode", () => {
+      expect(classifyDictionaryMode("serendipity")).toBe("word");
+      expect(classifyDictionaryMode("in the dark")).toBe("word");
+      expect(classifyDictionaryMode("well-known author")).toBe("word");
+    });
+
+    it("classifies 4+ words or sentence-ending punctuation as sentence mode", () => {
+      expect(classifyDictionaryMode("Hello.")).toBe("sentence");
+      expect(classifyDictionaryMode("Why now?")).toBe("sentence");
+      expect(classifyDictionaryMode("Watch out!")).toBe("sentence");
+      expect(
+        classifyDictionaryMode("The morning mist lingered over the valley")
+      ).toBe("sentence");
     });
   });
 
@@ -113,6 +151,7 @@ describe("dictionary helper and API route", () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(result).toEqual({
         found: true,
+        mode: "word",
         query: "Serendipity",
         word: "serendipity",
         phonetic: "/ˌsɛɹ.ənˈdɪp.ɪ.ti/",
@@ -242,6 +281,7 @@ describe("dictionary helper and API route", () => {
 
       expect(result).toEqual({
         found: false,
+        mode: "word",
         query: "blargh",
         word: "blargh",
         phonetic: null,
@@ -319,8 +359,206 @@ describe("dictionary helper and API route", () => {
     });
   });
 
+  describe("sentence explanation (AI and fallback)", () => {
+    it("uses AI chat completions when configured and caches by query::translateTo::bookTitle", async () => {
+      process.env.AI_BASE_URL = "https://ai.example.com/v1";
+      process.env.AI_API_KEY = "test-key";
+      process.env.AI_TEXT_MODEL = "openai/gpt-4o-mini";
+
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        expect(url).toBe("https://ai.example.com/v1/chat/completions");
+        const body = JSON.parse(String(init?.body)) as {
+          model: string;
+          messages: Array<{ role: string; content: string }>;
+        };
+        expect(body.model).toBe("openai/gpt-4o-mini");
+        if (fetchMock.mock.calls.length === 1) {
+          expect(body.messages[1].content).toContain("The Great Gatsby");
+          expect(body.messages[1].content).toContain("F. Scott Fitzgerald");
+        } else {
+          expect(body.messages[1].content).toContain("Other Book");
+        }
+
+        return makeJsonResponse({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  plainMeaning:
+                    "Gatsby reaches out toward a distant goal that feels within grasp yet keeps slipping away.",
+                  indonesianTranslation:
+                    "Gatsby menggapai harapan yang tampak dekat namun selalu menjauh.",
+                  keyWords: [
+                    { word: "elusive", meaning: "Difficult to find or achieve." },
+                    { word: "unwavering", meaning: "Steady and resolute." }
+                  ]
+                })
+              }
+            }
+          ]
+        });
+      });
+
+      const sentence =
+        "So we beat on, boats against the current, borne back ceaselessly into the past.";
+      const result = await lookupDictionaryWord(sentence, {
+        translateTo: "id",
+        bookTitle: "The Great Gatsby",
+        bookAuthor: "F. Scott Fitzgerald",
+        fetchImpl: fetchMock as unknown as typeof fetch
+      });
+
+      expect(result.found).toBe(true);
+      expect(result.mode).toBe("sentence");
+      expect(result.indonesianTranslation).toBe(
+        "Gatsby menggapai harapan yang tampak dekat namun selalu menjauh."
+      );
+      expect(result.sentenceExplanation).toEqual({
+        plainMeaning:
+          "Gatsby reaches out toward a distant goal that feels within grasp yet keeps slipping away.",
+        indonesianTranslation:
+          "Gatsby menggapai harapan yang tampak dekat namun selalu menjauh.",
+        keyWords: [
+          { word: "elusive", meaning: "Difficult to find or achieve." },
+          { word: "unwavering", meaning: "Steady and resolute." }
+        ],
+        provider: "ai"
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Same sentence + translateTo + bookTitle hits cache.
+      const cached = await lookupDictionaryWord(sentence, {
+        translateTo: "id",
+        bookTitle: "the great gatsby",
+        fetchImpl: fetchMock as unknown as typeof fetch
+      });
+      expect(cached).toEqual(result);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Different bookTitle misses cache.
+      await lookupDictionaryWord(sentence, {
+        translateTo: "id",
+        bookTitle: "Other Book",
+        fetchImpl: fetchMock as unknown as typeof fetch
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("forces indonesianTranslation to null in AI sentence mode when translateTo === 'none'", async () => {
+      process.env.AI_BASE_URL = "https://ai.example.com/v1";
+      process.env.AI_API_KEY = "test-key";
+
+      const fetchMock = vi.fn(async () =>
+        makeJsonResponse({
+          choices: [
+            {
+              message: {
+                content:
+                  '```json\n{"plainMeaning":"A calm reflection on time.","indonesianTranslation":"Should be ignored","keyWords":[{"word":"ephemeral","meaning":"Lasting a very short time."}]}\n```'
+              }
+            }
+          ]
+        })
+      );
+
+      const result = await lookupDictionaryWord(
+        "Time moves in ephemeral, quiet waves.",
+        {
+          translateTo: "none",
+          fetchImpl: fetchMock as unknown as typeof fetch
+        }
+      );
+
+      expect(result.found).toBe(true);
+      expect(result.indonesianTranslation).toBeNull();
+      expect(result.sentenceExplanation?.indonesianTranslation).toBeNull();
+      expect(result.sentenceExplanation?.provider).toBe("ai");
+    });
+
+    it("falls back to MyMemory + key-word lookup when AI is unconfigured", async () => {
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("mymemory.translated.net")) {
+          return makeJsonResponse({
+            responseStatus: 200,
+            responseData: {
+              translatedText: "Ketenangan senja menyelimuti lembah yang sunyi."
+            }
+          });
+        }
+        if (url.includes("dictionaryapi.dev/api/v2/entries/en/")) {
+          const word = decodeURIComponent(url.split("/").pop() ?? "");
+          return makeJsonResponse(makeEnglishPayload(word));
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      });
+
+      const sentence =
+        "An ephemeral serenity enveloped the quiet valley at twilight.";
+      const extracted = extractUncommonWords(sentence, 4);
+      expect(extracted.length).toBe(4);
+      expect(extracted.every((w) => w.length >= 5)).toBe(true);
+
+      const result = await lookupDictionaryWord(sentence, {
+        translateTo: "id",
+        bookTitle: "Quiet Horizons",
+        fetchImpl: fetchMock as unknown as typeof fetch
+      });
+
+      expect(result.found).toBe(true);
+      expect(result.mode).toBe("sentence");
+      expect(result.indonesianTranslation).toBe(
+        "Ketenangan senja menyelimuti lembah yang sunyi."
+      );
+      expect(result.sentenceExplanation?.provider).toBe("fallback");
+      expect(result.sentenceExplanation?.plainMeaning).toContain("Quiet Horizons");
+      expect(result.sentenceExplanation?.keyWords).toHaveLength(4);
+      expect(result.sentenceExplanation?.keyWords[0].meaning).toBe(
+        "A fortunate accident or pleasant surprise."
+      );
+    });
+
+    it("falls back cleanly when AI returns invalid JSON", async () => {
+      process.env.AI_BASE_URL = "https://ai.example.com/v1";
+      process.env.AI_API_KEY = "test-key";
+
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/chat/completions")) {
+          return makeJsonResponse({
+            choices: [{ message: { content: "not valid json at all" } }]
+          });
+        }
+        if (url.includes("mymemory.translated.net")) {
+          return makeJsonResponse({
+            responseStatus: 200,
+            responseData: { translatedText: "Terjemahan cadangan." }
+          });
+        }
+        if (url.includes("dictionaryapi.dev")) {
+          const word = decodeURIComponent(url.split("/").pop() ?? "");
+          return makeJsonResponse(makeEnglishPayload(word));
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      });
+
+      const result = await lookupDictionaryWord(
+        "Melancholy shadows stretched across the courtyard.",
+        {
+          translateTo: "id",
+          fetchImpl: fetchMock as unknown as typeof fetch
+        }
+      );
+
+      expect(result.found).toBe(true);
+      expect(result.sentenceExplanation?.provider).toBe("fallback");
+      expect(result.indonesianTranslation).toBe("Terjemahan cadangan.");
+    });
+  });
+
   describe("GET /api/dictionary route", () => {
-    it("returns 400 when word param is missing, empty, or > 80 chars", async () => {
+    it("returns 400 when word param is missing, empty, or > 500 chars", async () => {
       const missingRes = await GET(new Request("http://localhost/api/dictionary"));
       expect(missingRes.status).toBe(400);
 
@@ -330,9 +568,53 @@ describe("dictionary helper and API route", () => {
       expect(emptyRes.status).toBe(400);
 
       const longRes = await GET(
-        new Request(`http://localhost/api/dictionary?word=${"x".repeat(81)}`)
+        new Request(`http://localhost/api/dictionary?word=${"x".repeat(501)}`)
       );
       expect(longRes.status).toBe(400);
+    });
+
+    it("accepts 500-char sentence queries and passes bookTitle/bookAuthor to lookup", async () => {
+      process.env.AI_BASE_URL = "https://ai.example.com/v1";
+      process.env.AI_API_KEY = "test-key";
+
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(
+          makeJsonResponse({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    plainMeaning: "Explained in context.",
+                    indonesianTranslation: "Dijelaskan dalam konteks.",
+                    keyWords: [{ word: "context", meaning: "Surrounding situation." }]
+                  })
+                }
+              }
+            ]
+          })
+        );
+
+      const longSentence = `${"word ".repeat(99)}end.`;
+      expect(longSentence.length).toBeLessThanOrEqual(500);
+
+      const res = await GET(
+        new Request(
+          `http://localhost/api/dictionary?word=${encodeURIComponent(
+            longSentence
+          )}&translate=id&bookTitle=Dune&bookAuthor=Frank%20Herbert`
+        )
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        found: boolean;
+        mode: string;
+        sentenceExplanation?: { plainMeaning: string; provider: string } | null;
+      };
+      expect(body.found).toBe(true);
+      expect(body.mode).toBe("sentence");
+      expect(body.sentenceExplanation?.provider).toBe("ai");
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
     });
 
     it("returns 200 JSON even when word is not found", async () => {
