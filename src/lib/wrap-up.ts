@@ -58,6 +58,21 @@ export interface WrapUpPersona {
   accent: "cobalt" | "terracotta" | "sage";
 }
 
+export interface WrapUpReadingAura {
+  primaryHex: string;
+  secondaryHex: string;
+  tertiaryHex: string;
+  label: string;
+  moodDescription: string;
+}
+
+export interface WrapUpFunFacts {
+  headlineHook: string;
+  stackComparison: string;
+  timeComparison: string;
+  highlightTagline: string;
+}
+
 export interface WrapUpKeptLine {
   id: string;
   bookId: string;
@@ -85,6 +100,8 @@ export interface WrapUpSummary {
   goalPct: number;
   topGenres: WrapUpGenreStat[];
   persona: WrapUpPersona;
+  readingAura: WrapUpReadingAura;
+  funFacts: WrapUpFunFacts;
   mosaicBooks: WrapUpBookStat[];
   longestBook: WrapUpBookStat | null;
   shortestBook: WrapUpBookStat | null;
@@ -455,6 +472,271 @@ function deriveReadingPersona(params: {
     tagline:
       "You return to the page day after day, turning small moments into momentum.",
     accent: "sage"
+  };
+}
+
+interface GenreAuraToken {
+  hex: string;
+  colorName: string;
+  mood: string;
+  companionHex: string;
+  companionName: string;
+  tertiaryHex: string;
+}
+
+const GENRE_AURA_MAP: Record<BookGenre, GenreAuraToken> = {
+  "Literary Fiction": {
+    hex: "#6366F1",
+    colorName: "Indigo",
+    mood: "reflective",
+    companionHex: "#EC4899",
+    companionName: "Rose",
+    tertiaryHex: "#FDE68A"
+  },
+  "Japanese and Asian Lit": {
+    hex: "#F43F5E",
+    colorName: "Blossom",
+    mood: "atmospheric",
+    companionHex: "#FB923C",
+    companionName: "Persimmon",
+    tertiaryHex: "#FDE68A"
+  },
+  Fantasy: {
+    hex: "#8B5CF6",
+    colorName: "Amethyst",
+    mood: "mythic",
+    companionHex: "#EC4899",
+    companionName: "Starlight",
+    tertiaryHex: "#FDE047"
+  },
+  Romance: {
+    hex: "#EC4899",
+    colorName: "Rose",
+    mood: "tender",
+    companionHex: "#FB7185",
+    companionName: "Coral",
+    tertiaryHex: "#FED7AA"
+  },
+  "Mystery and Thriller": {
+    hex: "#0EA5E9",
+    colorName: "Midnight Cyan",
+    mood: "electric",
+    companionHex: "#6366F1",
+    companionName: "Cobalt",
+    tertiaryHex: "#A5F3FC"
+  },
+  "Sci-Fi": {
+    hex: "#06B6D4",
+    colorName: "Nebula Teal",
+    mood: "visionary",
+    companionHex: "#8B5CF6",
+    companionName: "Ultraviolet",
+    tertiaryHex: "#A7F3D0"
+  },
+  Historical: {
+    hex: "#D97706",
+    colorName: "Gold",
+    mood: "timeless",
+    companionHex: "#B45309",
+    companionName: "Sienna",
+    tertiaryHex: "#FEF08A"
+  },
+  "Manga and Comics": {
+    hex: "#F97316",
+    colorName: "Electric Coral",
+    mood: "kinetic",
+    companionHex: "#EC4899",
+    companionName: "Magenta",
+    tertiaryHex: "#FDE047"
+  },
+  Essays: {
+    hex: "#10B981",
+    colorName: "Emerald",
+    mood: "curious",
+    companionHex: "#D97706",
+    companionName: "Gold",
+    tertiaryHex: "#FEF08A"
+  },
+  "Self-Growth": {
+    hex: "#F59E0B",
+    colorName: "Amber",
+    mood: "radiant",
+    companionHex: "#EA580C",
+    companionName: "Tangerine",
+    tertiaryHex: "#FEF3C7"
+  },
+  Poetry: {
+    hex: "#C084FC",
+    colorName: "Lavender",
+    mood: "lyrical",
+    companionHex: "#F472B6",
+    companionName: "Petal",
+    tertiaryHex: "#FDE68A"
+  },
+  "Non-Fiction": {
+    hex: "#14B8A6",
+    colorName: "Jade",
+    mood: "grounded",
+    companionHex: "#0EA5E9",
+    companionName: "Azure",
+    tertiaryHex: "#FDE68A"
+  },
+  "Children and YA": {
+    hex: "#FB7185",
+    colorName: "Coral",
+    mood: "bright",
+    companionHex: "#F59E0B",
+    companionName: "Sunburst",
+    tertiaryHex: "#FEF08A"
+  },
+  Other: {
+    hex: "#E11D48",
+    colorName: "Crimson",
+    mood: "eclectic",
+    companionHex: "#F59E0B",
+    companionName: "Amber",
+    tertiaryHex: "#FDE68A"
+  }
+};
+
+const FALLBACK_READING_AURA: WrapUpReadingAura = {
+  primaryHex: "#EA580C",
+  secondaryHex: "#F59E0B",
+  tertiaryHex: "#FDE68A",
+  label: "Sunrise & Amber",
+  moodDescription: "Warm, open-paged, and ready for the first chapter."
+};
+
+export function computeReadingAura(
+  topGenres: WrapUpGenreStat[]
+): WrapUpReadingAura {
+  if (!topGenres || topGenres.length === 0) {
+    return { ...FALLBACK_READING_AURA };
+  }
+
+  const primaryGenre = topGenres[0].genre;
+  const primary = GENRE_AURA_MAP[primaryGenre] ?? GENRE_AURA_MAP.Other;
+
+  if (topGenres.length === 1) {
+    return {
+      primaryHex: primary.hex,
+      secondaryHex: primary.companionHex,
+      tertiaryHex: primary.tertiaryHex,
+      label: `${primary.colorName} & ${primary.companionName}`,
+      moodDescription: `Deeply ${primary.mood}, with a signature pull toward ${primaryGenre}.`
+    };
+  }
+
+  const secondaryGenre = topGenres[1].genre;
+  const secondary = GENRE_AURA_MAP[secondaryGenre] ?? GENRE_AURA_MAP.Other;
+  const secondName =
+    secondary.colorName === primary.colorName
+      ? primary.companionName
+      : secondary.colorName;
+
+  return {
+    primaryHex: primary.hex,
+    secondaryHex: secondary.hex,
+    tertiaryHex: primary.tertiaryHex,
+    label: `${primary.colorName} & ${secondName}`,
+    moodDescription: `Equal parts ${primary.mood} and ${secondary.mood}, shaped by ${primaryGenre} and ${secondaryGenre}.`
+  };
+}
+
+function formatCompactDecimal(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+export function computeWrapUpFunFacts(params: {
+  totalPagesRead: number;
+  totalMinutesRead: number;
+  booksFinished: number;
+  booksInProgress: number;
+  totalHighlightsCount: number;
+  totalNotesCount: number;
+}): WrapUpFunFacts {
+  const {
+    totalPagesRead,
+    totalMinutesRead,
+    booksFinished,
+    booksInProgress,
+    totalHighlightsCount,
+    totalNotesCount
+  } = params;
+
+  const safePages = Math.max(0, Math.round(totalPagesRead));
+  const safeMinutes = Math.max(0, Math.round(totalMinutesRead));
+
+  // 1. Headline hook
+  let headlineHook: string;
+  if (booksFinished >= 2) {
+    headlineHook = `You didn't just read — you lived inside ${booksFinished} worlds.`;
+  } else if (booksFinished === 1) {
+    headlineHook =
+      "One unforgettable cover closed — and the story is still echoing.";
+  } else if (booksInProgress > 0) {
+    headlineHook = `Mid-chapter across ${booksInProgress} ${booksInProgress === 1 ? "world" : "worlds"} — your reading era is underway.`;
+  } else {
+    headlineHook =
+      "A fresh shelf awaits — your next favorite chapter starts with page one.";
+  }
+
+  // 2. Stack comparison (~180 pages = 1.5 cm spine => 120 pages/cm; coffee mug = 10 cm)
+  let stackComparison: string;
+  if (safePages <= 0) {
+    stackComparison = "Your first book stack starts with the very next chapter.";
+  } else {
+    const heightCm = Math.max(1, Math.round(safePages / 120));
+    const formattedPages = safePages.toLocaleString("en-US");
+    if (heightCm >= 100) {
+      const meters = formatCompactDecimal(heightCm / 100);
+      stackComparison = `${formattedPages} pages stacked is ~${meters} m tall — taller than a cozy reading desk.`;
+    } else if (heightCm >= 20) {
+      const mugs = formatCompactDecimal(heightCm / 10);
+      stackComparison = `${formattedPages} pages stacked is ~${heightCm} cm tall — about ${mugs} coffee mugs high.`;
+    } else if (safePages >= 180) {
+      const novels = Math.max(1, Math.round(safePages / 250));
+      stackComparison = `${formattedPages} pages turned — a crisp ~${heightCm} cm paperback stack (${novels} ${novels === 1 ? "novel" : "novels"} deep).`;
+    } else {
+      stackComparison = `${formattedPages} pages turned — a warm start to your reading stack.`;
+    }
+  }
+
+  // 3. Time comparison (Jakarta-Bali flight = 1h 45m = 105 minutes)
+  let timeComparison: string;
+  if (safeMinutes <= 0) {
+    timeComparison =
+      "Start the reading timer on your next sitting to track your hours in pages.";
+  } else if (safeMinutes >= 105) {
+    const flights = Math.round((safeMinutes / 105) * 10) / 10;
+    const flightsLabel = formatCompactDecimal(flights);
+    timeComparison = `That's ${flightsLabel} Jakarta–Bali ${flights === 1 ? "flight" : "flights"} spent lost in chapters.`;
+  } else if (safeMinutes >= 45) {
+    timeComparison =
+      "Like a full unhurried café afternoon tucked inside a good book.";
+  } else {
+    timeComparison = `${safeMinutes} quiet ${safeMinutes === 1 ? "minute" : "minutes"} carved out just for the page.`;
+  }
+
+  // 4. Highlight & notes tagline
+  let highlightTagline: string;
+  if (totalHighlightsCount > 0 && totalNotesCount > 0) {
+    highlightTagline = `${totalHighlightsCount} ${totalHighlightsCount === 1 ? "line" : "lines"} kept & ${totalNotesCount} ${totalNotesCount === 1 ? "note" : "notes"} tucked in the margins.`;
+  } else if (totalHighlightsCount > 0) {
+    highlightTagline = `${totalHighlightsCount} unforgettable ${totalHighlightsCount === 1 ? "line" : "lines"} saved to revisit later.`;
+  } else if (totalNotesCount > 0) {
+    highlightTagline = `${totalNotesCount} margin ${totalNotesCount === 1 ? "note" : "notes"} jotted down along the way.`;
+  } else {
+    highlightTagline =
+      "Highlight a favorite sentence next time to build your keepsake quotes.";
+  }
+
+  return {
+    headlineHook,
+    stackComparison,
+    timeComparison,
+    highlightTagline
   };
 }
 
@@ -937,7 +1219,7 @@ export function computeReadingWrapUp(
         })[0]
       : null;
 
-  // Persona
+  // Persona, Reading Aura & Fun Facts
   const persona = deriveReadingPersona({
     booksFinished,
     activeBooks: activeBooksInPeriod,
@@ -947,6 +1229,16 @@ export function computeReadingWrapUp(
     totalHighlightsCount,
     totalNotesCount,
     longestStreakDays
+  });
+
+  const readingAura = computeReadingAura(topGenres);
+  const funFacts = computeWrapUpFunFacts({
+    totalPagesRead,
+    totalMinutesRead,
+    booksFinished,
+    booksInProgress,
+    totalHighlightsCount,
+    totalNotesCount
   });
 
   const { label: periodLabel, subLabel: periodSubLabel } =
@@ -979,6 +1271,8 @@ export function computeReadingWrapUp(
     goalPct,
     topGenres,
     persona,
+    readingAura,
+    funFacts,
     mosaicBooks,
     longestBook,
     shortestBook,

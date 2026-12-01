@@ -2,6 +2,7 @@ import type {
   WrapUpActivityBucket,
   WrapUpBookStat,
   WrapUpPersona,
+  WrapUpReadingAura,
   WrapUpSummary
 } from "@/lib/wrap-up";
 
@@ -18,7 +19,25 @@ export type WrapUpSlideId =
   | "lines"
   | "poster";
 
-export type WrapUpCardTheme = "paper" | "night";
+export type WrapUpCardTheme = "wrapped" | "paper" | "night";
+
+export type WrappedSlideMotif = "confetti" | "aura" | "ribbons";
+
+export interface WrappedSlideVisual {
+  slide: WrapUpSlideId;
+  vibeLabel: string;
+  gradientStops: [string, string, string];
+  orbColors: [string, string, string];
+  accent: string;
+  accentSoft: string;
+  ink: string;
+  muted: string;
+  surface: string;
+  surfaceBorder: string;
+  motif: WrappedSlideMotif;
+  hasConfetti: boolean;
+  hasRibbons: boolean;
+}
 
 export interface WrapUpCanvasInput {
   summary: WrapUpSummary;
@@ -52,7 +71,158 @@ interface WrapUpPalette {
 const SERIF_FONT = '"Newsreader", Georgia, serif';
 const SANS_FONT = '"Inter Tight", "Inter", system-ui, sans-serif';
 
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "").trim();
+  if (clean.length !== 6) {
+    return `rgba(245, 158, 11, ${alpha})`;
+  }
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
+    return `rgba(245, 158, 11, ${alpha})`;
+  }
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+export function getWrappedSlideVisual(
+  slide: WrapUpSlideId,
+  aura: WrapUpReadingAura
+): WrappedSlideVisual {
+  const baseTypography = {
+    ink: "#FFFDF9",
+    muted: "rgba(255, 250, 242, 0.80)",
+    surface: "rgba(255, 255, 255, 0.10)",
+    surfaceBorder: "rgba(255, 255, 255, 0.22)"
+  };
+
+  switch (slide) {
+    case "opening":
+      return {
+        slide,
+        vibeLabel: "Sunset Coral",
+        gradientStops: ["#1A0F1F", "#B83B28", "#EA580C"],
+        orbColors: ["#F59E0B", "#FB7185", "#B83B28"],
+        accent: "#FDE047",
+        accentSoft: "rgba(253, 224, 71, 0.18)",
+        ...baseTypography,
+        motif: "confetti",
+        hasConfetti: true,
+        hasRibbons: true
+      };
+    case "persona":
+      return {
+        slide,
+        vibeLabel: aura.label || "Reading Aura",
+        gradientStops: ["#120D1D", aura.primaryHex, aura.secondaryHex],
+        orbColors: [aura.primaryHex, aura.secondaryHex, aura.tertiaryHex],
+        accent: aura.tertiaryHex,
+        accentSoft: hexToRgba(aura.tertiaryHex, 0.2),
+        ...baseTypography,
+        motif: "aura",
+        hasConfetti: false,
+        hasRibbons: true
+      };
+    case "mosaic":
+      return {
+        slide,
+        vibeLabel: "Royal Cobalt & Rose",
+        gradientStops: ["#0B1636", "#1D4ED8", "#7C3AED"],
+        orbColors: ["#EC4899", "#38BDF8", "#1D4ED8"],
+        accent: "#F9A8D4",
+        accentSoft: "rgba(249, 168, 212, 0.20)",
+        ...baseTypography,
+        motif: "ribbons",
+        hasConfetti: false,
+        hasRibbons: true
+      };
+    case "rhythm":
+      return {
+        slide,
+        vibeLabel: "Emerald & Electric Gold",
+        gradientStops: ["#061E17", "#0F5132", "#15803D"],
+        orbColors: ["#EAB308", "#A3E635", "#10B981"],
+        accent: "#FACC15",
+        accentSoft: "rgba(250, 204, 21, 0.20)",
+        ...baseTypography,
+        motif: "ribbons",
+        hasConfetti: false,
+        hasRibbons: true
+      };
+    case "lines":
+      return {
+        slide,
+        vibeLabel: "Velvet Plum & Rose Gold",
+        gradientStops: ["#1C0D26", "#701A55", "#9D174D"],
+        orbColors: ["#FDBA74", "#F472B6", "#A855F7"],
+        accent: "#FDBA74",
+        accentSoft: "rgba(253, 186, 116, 0.20)",
+        ...baseTypography,
+        motif: "aura",
+        hasConfetti: false,
+        hasRibbons: true
+      };
+    case "poster":
+      return {
+        slide,
+        vibeLabel: "Obsidian Gala",
+        gradientStops: ["#0C0B10", "#171226", "#0C0B10"],
+        orbColors: [aura.primaryHex, aura.secondaryHex, "#F59E0B"],
+        accent: "#FBBF24",
+        accentSoft: "rgba(251, 191, 36, 0.20)",
+        ...baseTypography,
+        motif: "confetti",
+        hasConfetti: true,
+        hasRibbons: true
+      };
+  }
+}
+
+function buildWrappedPalette(
+  visual: WrappedSlideVisual,
+  aura: WrapUpReadingAura
+): WrapUpPalette {
+  return {
+    bg: visual.gradientStops[0],
+    sheet: visual.surface,
+    surface: "rgba(255, 255, 255, 0.14)",
+    ink: visual.ink,
+    muted: visual.muted,
+    accent: visual.accent,
+    accentSoft: visual.accentSoft,
+    cobalt: aura.primaryHex,
+    cobaltSoft: hexToRgba(aura.primaryHex, 0.22),
+    terracotta: visual.accent,
+    terracottaSoft: visual.accentSoft,
+    sage: aura.secondaryHex,
+    sageSoft: hexToRgba(aura.secondaryHex, 0.22),
+    amber: "#FDE047",
+    hairline: visual.surfaceBorder,
+    ruleStrong: "rgba(255, 255, 255, 0.34)",
+    grain: "rgba(255, 255, 255, 0.032)",
+    shadow: "rgba(0, 0, 0, 0.36)"
+  };
+}
+
 export function getWrapUpPalette(theme: WrapUpCardTheme): WrapUpPalette {
+  if (theme === "wrapped") {
+    return buildWrappedPalette(
+      getWrappedSlideVisual("opening", {
+        primaryHex: "#EA580C",
+        secondaryHex: "#F59E0B",
+        tertiaryHex: "#FDE68A",
+        label: "Sunrise & Amber",
+        moodDescription: "Warm, open-paged, and ready for the first chapter."
+      }),
+      {
+        primaryHex: "#EA580C",
+        secondaryHex: "#F59E0B",
+        tertiaryHex: "#FDE68A",
+        label: "Sunrise & Amber",
+        moodDescription: "Warm, open-paged, and ready for the first chapter."
+      }
+    );
+  }
   if (theme === "night") {
     return {
       bg: "#151311",
@@ -427,6 +597,324 @@ function drawArchivalFrame(
   ctx.restore();
 }
 
+function drawFourPointSparkle(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  color: string,
+  alpha: number
+) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - r);
+  ctx.lineTo(cx + r * 0.28, cy - r * 0.28);
+  ctx.lineTo(cx + r, cy);
+  ctx.lineTo(cx + r * 0.28, cy + r * 0.28);
+  ctx.lineTo(cx, cy + r);
+  ctx.lineTo(cx - r * 0.28, cy + r * 0.28);
+  ctx.lineTo(cx - r, cy);
+  ctx.lineTo(cx - r * 0.28, cy - r * 0.28);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawWrappedConfetti(
+  ctx: CanvasRenderingContext2D,
+  visual: WrappedSlideVisual
+) {
+  const palette = [
+    visual.accent,
+    visual.orbColors[0],
+    visual.orbColors[1],
+    visual.orbColors[2],
+    "#FFFFFF"
+  ];
+  let seed = visual.slide === "opening" ? 20260101 : 20261231;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0xffffffff;
+  };
+
+  ctx.save();
+  for (let i = 0; i < 42; i++) {
+    // Concentrate celebratory flecks near top/bottom/edges so center copy stays crisp
+    const zone = i % 3;
+    const x =
+      zone === 2
+        ? rand() > 0.5
+          ? 24 + rand() * 96
+          : WRAP_UP_STORY_WIDTH - 120 + rand() * 96
+        : 40 + rand() * (WRAP_UP_STORY_WIDTH - 80);
+    const y =
+      zone === 0
+        ? 44 + rand() * 220
+        : zone === 1
+          ? 1620 + rand() * 240
+          : 280 + rand() * 1300;
+    const color = palette[i % palette.length];
+    const alpha = 0.28 + rand() * 0.44;
+
+    if (i % 5 === 0) {
+      drawFourPointSparkle(ctx, x, y, 8 + rand() * 10, color, alpha);
+    } else if (i % 3 === 0) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x, y, 3 + rand() * 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(x, y);
+      if (typeof ctx.rotate === "function") {
+        ctx.rotate((rand() - 0.5) * Math.PI);
+      }
+      ctx.fillStyle = color;
+      const rw = 10 + rand() * 14;
+      const rh = 4 + rand() * 5;
+      ctx.fillRect(-rw / 2, -rh / 2, rw, rh);
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
+function drawWrappedFrame(
+  ctx: CanvasRenderingContext2D,
+  visual: WrappedSlideVisual,
+  pal: WrapUpPalette,
+  summary: WrapUpSummary
+) {
+  ctx.save();
+
+  // 1. Multi-stop diagonal linear gradient backdrop
+  const bgGrad = ctx.createLinearGradient(
+    0,
+    0,
+    WRAP_UP_STORY_WIDTH,
+    WRAP_UP_STORY_HEIGHT
+  );
+  bgGrad.addColorStop(0, visual.gradientStops[0]);
+  bgGrad.addColorStop(0.52, visual.gradientStops[1]);
+  bgGrad.addColorStop(1, visual.gradientStops[2]);
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, WRAP_UP_STORY_WIDTH, WRAP_UP_STORY_HEIGHT);
+
+  // 2. Soft glowing radial aura orbs (3 orbs)
+  if (typeof ctx.createRadialGradient === "function") {
+    const orbs: Array<{
+      cx: number;
+      cy: number;
+      r: number;
+      color: string;
+      alpha: number;
+    }> = [
+      {
+        cx: WRAP_UP_STORY_WIDTH * 0.16,
+        cy: 340,
+        r: 520,
+        color: visual.orbColors[0],
+        alpha: 0.44
+      },
+      {
+        cx: WRAP_UP_STORY_WIDTH * 0.88,
+        cy: 960,
+        r: 560,
+        color: visual.orbColors[1],
+        alpha: 0.36
+      },
+      {
+        cx: WRAP_UP_STORY_WIDTH * 0.42,
+        cy: 1640,
+        r: 540,
+        color: visual.orbColors[2],
+        alpha: 0.34
+      }
+    ];
+
+    for (const orb of orbs) {
+      const rg = ctx.createRadialGradient(orb.cx, orb.cy, 0, orb.cx, orb.cy, orb.r);
+      rg.addColorStop(0, hexToRgba(orb.color, orb.alpha));
+      rg.addColorStop(0.55, hexToRgba(orb.color, orb.alpha * 0.35));
+      rg.addColorStop(1, hexToRgba(orb.color, 0));
+      ctx.fillStyle = rg;
+      ctx.fillRect(0, 0, WRAP_UP_STORY_WIDTH, WRAP_UP_STORY_HEIGHT);
+    }
+  }
+
+  // 3. Sweeping semi-transparent kinetic ribbon curves
+  if (visual.hasRibbons) {
+    ctx.save();
+    ctx.lineCap = "round";
+
+    ctx.strokeStyle = hexToRgba(visual.accent, 0.14);
+    ctx.lineWidth = 56;
+    ctx.beginPath();
+    ctx.moveTo(-80, 420);
+    ctx.quadraticCurveTo(380, 120, WRAP_UP_STORY_WIDTH + 90, 520);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+    ctx.lineWidth = 34;
+    ctx.beginPath();
+    ctx.moveTo(-80, 1490);
+    ctx.quadraticCurveTo(540, 1740, WRAP_UP_STORY_WIDTH + 80, 1340);
+    ctx.stroke();
+
+    ctx.strokeStyle = hexToRgba(visual.orbColors[0], 0.18);
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(-40, 456);
+    ctx.quadraticCurveTo(400, 160, WRAP_UP_STORY_WIDTH + 40, 560);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 4. Celebratory confetti & sparkles on Opening and Poster
+  if (visual.hasConfetti) {
+    drawWrappedConfetti(ctx, visual);
+  }
+
+  // 5. Fine texture grain + crisp translucent editorial frame
+  drawPaperGrain(ctx, WRAP_UP_STORY_WIDTH, WRAP_UP_STORY_HEIGHT, pal.grain);
+
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(
+    48,
+    48,
+    WRAP_UP_STORY_WIDTH - 96,
+    WRAP_UP_STORY_HEIGHT - 96
+  );
+
+  // Top header inside IG safe zone (y >= 200)
+  ctx.fillStyle = pal.muted;
+  ctx.font = `600 18px ${SANS_FONT}`;
+  ctx.textBaseline = "middle";
+  drawTrackedCaps(ctx, "ENDPAPER · READING WRAP-UP", 96, 232, 4, "left", 470);
+
+  const badgeText = summary.periodLabel.toUpperCase();
+  ctx.font = `600 17px ${SANS_FONT}`;
+  const badgeMeasured =
+    ctx.measureText(badgeText).width +
+    Math.max(0, badgeText.length - 1) * 3 +
+    46;
+  const badgeW = clamp(badgeMeasured, 130, 340);
+  const badgeX = WRAP_UP_STORY_WIDTH - 96 - badgeW;
+  roundRectPath(ctx, badgeX, 209, badgeW, 44, 22);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = pal.ink;
+  drawTrackedCaps(
+    ctx,
+    badgeText,
+    badgeX + badgeW / 2,
+    232,
+    3,
+    "center",
+    badgeW - 30
+  );
+
+  // Top rule
+  ctx.strokeStyle = pal.hairline;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(96, 274);
+  ctx.lineTo(WRAP_UP_STORY_WIDTH - 96, 274);
+  ctx.stroke();
+
+  // Bottom rule & colophon inside IG safe zone (y <= 1690)
+  ctx.beginPath();
+  ctx.moveTo(96, 1624);
+  ctx.lineTo(WRAP_UP_STORY_WIDTH - 96, 1624);
+  ctx.stroke();
+
+  ctx.fillStyle = pal.muted;
+  ctx.font = `600 17px ${SANS_FONT}`;
+  drawTrackedCaps(
+    ctx,
+    "ENDPAPER · MADE FOR QUIET PAGES",
+    WRAP_UP_STORY_WIDTH / 2,
+    1662,
+    5,
+    "center"
+  );
+  ctx.restore();
+}
+
+function drawReadingAuraPill(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    cx: number;
+    cy: number;
+    aura: WrapUpReadingAura;
+    pal: WrapUpPalette;
+    height?: number;
+    fontSize?: number;
+  }
+) {
+  const { cx, cy, aura, pal, height = 46, fontSize = 16 } = opts;
+  const label = `READING AURA · ${aura.label}`.toUpperCase();
+  const tracking = 3;
+  const dotRadius = 7;
+  const dotClusterW = 36;
+  const padX = 24;
+
+  ctx.save();
+  ctx.font = `600 ${fontSize}px ${SANS_FONT}`;
+  ctx.textBaseline = "middle";
+  const textW =
+    ctx.measureText(label).width + Math.max(0, label.length - 1) * tracking;
+  const w = Math.min(820, textW + dotClusterW + padX * 2 + 8);
+  const x = cx - w / 2;
+  const y = cy - height / 2;
+
+  roundRectPath(ctx, x, y, w, height, height / 2);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.30)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Overlapping dual aura dots
+  const dot1X = x + padX + dotRadius;
+  const dot2X = dot1X + 12;
+  ctx.beginPath();
+  ctx.arc(dot1X, cy, dotRadius, 0, Math.PI * 2);
+  ctx.fillStyle = aura.primaryHex;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.7)";
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(dot2X, cy, dotRadius, 0, Math.PI * 2);
+  ctx.fillStyle = aura.secondaryHex;
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = pal.ink;
+  drawTrackedCaps(
+    ctx,
+    label,
+    x + padX + dotClusterW + 6,
+    cy + 1,
+    tracking,
+    "left",
+    w - padX * 2 - dotClusterW - 8
+  );
+  ctx.restore();
+}
+
 function drawEditorialBookCover(
   ctx: CanvasRenderingContext2D,
   opts: {
@@ -651,13 +1139,14 @@ function drawPersonaEmblem(
 function renderOpeningSlide(
   ctx: CanvasRenderingContext2D,
   summary: WrapUpSummary,
-  pal: WrapUpPalette
+  pal: WrapUpPalette,
+  isWrapped = false
 ) {
   const cx = WRAP_UP_STORY_WIDTH / 2;
 
   drawPill(ctx, {
     cx,
-    cy: 344,
+    cy: isWrapped ? 326 : 344,
     text: `${summary.periodSubLabel} · ${summary.periodLabel}`,
     fill: pal.accentSoft,
     stroke: pal.accent,
@@ -676,7 +1165,7 @@ function renderOpeningSlide(
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = pal.muted;
-  ctx.font = `italic 400 40px ${SERIF_FONT}`;
+  ctx.font = `italic 400 ${isWrapped ? 36 : 40}px ${SERIF_FONT}`;
   ctx.fillText(
     summary.period.kind === "year"
       ? "Your reading year,"
@@ -684,13 +1173,13 @@ function renderOpeningSlide(
         ? "Pages lived inside,"
         : "Your library at a glance,",
     cx,
-    436
+    isWrapped ? 402 : 436
   );
 
   // Giant editorial hero numeral
   ctx.fillStyle = pal.ink;
-  ctx.font = `400 236px ${SERIF_FONT}`;
-  ctx.fillText(String(heroCount), cx, 618);
+  ctx.font = `400 ${isWrapped ? 216 : 236}px ${SERIF_FONT}`;
+  ctx.fillText(String(heroCount), cx, isWrapped ? 556 : 618);
 
   const unitLabel = useInProgressHero
     ? heroCount === 1
@@ -701,25 +1190,42 @@ function renderOpeningSlide(
       : "BOOKS FINISHED";
   ctx.fillStyle = pal.accent;
   ctx.font = `600 22px ${SANS_FONT}`;
-  drawTrackedCaps(ctx, unitLabel, cx, 768, 5, "center");
+  drawTrackedCaps(ctx, unitLabel, cx, isWrapped ? 690 : 768, 5, "center");
 
-  let subStatus = "Every cover closed with care";
-  if (summary.booksFinished > 0 && summary.booksInProgress > 0) {
-    subStatus = `+ ${summary.booksInProgress} currently in progress`;
-  } else if (useInProgressHero) {
-    subStatus = "Mid-chapter and moving forward";
-  } else if (summary.booksFinished === 0 && summary.booksInProgress === 0) {
-    subStatus = "Fresh pages waiting for your first sitting";
+  if (isWrapped) {
+    ctx.fillStyle = pal.ink;
+    ctx.font = `italic 400 30px ${SERIF_FONT}`;
+    ctx.textAlign = "center";
+    const hookLines = wrapCanvasLines(
+      summary.funFacts.headlineHook,
+      860,
+      (s) => ctx.measureText(s).width,
+      2,
+      true
+    );
+    const hookBaseY = hookLines.length === 1 ? 758 : 744;
+    hookLines.forEach((line, idx) => {
+      ctx.fillText(line, cx, hookBaseY + idx * 38, 860);
+    });
+  } else {
+    let subStatus = "Every cover closed with care";
+    if (summary.booksFinished > 0 && summary.booksInProgress > 0) {
+      subStatus = `+ ${summary.booksInProgress} currently in progress`;
+    } else if (useInProgressHero) {
+      subStatus = "Mid-chapter and moving forward";
+    } else if (summary.booksFinished === 0 && summary.booksInProgress === 0) {
+      subStatus = "Fresh pages waiting for your first sitting";
+    }
+    ctx.fillStyle = pal.muted;
+    ctx.font = `italic 400 31px ${SERIF_FONT}`;
+    ctx.fillText(subStatus, cx, 822, 860);
   }
-  ctx.fillStyle = pal.muted;
-  ctx.font = `italic 400 31px ${SERIF_FONT}`;
-  ctx.fillText(subStatus, cx, 822, 860);
 
   // Pages Turned + Hours Read 2-column grid
   const gridX = 96;
-  const gridY = 900;
+  const gridY = isWrapped ? 832 : 900;
   const gridW = 888;
-  const gridH = 264;
+  const gridH = isWrapped ? 248 : 264;
   drawSheetCard(ctx, pal, gridX, gridY, gridW, gridH, 26);
 
   ctx.strokeStyle = pal.hairline;
@@ -734,14 +1240,14 @@ function renderOpeningSlide(
 
   ctx.fillStyle = pal.muted;
   ctx.font = `600 17px ${SANS_FONT}`;
-  drawTrackedCaps(ctx, "PAGES TURNED", leftCx, gridY + 58, 3.5, "center");
-  drawTrackedCaps(ctx, "HOURS READ", rightCx, gridY + 58, 3.5, "center");
+  drawTrackedCaps(ctx, "PAGES TURNED", leftCx, gridY + 54, 3.5, "center");
+  drawTrackedCaps(ctx, "HOURS READ", rightCx, gridY + 54, 3.5, "center");
 
   ctx.fillStyle = pal.ink;
   ctx.font = `400 72px ${SERIF_FONT}`;
   ctx.textAlign = "center";
-  ctx.fillText(formatNumber(summary.totalPagesRead), leftCx, gridY + 138, 380);
-  ctx.fillText(summary.totalHoursFormatted, rightCx, gridY + 138, 380);
+  ctx.fillText(formatNumber(summary.totalPagesRead), leftCx, gridY + 132, 380);
+  ctx.fillText(summary.totalHoursFormatted, rightCx, gridY + 132, 380);
 
   ctx.fillStyle = pal.muted;
   ctx.font = `italic 400 25px ${SERIF_FONT}`;
@@ -750,7 +1256,7 @@ function renderOpeningSlide(
       ? `${summary.activeDaysCount} active reading ${summary.activeDaysCount === 1 ? "day" : "days"}`
       : "Logged & current progress",
     leftCx,
-    gridY + 208,
+    gridY + 198,
     380
   );
   ctx.fillText(
@@ -758,14 +1264,35 @@ function renderOpeningSlide(
       ? `${summary.pagesPerHour} pages per hour`
       : "Unhurried sittings",
     rightCx,
-    gridY + 208,
+    gridY + 198,
     380
   );
 
+  // Playful stack comparison callout card in Wrapped theme
+  if (isWrapped) {
+    const factY = 1112;
+    const factH = 116;
+    drawSheetCard(ctx, pal, gridX, factY, gridW, factH, 22, pal.hairline);
+
+    ctx.fillStyle = pal.accent;
+    ctx.font = `600 15px ${SANS_FONT}`;
+    drawTrackedCaps(ctx, "STACK CHECK", cx, factY + 34, 3.8, "center");
+
+    ctx.fillStyle = pal.ink;
+    ctx.font = `italic 400 27px ${SERIF_FONT}`;
+    ctx.textAlign = "center";
+    ctx.fillText(
+      summary.funFacts.stackComparison,
+      cx,
+      factY + 78,
+      gridW - 72
+    );
+  }
+
   // Yearly Goal Bar (when yearlyGoal > 0)
   if (summary.yearlyGoal > 0) {
-    const goalY = 1218;
-    const goalH = 236;
+    const goalY = isWrapped ? 1260 : 1218;
+    const goalH = isWrapped ? 228 : 236;
     drawSheetCard(ctx, pal, gridX, goalY, gridW, goalH, 26);
 
     ctx.fillStyle = pal.muted;
@@ -774,7 +1301,7 @@ function renderOpeningSlide(
       ctx,
       "YEARLY READING GOAL",
       gridX + 44,
-      goalY + 56,
+      goalY + 54,
       3.5,
       "left"
     );
@@ -785,14 +1312,14 @@ function renderOpeningSlide(
       ctx,
       `${summary.booksFinished} OF ${summary.yearlyGoal} BOOKS · ${summary.goalPct}%`,
       gridX + gridW - 44,
-      goalY + 56,
+      goalY + 54,
       3,
       "right",
       440
     );
 
     const barX = gridX + 44;
-    const barY = goalY + 104;
+    const barY = goalY + 102;
     const barW = gridW - 88;
     const barH = 22;
 
@@ -818,23 +1345,26 @@ function renderOpeningSlide(
         : summary.booksFinished > 0
           ? `${remaining} more ${remaining === 1 ? "book" : "books"} to reach your ${summary.yearlyGoal}-book goal.`
           : `Goal set at ${summary.yearlyGoal} ${summary.yearlyGoal === 1 ? "book" : "books"} for the year.`;
-    ctx.fillText(goalCopy, barX, goalY + 178, barW);
+    ctx.fillText(goalCopy, barX, goalY + 174, barW);
   }
 }
 
 function renderPersonaSlide(
   ctx: CanvasRenderingContext2D,
   summary: WrapUpSummary,
-  pal: WrapUpPalette
+  pal: WrapUpPalette,
+  isWrapped = false
 ) {
   const cx = WRAP_UP_STORY_WIDTH / 2;
-  const personaAccent = getPersonaAccentTokens(pal, summary.persona.accent);
+  const personaAccent = isWrapped
+    ? { color: pal.accent, soft: pal.accentSoft }
+    : getPersonaAccentTokens(pal, summary.persona.accent);
 
   drawPersonaEmblem(
     ctx,
     cx,
-    404,
-    72,
+    isWrapped ? 378 : 404,
+    isWrapped ? 62 : 72,
     personaAccent.color,
     personaAccent.soft,
     pal.hairline
@@ -843,41 +1373,64 @@ function renderPersonaSlide(
   ctx.textBaseline = "middle";
   ctx.fillStyle = personaAccent.color;
   ctx.font = `600 19px ${SANS_FONT}`;
-  drawTrackedCaps(ctx, "YOUR READING PERSONA", cx, 522, 4.5, "center");
+  drawTrackedCaps(
+    ctx,
+    "YOUR READING PERSONA",
+    cx,
+    isWrapped ? 480 : 522,
+    4.5,
+    "center"
+  );
 
   ctx.textAlign = "center";
   ctx.fillStyle = pal.ink;
-  ctx.font = `italic 400 72px ${SERIF_FONT}`;
-  ctx.fillText(summary.persona.title, cx, 598, 890);
+  ctx.font = `italic 400 ${isWrapped ? 68 : 72}px ${SERIF_FONT}`;
+  ctx.fillText(summary.persona.title, cx, isWrapped ? 548 : 598, 890);
 
   ctx.fillStyle = pal.muted;
-  ctx.font = `400 32px ${SERIF_FONT}`;
+  ctx.font = `400 ${isWrapped ? 29 : 32}px ${SERIF_FONT}`;
   const taglineLines = wrapCanvasLines(
     summary.persona.tagline,
     820,
     (s) => ctx.measureText(s).width,
-    3,
+    isWrapped ? 2 : 3,
     true
   );
-  let ty = 674;
+  let ty = isWrapped ? 616 : 674;
   for (const line of taglineLines) {
     ctx.fillText(line, cx, ty);
-    ty += 44;
+    ty += isWrapped ? 38 : 44;
   }
 
-  // Divider rule
-  ctx.strokeStyle = pal.hairline;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(cx - 120, 810);
-  ctx.lineTo(cx + 120, 810);
-  ctx.stroke();
+  if (isWrapped) {
+    drawReadingAuraPill(ctx, {
+      cx,
+      cy: 726,
+      aura: summary.readingAura,
+      pal,
+      height: 46,
+      fontSize: 16
+    });
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = pal.muted;
+    ctx.font = `italic 400 24px ${SERIF_FONT}`;
+    ctx.fillText(summary.readingAura.moodDescription, cx, 782, 860);
+  } else {
+    // Divider rule
+    ctx.strokeStyle = pal.hairline;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx - 120, 810);
+    ctx.lineTo(cx + 120, 810);
+    ctx.stroke();
+  }
 
   // StoryGraph-style proportional Top Genres card (up to 4)
   const cardX = 96;
-  const cardY = 852;
+  const cardY = isWrapped ? 830 : 852;
   const cardW = 888;
-  const cardH = 716;
+  const cardH = isWrapped ? 738 : 716;
   drawSheetCard(ctx, pal, cardX, cardY, cardW, cardH, 28);
 
   ctx.fillStyle = pal.muted;
@@ -912,12 +1465,14 @@ function renderPersonaSlide(
     return;
   }
 
-  const barColors = [
-    personaAccent.color,
-    pal.sage,
-    pal.cobalt,
-    pal.amber
-  ];
+  const barColors = isWrapped
+    ? [
+        summary.readingAura.tertiaryHex,
+        summary.readingAura.primaryHex,
+        summary.readingAura.secondaryHex,
+        "#FDE047"
+      ]
+    : [personaAccent.color, pal.sage, pal.cobalt, pal.amber];
   const barW = cardW - 96;
   const rowStartY = cardY + 148;
   const rowStep = 138;
@@ -1166,7 +1721,8 @@ function getRhythmMetric(buckets: WrapUpActivityBucket[]): {
 function renderRhythmSlide(
   ctx: CanvasRenderingContext2D,
   summary: WrapUpSummary,
-  pal: WrapUpPalette
+  pal: WrapUpPalette,
+  isWrapped = false
 ) {
   const cx = WRAP_UP_STORY_WIDTH / 2;
 
@@ -1354,13 +1910,25 @@ function renderRhythmSlide(
   ctx.textAlign = "center";
   ctx.fillStyle = pal.ink;
   ctx.font = `italic 400 29px ${SERIF_FONT}`;
-  const rhythmLine =
-    summary.longestStreakDays >= 5
+  const rhythmLine = isWrapped
+    ? summary.funFacts.timeComparison
+    : summary.longestStreakDays >= 5
       ? `${summary.longestStreakDays} consecutive days with a book open — a quiet ritual kept.`
       : summary.activeDaysCount > 0
         ? `${summary.activeDaysCount} thoughtful ${summary.activeDaysCount === 1 ? "day" : "days"} spent in pages during ${summary.periodLabel}.`
         : "Open a chapter whenever you are ready; your rhythm starts with one sitting.";
-  ctx.fillText(rhythmLine, cx, noteY + noteH / 2, chartW - 80);
+  const noteLines = wrapCanvasLines(
+    rhythmLine,
+    chartW - 88,
+    (s) => ctx.measureText(s).width,
+    2,
+    true
+  );
+  const noteBaseY =
+    noteLines.length === 1 ? noteY + noteH / 2 : noteY + noteH / 2 - 19;
+  noteLines.forEach((line, idx) => {
+    ctx.fillText(line, cx, noteBaseY + idx * 38, chartW - 80);
+  });
 }
 
 function renderLinesSlide(
@@ -1562,10 +2130,13 @@ function renderPosterSlide(
   ctx: CanvasRenderingContext2D,
   summary: WrapUpSummary,
   pal: WrapUpPalette,
-  coverImages?: Map<string, HTMLImageElement>
+  coverImages?: Map<string, HTMLImageElement>,
+  isWrapped = false
 ) {
   const cx = WRAP_UP_STORY_WIDTH / 2;
-  const personaAccent = getPersonaAccentTokens(pal, summary.persona.accent);
+  const personaAccent = isWrapped
+    ? { color: pal.accent, soft: pal.accentSoft }
+    : getPersonaAccentTokens(pal, summary.persona.accent);
 
   ctx.textBaseline = "middle";
   ctx.fillStyle = pal.accent;
@@ -1574,21 +2145,32 @@ function renderPosterSlide(
     ctx,
     `${summary.periodSubLabel} · KEEPSAKE POSTER`,
     cx,
-    322,
+    isWrapped ? 316 : 322,
     4.2,
     "center"
   );
 
   ctx.textAlign = "center";
   ctx.fillStyle = pal.ink;
-  ctx.font = `italic 400 54px ${SERIF_FONT}`;
-  ctx.fillText(summary.periodLabel, cx, 382, 860);
+  ctx.font = `italic 400 ${isWrapped ? 50 : 54}px ${SERIF_FONT}`;
+  ctx.fillText(summary.periodLabel, cx, isWrapped ? 368 : 382, 860);
+
+  if (isWrapped) {
+    drawReadingAuraPill(ctx, {
+      cx,
+      cy: 428,
+      aura: summary.readingAura,
+      pal,
+      height: 42,
+      fontSize: 15
+    });
+  }
 
   // Miniature cover strip (up to 5 books)
   const stripBooks = summary.mosaicBooks.slice(0, 5);
-  const stripY = 442;
-  const miniW = 148;
-  const miniH = 214;
+  const stripY = isWrapped ? 474 : 442;
+  const miniW = isWrapped ? 142 : 148;
+  const miniH = isWrapped ? 202 : 214;
   const miniGap = 24;
 
   if (stripBooks.length > 0) {
@@ -1775,27 +2357,38 @@ export function renderWrapUpSlideToCanvas(
   const ctx = canvas.getContext("2d");
   if (!ctx) return canvas;
 
-  const pal = getWrapUpPalette(input.theme);
-  drawArchivalFrame(ctx, pal, input.summary);
+  const isWrapped = input.theme === "wrapped";
+  const wrappedVisual = isWrapped
+    ? getWrappedSlideVisual(input.slide, input.summary.readingAura)
+    : null;
+  const pal = wrappedVisual
+    ? buildWrappedPalette(wrappedVisual, input.summary.readingAura)
+    : getWrapUpPalette(input.theme);
+
+  if (wrappedVisual) {
+    drawWrappedFrame(ctx, wrappedVisual, pal, input.summary);
+  } else {
+    drawArchivalFrame(ctx, pal, input.summary);
+  }
 
   switch (input.slide) {
     case "opening":
-      renderOpeningSlide(ctx, input.summary, pal);
+      renderOpeningSlide(ctx, input.summary, pal, isWrapped);
       break;
     case "persona":
-      renderPersonaSlide(ctx, input.summary, pal);
+      renderPersonaSlide(ctx, input.summary, pal, isWrapped);
       break;
     case "mosaic":
       renderMosaicSlide(ctx, input.summary, pal, input.coverImages);
       break;
     case "rhythm":
-      renderRhythmSlide(ctx, input.summary, pal);
+      renderRhythmSlide(ctx, input.summary, pal, isWrapped);
       break;
     case "lines":
       renderLinesSlide(ctx, input.summary, pal, input.keptLineIndex);
       break;
     case "poster":
-      renderPosterSlide(ctx, input.summary, pal, input.coverImages);
+      renderPosterSlide(ctx, input.summary, pal, input.coverImages, isWrapped);
       break;
   }
 
