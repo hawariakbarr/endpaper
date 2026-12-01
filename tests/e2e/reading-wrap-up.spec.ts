@@ -221,16 +221,24 @@ test.describe.serial("Reading Wrap-Up Story Deck, Overview & 1080x1920 PNG Expor
       }
     };
 
-    // Slide 1: Opening (Paper theme)
+    // Pause auto-play so slide stepping assertions stay deterministic, then verify theme defaults to Wrapped
+    const autoplayToggle = modal.getByTestId("wrap-up-autoplay-toggle");
+    await expect(autoplayToggle).toBeVisible();
+    await autoplayToggle.click();
+
+    const themeToggle = modal.getByTestId("wrap-up-theme-toggle");
+    await expect(themeToggle).toContainText("Wrapped");
+
+    // Slide 1: Opening (Wrapped vibrant theme)
     const slide1 = modal.getByTestId("wrap-up-slide-opening");
     await expect(slide1).toBeVisible();
     await expect(slide1).toContainText(/BOOK(S)? FINISHED/i);
     await expect(slide1).toContainText(/Pages turned/i);
     await expect(slide1).toContainText(/YEARLY GOAL/i);
     await assertNoHorizontalOverflow(page, "Wrap-Up Slide 1 Opening");
-    await downloadAndVerifyPng("wrap-up-slide-1-opening.png");
+    await downloadAndVerifyPng("wrap-up-vibrant-1-opening.png");
 
-    // Slide 2: Persona & Genres (Paper theme)
+    // Slide 2: Reading Aura, Persona & Genres (Wrapped vibrant theme)
     await modal.getByTestId("wrap-up-next-slide").click();
     const slide2 = modal.getByTestId("wrap-up-slide-persona");
     await expect(slide2).toBeVisible();
@@ -238,7 +246,7 @@ test.describe.serial("Reading Wrap-Up Story Deck, Overview & 1080x1920 PNG Expor
     await expect(slide2).toContainText(/TOP GENRES/i);
     await expect(slide2).toContainText(/Literary Fiction/i);
     await assertNoHorizontalOverflow(page, "Wrap-Up Slide 2 Persona");
-    await downloadAndVerifyPng("wrap-up-slide-2-persona.png");
+    await downloadAndVerifyPng("wrap-up-vibrant-2-persona.png");
 
     // Slide 3: Bookshelf Mosaic & Standouts
     await modal.getByTestId("wrap-up-next-slide").click();
@@ -272,27 +280,30 @@ test.describe.serial("Reading Wrap-Up Story Deck, Overview & 1080x1920 PNG Expor
     await expect(cycleBtn).toContainText(/Next line \(2\/\d+\)/);
     await assertNoHorizontalOverflow(page, "Wrap-Up Slide 5 Lines");
 
-    // Slide 6: Final Wrap-Up Poster + Night Paper Theme + PNG export
+    // Slide 6: Final Wrap-Up Poster (Wrapped vibrant PNG export + cycle Paper & Night themes)
     await modal.getByTestId("wrap-up-next-slide").click();
     const slide6 = modal.getByTestId("wrap-up-slide-poster");
     await expect(slide6).toBeVisible();
     await expect(slide6).toContainText(/KEEPSAKE POSTER/i);
     await expect(slide6).toContainText(/TOP GENRE/i);
     await expect(slide6).toContainText(/READING PERSONA/i);
+    await assertNoHorizontalOverflow(page, "Wrap-Up Slide 6 Poster Wrapped");
+    await downloadAndVerifyPng("wrap-up-vibrant-6-poster.png");
+
+    // Cycle themes: Wrapped -> Paper -> Night -> Wrapped
+    await themeToggle.click();
+    await expect(themeToggle).toContainText("Paper");
+    await expect(modal.locator("[data-theme='paper']")).toBeVisible();
     await assertNoHorizontalOverflow(page, "Wrap-Up Slide 6 Poster Paper");
 
-    const themeToggle = modal.getByTestId("wrap-up-theme-toggle");
-    await expect(themeToggle).toContainText("Paper");
     await themeToggle.click();
     await expect(themeToggle).toContainText("Night");
     await expect(modal.locator("[data-theme='night']")).toBeVisible();
     await assertNoHorizontalOverflow(page, "Wrap-Up Slide 6 Poster Night");
     await downloadAndVerifyPng("wrap-up-slide-6-poster-night.png");
 
-    // Switch back to Paper theme
     await themeToggle.click();
-    await expect(themeToggle).toContainText("Paper");
-    await expect(modal.locator("[data-theme='paper']")).toBeVisible();
+    await expect(themeToggle).toContainText("Wrapped");
 
     // Switch Period: Month -> All Time -> Year
     const periodGroup = modal.getByRole("group", {
@@ -316,6 +327,7 @@ test.describe.serial("Reading Wrap-Up Story Deck, Overview & 1080x1920 PNG Expor
     await modal.getByTestId("wrap-up-mode-overview").click();
     const overview = modal.getByTestId("wrap-up-overview");
     await expect(overview).toBeVisible();
+    await expect(overview.getByTestId("wrap-up-aura-banner")).toBeVisible();
     await expect(overview).toContainText("The Quiet Archive");
     await assertNoHorizontalOverflow(page, "Wrap-Up Overview");
 
