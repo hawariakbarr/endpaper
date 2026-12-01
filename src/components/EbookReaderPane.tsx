@@ -2861,19 +2861,33 @@ export function EbookReaderPane({
     [book.authors, book.title, dictionaryTranslateToId]
   );
 
-  const handleDefineFromSelection = useCallback(() => {
-    if (!selectedPassage) return;
-    const trimmed = selectedPassage.text.trim().replace(/\s+/g, " ");
-    if (!trimmed) return;
-    setDictionaryTargetPassage(selectedPassage);
-    setSelectedPassage(null);
-    setPendingNoteDraft(false);
-    clearReaderSelection();
-    setDrawerTab("dictionary");
-    setTocOpen(true);
-    setDictionaryQuery(trimmed);
-    void lookupDictionary(trimmed);
-  }, [clearReaderSelection, lookupDictionary, selectedPassage]);
+  const handleDefineFromSelection = useCallback(
+    (passageOverride?: {
+      text: string;
+      location?: string;
+      cfiRange?: string;
+      rects?: PdfNormalizedRect[];
+      pageNumber?: number;
+    }) => {
+      const target = passageOverride || selectedPassage;
+      if (!target) return;
+      const rawTrimmed = target.text.trim().replace(/\s+/g, " ");
+      if (!rawTrimmed) return;
+      const trimmed =
+        rawTrimmed.length > 500 ? rawTrimmed.slice(0, 500).trim() : rawTrimmed;
+      setDictionaryTargetPassage(target);
+      setSelectedPassage(null);
+      setSelectionMenuExpanded(false);
+      setActiveAnnotation(null);
+      setPendingNoteDraft(false);
+      clearReaderSelection();
+      setDrawerTab("dictionary");
+      setTocOpen(true);
+      setDictionaryQuery(trimmed);
+      void lookupDictionary(trimmed);
+    },
+    [clearReaderSelection, lookupDictionary, selectedPassage]
+  );
 
   const handleToggleDictionaryTranslate = useCallback(() => {
     const next = !dictionaryTranslateToId;
@@ -5098,7 +5112,7 @@ export function EbookReaderPane({
                 <div
                   data-testid="selection-mini-trigger"
                   data-kindle-chrome="true"
-                  className={`pointer-events-auto absolute right-3 z-40 flex items-center gap-1 rounded-full border border-[var(--hairline)] bg-[var(--sheet)]/96 py-1 pl-3 pr-1.5 shadow-lg backdrop-blur-md sm:right-5 ${
+                  className={`pointer-events-auto absolute right-3 z-40 flex items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[var(--sheet)]/96 py-1 pl-2.5 pr-1.5 shadow-lg backdrop-blur-md sm:right-5 ${
                     activeKindleMode && showKindleUi
                       ? "bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.5rem)]"
                       : "bottom-[max(0.75rem,env(safe-area-inset-bottom))]"
@@ -5106,11 +5120,26 @@ export function EbookReaderPane({
                 >
                   <button
                     type="button"
+                    data-testid="selection-mini-define-btn"
+                    onClick={() => handleDefineFromSelection()}
+                    className="lbl flex items-center gap-1 rounded-full bg-[var(--surface)] px-2 py-1 text-[11px] font-medium text-[var(--cobalt)] hover:bg-[var(--ink)] hover:text-[var(--sheet)]"
+                  >
+                    <BookOpenText size={13} />
+                    <span>
+                      {selectedPassage.text
+                        .trim()
+                        .split(/\s+/)
+                        .filter(Boolean).length <= 3
+                        ? "Define"
+                        : "Explain"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
                     data-testid="selection-mini-open-btn"
                     onClick={() => setSelectionMenuExpanded(true)}
-                    className="lbl flex items-center gap-1.5 text-[11px] font-medium text-[var(--ink)] hover:text-[var(--cobalt)]"
+                    className="lbl flex items-center gap-1 px-1.5 py-1 text-[11px] font-medium text-[var(--ink)] hover:text-[var(--cobalt)]"
                   >
-                    <BookOpenText size={13} className="text-[var(--cobalt)]" />
                     <span>
                       Tools &middot;{" "}
                       {
@@ -5262,12 +5291,11 @@ export function EbookReaderPane({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {selectedPassage.text.trim().length > 0 &&
-                          selectedPassage.text.trim().length <= 500 && (
+                        {selectedPassage.text.trim().length > 0 && (
                           <button
                             type="button"
                             data-testid="selection-define-btn"
-                            onClick={handleDefineFromSelection}
+                            onClick={() => handleDefineFromSelection()}
                             className="lbl box-btn h-8 px-2.5 text-[10.5px]"
                           >
                             <BookOpenText size={13} />
@@ -5586,7 +5614,28 @@ export function EbookReaderPane({
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleDefineFromSelection({
+                                  text: activeAnnotation.annotation.text,
+                                  location: activeAnnotation.annotation.location,
+                                  cfiRange: activeAnnotation.annotation.cfiRange,
+                                  rects: activeAnnotation.annotation.rects,
+                                  pageNumber: activeAnnotation.annotation.pageNumber
+                                })
+                              }
+                              className="lbl box-btn h-8 px-2.5 text-[10.5px]"
+                            >
+                              <BookOpenText size={12} />
+                              {activeAnnotation.annotation.text
+                                .trim()
+                                .split(/\s+/)
+                                .filter(Boolean).length <= 3
+                                ? "Define"
+                                : "Explain"}
+                            </button>
                             {!isComposing && (
                               <button
                                 type="button"
