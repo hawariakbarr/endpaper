@@ -23,8 +23,10 @@ import {
   Plus,
   Quotes,
   SlidersHorizontal,
+  SpeakerHigh,
   TextUnderline,
   Timer,
+  Translate,
   Trash,
   UploadSimple,
   X
@@ -80,13 +82,15 @@ import {
   stepSearchMatchIndex,
   type InBookSearchHit
 } from "@/lib/in-book-search";
+import type { DictionaryLookupResult } from "@/lib/dictionary";
 
 type ReaderDrawerTab =
   | "chapters"
   | "highlights"
   | "bookmarks"
   | "quotes"
-  | "search";
+  | "search"
+  | "dictionary";
 
 const ANNOTATION_PALETTE: Array<{
   id: AnnotationColor;
@@ -465,6 +469,23 @@ export function EbookReaderPane({
   const searchRunIdRef = useRef(0);
   const searchHighlightTimerRef = useRef<number | null>(null);
   const epubSearchHighlightCfiRef = useRef<string | null>(null);
+  const [dictionaryQuery, setDictionaryQuery] = useState("");
+  const [dictionaryTranslateToId, setDictionaryTranslateToId] = useState(false);
+  const [dictionaryLoading, setDictionaryLoading] = useState(false);
+  const [dictionaryError, setDictionaryError] = useState<string | null>(null);
+  const [dictionaryResult, setDictionaryResult] =
+    useState<DictionaryLookupResult | null>(null);
+  const [dictionaryTargetPassage, setDictionaryTargetPassage] = useState<{
+    text: string;
+    location?: string;
+    cfiRange?: string;
+    rects?: PdfNormalizedRect[];
+    pageNumber?: number;
+  } | null>(null);
+  const [dictionarySavingNote, setDictionarySavingNote] = useState(false);
+  const dictionaryInputRef = useRef<HTMLInputElement | null>(null);
+  const dictionaryAbortRef = useRef<AbortController | null>(null);
+  const dictionaryAudioRef = useRef<HTMLAudioElement | null>(null);
   const [chapterLabel, setChapterLabel] = useState<string>("");
   const [progressPct, setProgressPct] = useState<number>(book.percentComplete || 0);
   const [pdfPage, setPdfPage] = useState<number>(() => {
@@ -2737,6 +2758,195 @@ export function EbookReaderPane({
     [runInBookSearch]
   );
 
+  const lookupDictionary = useCallback(
+    async (rawQuery: string, translateIdOverride?: boolean) => {
+      const normalized = rawQuery.trim().replace(/\s+/g, " ");
+      if (!normalized) {
+        dictionaryAbortRef.current?.abort();
+        setDictionaryResult(null);
+        setDictionaryError(null);
+        setDictionaryLoading(false);
+        return;
+      }
+      const useIndonesian = translateIdOverride ?? dictionaryTranslateToId;
+      dictionaryAbortRef.current?.abort();
+      const controller = new AbortController();
+      dictionaryAbortRef.current = controller;
+      setDictionaryLoading(true);
+      setDictionaryError(null);
+      try {
+        const res = await fetch(
+          `/api/dictionary?word=${encodeURIComponent(normalized)}&translate=${
+            useIndonesian ? "id" : "none"
+          }`,
+          { signal: controller.signal }
+        );
+        const data = (await res.json().catch(() => null)) as
+          | (DictionaryLookupResult & { error?: string })
+          | null;
+        if (controller.signal.aborted) return;
+        if (!res.ok || !data) {
+          setDictionaryResult(null);
+          setDictionaryError(data?.error || "Could not look up word.");
+          return;
+        }
+        setDictionaryResult(data);
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        setDictionaryResult(null);
+        setDictionaryError("Could not reach dictionary service.");
+      } finally {
+        if (!controller.signal.aborted) {
+          setDictionaryLoading(false);
+        }
+      }
+    },
+    [dictionaryTranslateToId]
+  );
+
+  const handleDefineFromSelection = useCallback(() => {
+    if (!selectedPassage) return;
+    const trimmed = selectedPassage.text.trim().replace(/\s+/g, " ");
+    if (!trimmed) return;
+    setDictionaryTargetPassage(selectedPassage);
+    setSelectedPassage(null);
+    setPendingNoteDraft(false);
+    clearReaderSelection();
+    setDrawerTab("dictionary");
+    setTocOpen(true);
+    setDictionaryQuery(trimmed);
+    void lookupDictionary(trimmed);
+  }, [clearReaderSelection, lookupDictionary, selectedPassage]);
+
+  const handleToggleDictionaryTranslate = useCallback(() => {
+    const next = !dictionaryTranslateToId;
+    setDictionaryTranslateToId(next);
+    if (dictionaryQuery.trim()) {
+      void lookupDictionary(dictionaryQuery, next);
+    }
+  }, [dictionaryQuery, dictionaryTranslateToId, lookupDictionary]);
+
+  const handlePlayDictionaryAudio = useCallback(() => {
+    if (!dictionaryResult?.audioUrl) return;
+    try {
+      dictionaryAudioRef.current?.pause();
+      const audio = new Audio(dictionaryResult.audioUrl);
+      dictionaryAudioRef.current = audio;
+      void audio.play().catch(() => {
+        showToast("Audio playback unavailable.");
+      });
+    } catch {
+      showToast("Audio playback unavailable.");
+    }
+  }, [dictionaryResult?.audioUrl, showToast]);
+
+  const dictionarySavePassage = selectedPassage ?? dictionaryTargetPassage;
+  const canSaveDictionaryNote = Boolean(
+    dictionaryResult?.found &&
+      (activeAnnotation ||
+        (dictionarySavePassage &&
+          book.ebookFormat &&
+          (onUpsertAnnotation || onUpdateAnnotation)))
+  );
+
+  const handleSaveDictionaryNote = useCallback(async () => {
+    if (!dictionaryResult?.found || dictionarySavingNote) return;
+    const firstDef = dictionaryResult.meanings[0]?.definitions[0]?.definition;
+    const idTrans = dictionaryTranslateToId
+      ? dictionaryResult.indonesianTranslation
+      : null;
+    const detailParts = [
+      firstDef,
+      idTrans && firstDef ? `ID: ${idTrans}` : idTrans
+    ].filter(Boolean);
+    const formattedNote =
+      detailParts.length > 0
+        ? `${dictionaryResult.word} — ${detailParts.join(" · ")}`
+        : dictionaryResult.word;
+
+    setDictionarySavingNote(true);
+    try {
+      if (activeAnnotation && onUpdateAnnotation) {
+        await onUpdateAnnotation(book.id, activeAnnotation.annotation.id, {
+          addNoteText: formattedNote
+        });
+        showToast("Saved word note.");
+        return;
+      }
+
+      const passage = selectedPassage ?? dictionaryTargetPassage;
+      if (!passage || !book.ebookFormat) return;
+
+      const existing = annotations.find((ann) => {
+        if (book.ebookFormat === "epub") {
+          return Boolean(
+            passage.cfiRange && ann.cfiRange && ann.cfiRange === passage.cfiRange
+          );
+        }
+        const targetPage = passage.pageNumber ?? pdfPage;
+        return (
+          ann.pageNumber === targetPage &&
+          ann.text.trim().toLowerCase() === passage.text.trim().toLowerCase()
+        );
+      });
+
+      if (existing && onUpdateAnnotation) {
+        await onUpdateAnnotation(book.id, existing.id, {
+          addNoteText: formattedNote
+        });
+        showToast("Saved word note.");
+        return;
+      }
+
+      if (onUpsertAnnotation) {
+        updatePrefs({ showAnnotations: true });
+        await onUpsertAnnotation(book.id, {
+          format: book.ebookFormat,
+          color: readerPrefs.defaultHighlightColor,
+          style: readerPrefs.defaultAnnotationStyle,
+          text: passage.text,
+          note: formattedNote,
+          location: passage.location,
+          ...(passage.cfiRange ? { cfiRange: passage.cfiRange } : {}),
+          ...(book.ebookFormat === "pdf"
+            ? {
+                pageNumber: passage.pageNumber ?? pdfPage,
+                rects: passage.rects
+              }
+            : {})
+        });
+        if (selectedPassage) {
+          setSelectedPassage(null);
+          setPendingNoteDraft(false);
+          clearReaderSelection();
+        }
+        showToast("Saved word note.");
+      }
+    } catch {
+      showToast("Could not save word note.");
+    } finally {
+      setDictionarySavingNote(false);
+    }
+  }, [
+    activeAnnotation,
+    annotations,
+    book.ebookFormat,
+    book.id,
+    clearReaderSelection,
+    dictionaryResult,
+    dictionarySavingNote,
+    dictionaryTargetPassage,
+    dictionaryTranslateToId,
+    onUpdateAnnotation,
+    onUpsertAnnotation,
+    pdfPage,
+    readerPrefs.defaultAnnotationStyle,
+    readerPrefs.defaultHighlightColor,
+    selectedPassage,
+    showToast,
+    updatePrefs
+  ]);
+
   const activePalette = READER_THEMES[readerTheme];
 
   return (
@@ -3440,7 +3650,7 @@ export function EbookReaderPane({
                 className="absolute top-0 bottom-0 left-0 z-30 flex w-[min(21rem,88vw)] flex-col border-r border-[var(--hairline)] bg-[var(--sheet)] shadow-xl"
               >
                 <div className="flex items-center justify-between border-b border-[var(--hairline)] px-4 py-3">
-                  <div className="tabs-scroll flex items-center gap-1 overflow-x-auto">
+                  <div className="tabs-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
                     {book.ebookFormat === "epub" && tocItems.length > 0 && (
                       <button
                         type="button"
@@ -3497,6 +3707,18 @@ export function EbookReaderPane({
                       }`}
                     >
                       Search
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="drawer-tab-dictionary"
+                      onClick={() => setDrawerTab("dictionary")}
+                      className={`lbl shrink-0 rounded-full px-2.5 py-1 text-[10px] transition-colors ${
+                        drawerTab === "dictionary"
+                          ? "bg-[var(--ink)] text-[var(--sheet)]"
+                          : "text-[var(--muted)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      Dictionary
                     </button>
                   </div>
                   <button
@@ -4000,6 +4222,189 @@ export function EbookReaderPane({
                             })}
                           </ul>
                         </>
+                      )}
+                    </div>
+                  )}
+
+                  {drawerTab === "dictionary" && (
+                    <div className="space-y-3" data-testid="dictionary-panel">
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void lookupDictionary(dictionaryQuery);
+                        }}
+                        className="flex items-center gap-1.5"
+                      >
+                        <input
+                          ref={dictionaryInputRef}
+                          type="search"
+                          value={dictionaryQuery}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            setDictionaryQuery(nextVal);
+                            if (!nextVal.trim()) {
+                              dictionaryAbortRef.current?.abort();
+                              setDictionaryResult(null);
+                              setDictionaryError(null);
+                              setDictionaryLoading(false);
+                            }
+                          }}
+                          placeholder="Look up an English word..."
+                          data-testid="dictionary-search-input"
+                          className="stationery-input h-9 min-w-0 flex-1 px-3 text-xs"
+                        />
+                        <button
+                          type="button"
+                          data-testid="dictionary-translate-toggle"
+                          aria-pressed={dictionaryTranslateToId}
+                          aria-label="Toggle Indonesian translation"
+                          title="Include Indonesian translation"
+                          onClick={handleToggleDictionaryTranslate}
+                          className={`lbl flex h-9 shrink-0 items-center gap-1 rounded-lg border px-2 text-[10px] transition-colors ${
+                            dictionaryTranslateToId
+                              ? "border-[var(--cobalt)] bg-[var(--cobalt)]/10 text-[var(--cobalt)]"
+                              : "border-[var(--hairline)] text-[var(--muted)] hover:text-[var(--ink)]"
+                          }`}
+                        >
+                          <Translate size={12} />
+                          ID
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={dictionaryLoading || !dictionaryQuery.trim()}
+                          className="lbl box-btn box-btn-solid h-9 shrink-0 px-2.5 text-[10px]"
+                        >
+                          <MagnifyingGlass size={13} />
+                          {dictionaryLoading ? "..." : "Look up"}
+                        </button>
+                      </form>
+
+                      {dictionaryLoading && (
+                        <p className="py-4 text-center text-xs text-[var(--muted)]">
+                          Looking up &ldquo;{dictionaryQuery.trim()}&rdquo;...
+                        </p>
+                      )}
+
+                      {!dictionaryLoading && dictionaryError && (
+                        <p className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2.5 text-xs text-[var(--terracotta)]">
+                          {dictionaryError}
+                        </p>
+                      )}
+
+                      {!dictionaryLoading &&
+                        !dictionaryError &&
+                        dictionaryResult &&
+                        !dictionaryResult.found && (
+                          <p className="py-4 text-center text-xs text-[var(--muted)]">
+                            No definition found for &ldquo;{dictionaryResult.query}&rdquo;.
+                          </p>
+                        )}
+
+                      {!dictionaryLoading &&
+                        !dictionaryError &&
+                        dictionaryResult?.found && (
+                          <div className="space-y-3">
+                            <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-baseline gap-2">
+                                    <h3 className="serif text-base font-semibold text-[var(--ink)]">
+                                      {dictionaryResult.word}
+                                    </h3>
+                                    {dictionaryResult.phonetic && (
+                                      <span className="mono text-[11px] text-[var(--muted)]">
+                                        {dictionaryResult.phonetic}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                                {dictionaryResult.audioUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={handlePlayDictionaryAudio}
+                                    aria-label={`Play pronunciation for ${dictionaryResult.word}`}
+                                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--hairline)] text-[var(--ink)] hover:border-[var(--cobalt)]"
+                                  >
+                                    <SpeakerHigh size={13} />
+                                  </button>
+                                )}
+                              </div>
+
+                              {dictionaryTranslateToId &&
+                                dictionaryResult.indonesianTranslation && (
+                                  <div className="mt-2 rounded-lg border border-[var(--cobalt)]/30 bg-[var(--cobalt)]/8 px-2.5 py-1.5">
+                                    <span className="lbl mr-1.5 text-[9px] text-[var(--cobalt)]">
+                                      ID
+                                    </span>
+                                    <span className="serif text-xs font-medium text-[var(--ink)]">
+                                      {dictionaryResult.indonesianTranslation}
+                                    </span>
+                                  </div>
+                                )}
+
+                              <div className="mt-2.5 flex flex-col gap-1">
+                                <button
+                                  type="button"
+                                  data-testid="dictionary-save-note-btn"
+                                  disabled={!canSaveDictionaryNote || dictionarySavingNote}
+                                  onClick={() => void handleSaveDictionaryNote()}
+                                  className="lbl box-btn h-8 w-full justify-center text-[10px] disabled:opacity-50"
+                                >
+                                  <NotePencil size={13} />
+                                  {dictionarySavingNote ? "Saving..." : "Save to Notes"}
+                                </button>
+                                {!canSaveDictionaryNote && (
+                                  <p className="text-[10px] text-[var(--muted)]">
+                                    Select a word or passage in the book to save this note.
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            {dictionaryResult.meanings.length > 0 && (
+                              <div className="space-y-2.5">
+                                {dictionaryResult.meanings.map((meaning, mIdx) => (
+                                  <div
+                                    key={`${meaning.partOfSpeech}-${mIdx}`}
+                                    className="space-y-1.5 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3"
+                                  >
+                                    <span className="lbl inline-block rounded-full border border-[var(--hairline)] px-2 py-0.5 text-[9.5px] text-[var(--muted)]">
+                                      {meaning.partOfSpeech}
+                                    </span>
+                                    <ol className="list-decimal space-y-2 pl-4">
+                                      {meaning.definitions.map((def, dIdx) => (
+                                        <li
+                                          key={dIdx}
+                                          className="serif text-xs leading-relaxed text-[var(--ink)]"
+                                        >
+                                          <p>{def.definition}</p>
+                                          {def.example && (
+                                            <p className="mt-0.5 italic text-[var(--muted)]">
+                                              &ldquo;{def.example}&rdquo;
+                                            </p>
+                                          )}
+                                          {def.synonyms.length > 0 && (
+                                            <p className="mt-1 text-[10.5px] text-[var(--muted)]">
+                                              <span className="lbl mr-1 text-[9px]">
+                                                Synonyms:
+                                              </span>
+                                              {def.synonyms.slice(0, 5).join(", ")}
+                                            </p>
+                                          )}
+                                        </li>
+                                      ))}
+                                    </ol>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                      {!dictionaryLoading && !dictionaryError && !dictionaryResult && (
+                        <p className="py-4 text-center text-xs text-[var(--muted)]">
+                          Select 1–3 words in the book and tap Define, or type a word above.
+                        </p>
                       )}
                     </div>
                   )}
@@ -4629,6 +5034,19 @@ export function EbookReaderPane({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {selectedPassage.text.trim().length > 0 &&
+                          selectedPassage.text.trim().split(/\s+/).filter(Boolean)
+                            .length <= 3 && (
+                          <button
+                            type="button"
+                            data-testid="selection-define-btn"
+                            onClick={handleDefineFromSelection}
+                            className="lbl box-btn h-8 px-2.5 text-[10.5px]"
+                          >
+                            <BookOpenText size={13} />
+                            Define
+                          </button>
+                        )}
                         <button
                           type="button"
                           data-testid="selection-find-in-book-btn"
