@@ -959,11 +959,129 @@ g.endpaper-ul-noted[data-color="rose"] line {
   }
 }
 
+/* Kinetic Wrapped Reading Wrap-Up Choreography */
+@keyframes wrap-up-stagger {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes wrap-up-bar-grow {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes wrap-up-bar-grow-y {
+  0% {
+    transform: scaleY(0);
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes wrap-up-aura-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  33% {
+    transform: translate3d(12px, -14px, 0) scale(1.06);
+  }
+  66% {
+    transform: translate3d(-10px, 10px, 0) scale(0.95);
+  }
+}
+
+@keyframes wrap-up-confetti-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) rotate(0deg) scale(0.75);
+  }
+  15% {
+    opacity: 0.95;
+  }
+  80% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--confetti-drift, 14px), 150px, 0)
+      rotate(var(--confetti-rot, 240deg)) scale(1);
+  }
+}
+
+@keyframes wrap-up-progress-fill {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.wrap-up-stagger {
+  animation: wrap-up-stagger 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--stagger-delay, 0ms);
+}
+
+.wrap-up-bar-grow {
+  transform-origin: left center;
+  animation: wrap-up-bar-grow 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--bar-delay, 120ms);
+}
+
+.wrap-up-bar-grow-y {
+  transform-origin: bottom center;
+  animation: wrap-up-bar-grow-y 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--bar-delay, 100ms);
+}
+
+.wrap-up-aura-orb {
+  animation: wrap-up-aura-float var(--orb-duration, 11s) ease-in-out infinite;
+  animation-delay: var(--orb-delay, 0s);
+  will-change: transform;
+}
+
+.wrap-up-confetti-piece {
+  animation: wrap-up-confetti-fall var(--confetti-duration, 3.6s)
+    cubic-bezier(0.25, 0.46, 0.45, 0.94) var(--confetti-delay, 0s) 1 both;
+  will-change: transform, opacity;
+}
+
+.wrap-up-progress-fill {
+  transform-origin: left center;
+  animation: wrap-up-progress-fill var(--progress-duration, 7500ms) linear forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 1ms !important;
     transition-duration: 1ms !important;
+  }
+
+  .wrap-up-stagger,
+  .wrap-up-bar-grow,
+  .wrap-up-bar-grow-y,
+  .wrap-up-aura-orb,
+  .wrap-up-confetti-piece,
+  .wrap-up-progress-fill {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .wrap-up-confetti-piece {
+    opacity: 0.45;
   }
 }
