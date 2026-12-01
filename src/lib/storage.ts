@@ -24,6 +24,12 @@ import {
   normalizeReaderAnnotation
 } from "@/lib/reader-annotations";
 import { deterministicSpineColor, pickContrastTextColor } from "@/lib/spine";
+import {
+  ensureMigratedFromJsonOrSeed,
+  openLibraryDb,
+  readStoreFromSqlite,
+  writeStoreToSqlite
+} from "@/lib/sqlite-store";
 import type {
   AnnotationColor,
   AnnotationStyle,
@@ -162,10 +168,10 @@ async function readLocalStoreRaw(): Promise<
     readerAnnotations: ReaderAnnotation[];
   }
 > {
+  const db = openLibraryDb();
   try {
-    const raw = await fs.readFile(DATA_FILE, "utf8");
-    const parsed = JSON.parse(raw) as LocalStoreShape;
-    if (!Array.isArray(parsed.books)) throw new Error("Invalid store");
+    ensureMigratedFromJsonOrSeed(() => initialSeedStore(), db);
+    const parsed = readStoreFromSqlite(db);
     // Existing live libraries without a collections array default to [] (zero forced collections)
     const collections = Array.isArray(parsed.collections)
       ? parsed.collections
@@ -181,18 +187,8 @@ async function readLocalStoreRaw(): Promise<
       readerAnnotations,
       books
     };
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException | null)?.code;
-    if (code && code !== "ENOENT") {
-      throw err;
-    }
-    const seed = initialSeedStore();
-    await writeLocalStore(seed);
-    return {
-      ...seed,
-      collections: seed.collections || [],
-      readerAnnotations: seed.readerAnnotations || []
-    };
+  } finally {
+    db.close();
   }
 }
 
@@ -241,22 +237,11 @@ async function readLocalStore(): Promise<
 }
 
 async function writeLocalStore(store: LocalStoreShape): Promise<void> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  const tempPath = `${DATA_FILE}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
-  await fs.writeFile(tempPath, JSON.stringify(store, null, 2), "utf8");
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try {
-      await fs.rename(tempPath, DATA_FILE);
-      return;
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException | null)?.code;
-      if ((code === "EPERM" || code === "EBUSY") && attempt < 4) {
-        await new Promise((r) => setTimeout(r, 35 * (attempt + 1)));
-        continue;
-      }
-      await fs.unlink(tempPath).catch(() => undefined);
-      throw err;
-    }
+  const db = openLibraryDb();
+  try {
+    writeStoreToSqlite(db, store);
+  } finally {
+    db.close();
   }
 }
 
