@@ -211,21 +211,17 @@ describe("storage readerAnnotations lifecycle & backup restore", () => {
         updatedAt: now
       }
     };
-    let latestContent = JSON.stringify(initialStore);
-
-    vi.doMock("node:fs/promises", () => ({
-      default: {
-        mkdir: vi.fn().mockResolvedValue(undefined),
-        readFile: vi.fn().mockImplementation(async () => latestContent),
-        writeFile: vi.fn().mockImplementation(async (p: string, data: string) => {
-          memFiles.set(p, data);
-        }),
-        rename: vi.fn().mockImplementation(async (from: string) => {
-          latestContent = memFiles.get(from) ?? latestContent;
-        }),
-        unlink: vi.fn().mockResolvedValue(undefined)
-      }
-    }));
+    const fsSync = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const tmpDir = fsSync.mkdtempSync(path.join(os.tmpdir(), "book-tracker-ra-"));
+    fsSync.mkdirSync(path.join(tmpDir, ".data"), { recursive: true });
+    fsSync.writeFileSync(
+      path.join(tmpDir, ".data", "library.json"),
+      JSON.stringify(initialStore),
+      "utf8"
+    );
+    const cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(tmpDir);
 
     const storage = await import("@/lib/storage");
     const created = await storage.upsertReaderAnnotation({
@@ -315,9 +311,8 @@ describe("storage readerAnnotations lifecycle & backup restore", () => {
       settings: initialStore.settings as unknown as import("@/types/library").LibrarySettings
     });
 
-    const parsed = JSON.parse(latestContent) as {
-      readerAnnotations: ReaderAnnotation[];
-    };
+    const parsed = await storage.getLibrarySnapshot();
+    cwdSpy.mockRestore();
     const restored = parsed.readerAnnotations.find(
       (a) => a.id === "ann-restored-1"
     );

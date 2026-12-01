@@ -145,12 +145,161 @@ function initSchema(db: DatabaseSync): void {
   `);
 }
 
+export function writeStoreToSqlite(db: DatabaseSync, data: LocalStoreData): void {
+  db.exec("BEGIN IMMEDIATE;");
+  try {
+    db.exec(`
+      DELETE FROM reader_annotations;
+      DELETE FROM reading_sessions;
+      DELETE FROM journal_pages;
+      DELETE FROM collections;
+      DELETE FROM books;
+      DELETE FROM settings;
+    `);
+    insertStoreData(db, data);
+    db.exec("COMMIT;");
+  } catch (err) {
+    db.exec("ROLLBACK;");
+    throw err;
+  }
+}
+
+export function readStoreFromSqlite(db: DatabaseSync): LocalStoreData {
+  const bookRows = db.prepare("SELECT * FROM books ORDER BY rowid ASC").all() as Record<string, unknown>[];
+  const books: Book[] = bookRows.map((r) => ({
+    id: String(r.id),
+    title: String(r.title),
+    subtitle: r.subtitle != null ? String(r.subtitle) : undefined,
+    authors: JSON.parse(String(r.authors || "[]")) as string[],
+    synopsis: String(r.synopsis ?? ""),
+    publishedYear: r.published_year != null ? Number(r.published_year) : undefined,
+    pageCount: r.page_count != null ? Number(r.page_count) : undefined,
+    isbn: r.isbn != null ? String(r.isbn) : undefined,
+    language: r.language != null ? String(r.language) : undefined,
+    categories: JSON.parse(String(r.categories || "[]")) as string[],
+    genre: r.genre != null ? String(r.genre) : undefined,
+    collectionIds: r.collection_ids != null ? (JSON.parse(String(r.collection_ids)) as string[]) : undefined,
+    coverUrl: r.cover_url != null ? String(r.cover_url) : undefined,
+    spineColor: String(r.spine_color),
+    spineTextColor: String(r.spine_text_color),
+    status: String(r.status) as Book["status"],
+    format: String(r.format) as Book["format"],
+    isFavorite: Boolean(r.is_favorite),
+    isPersonalJournal: Boolean(r.is_personal_journal),
+    isBirthdayEdition: Boolean(r.is_birthday_edition),
+    birthdayStoryMeta:
+      r.birthday_story_meta != null
+        ? (JSON.parse(String(r.birthday_story_meta)) as Book["birthdayStoryMeta"])
+        : undefined,
+    progressMode: String(r.progress_mode) as Book["progressMode"],
+    currentPage: Number(r.current_page ?? 0),
+    percentComplete: Number(r.percent_complete ?? 0),
+    rating: r.rating != null ? Number(r.rating) : undefined,
+    startedAt: r.started_at != null ? String(r.started_at) : undefined,
+    finishedAt: r.finished_at != null ? String(r.finished_at) : undefined,
+    source: String(r.source) as Book["source"],
+    ebookFormat: r.ebook_format != null ? (String(r.ebook_format) as Book["ebookFormat"]) : undefined,
+    ebookFileName: r.ebook_file_name != null ? String(r.ebook_file_name) : undefined,
+    ebookSizeBytes: r.ebook_size_bytes != null ? Number(r.ebook_size_bytes) : undefined,
+    ebookBookmark: r.ebook_bookmark != null ? String(r.ebook_bookmark) : undefined,
+    ebookSourceLabel: r.ebook_source_label != null ? String(r.ebook_source_label) : undefined,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at)
+  }));
+
+  const colRows = db.prepare("SELECT * FROM collections ORDER BY rowid ASC").all() as Record<string, unknown>[];
+  const collections: Collection[] = colRows.map((r) => ({
+    id: String(r.id),
+    name: String(r.name),
+    color: r.color != null ? String(r.color) : undefined,
+    description: r.description != null ? String(r.description) : undefined,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at)
+  }));
+
+  const jpRows = db.prepare("SELECT * FROM journal_pages ORDER BY rowid ASC").all() as Record<string, unknown>[];
+  const journalPages: JournalPage[] = jpRows.map((r) => ({
+    id: String(r.id),
+    bookId: String(r.book_id),
+    pageNumber: Number(r.page_number),
+    entryDate: String(r.entry_date),
+    title: String(r.title),
+    paperStyle: String(r.paper_style) as JournalPage["paperStyle"],
+    bodyText: String(r.body_text ?? ""),
+    inkStrokes: JSON.parse(String(r.ink_strokes || "[]")) as JournalPage["inkStrokes"],
+    spatialNotes: JSON.parse(String(r.spatial_notes || "[]")) as JournalPage["spatialNotes"],
+    quotes: JSON.parse(String(r.quotes || "[]")) as JournalPage["quotes"],
+    mood: r.mood != null ? String(r.mood) : undefined,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at)
+  }));
+
+  const rsRows = db.prepare("SELECT * FROM reading_sessions ORDER BY rowid ASC").all() as Record<string, unknown>[];
+  const readingSessions: ReadingSession[] = rsRows.map((r) => ({
+    id: String(r.id),
+    bookId: String(r.book_id),
+    sessionDate: String(r.session_date),
+    pagesDelta: Number(r.pages_delta),
+    percentDelta: Number(r.percent_delta),
+    durationSeconds: r.duration_seconds != null ? Number(r.duration_seconds) : undefined,
+    note: r.note != null ? String(r.note) : undefined,
+    createdAt: String(r.created_at)
+  }));
+
+  const raRows = db.prepare("SELECT * FROM reader_annotations ORDER BY rowid ASC").all() as Record<string, unknown>[];
+  const readerAnnotations: ReaderAnnotation[] = raRows.map((r) => ({
+    id: String(r.id),
+    bookId: String(r.book_id),
+    format: String(r.format) as ReaderAnnotation["format"],
+    color: String(r.color) as ReaderAnnotation["color"],
+    style: r.style != null ? (String(r.style) as ReaderAnnotation["style"]) : undefined,
+    text: String(r.text ?? ""),
+    note: r.note != null ? String(r.note) : undefined,
+    notes: r.notes != null ? (JSON.parse(String(r.notes)) as ReaderAnnotation["notes"]) : undefined,
+    location: r.location != null ? String(r.location) : undefined,
+    cfiRange: r.cfi_range != null ? String(r.cfi_range) : undefined,
+    pageNumber: r.page_number != null ? Number(r.page_number) : undefined,
+    rects: r.rects != null ? (JSON.parse(String(r.rects)) as ReaderAnnotation["rects"]) : undefined,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at)
+  }));
+
+  const sRow = db.prepare("SELECT * FROM settings WHERE id = 1").get() as Record<string, unknown> | undefined;
+  const settings: LibrarySettings = sRow
+    ? {
+        id: String(sRow.settings_id),
+        yearlyGoal: Number(sRow.yearly_goal),
+        birthdayLetterSeen: Boolean(sRow.birthday_letter_seen),
+        birthdayBookSeeded: Boolean(sRow.birthday_book_seeded),
+        theme: String(sRow.theme) as LibrarySettings["theme"],
+        opdsUrl: sRow.opds_url != null ? String(sRow.opds_url) : undefined,
+        updatedAt: String(sRow.updated_at)
+      }
+    : {
+        id: "default",
+        yearlyGoal: 24,
+        birthdayLetterSeen: false,
+        birthdayBookSeeded: false,
+        theme: "linen",
+        updatedAt: new Date().toISOString()
+      };
+
+  return {
+    books,
+    collections,
+    journalPages,
+    readingSessions,
+    readerAnnotations,
+    settings
+  };
+}
+
 export function openLibraryDb(): DatabaseSync {
   fs.mkdirSync(getDataDir(), { recursive: true });
   const db = new DatabaseSync(getDbPath());
+  db.exec("PRAGMA busy_timeout = 5000;");
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA foreign_keys = ON;");
-  db.exec("PRAGMA busy_timeout = 5000;");
   initSchema(db);
   return db;
 }
@@ -185,21 +334,21 @@ function insertStoreData(db: DatabaseSync, data: LocalStoreData): void {
       book.genre ?? null,
       book.collectionIds ? JSON.stringify(book.collectionIds) : null,
       book.coverUrl ?? null,
-      book.spineColor,
-      book.spineTextColor,
-      book.status,
-      book.format,
+      book.spineColor ?? "#3E4A3F",
+      book.spineTextColor ?? "#F4F1EA",
+      book.status ?? "want_to_read",
+      book.format ?? "physical",
       book.isFavorite ? 1 : 0,
       book.isPersonalJournal ? 1 : 0,
       book.isBirthdayEdition ? 1 : 0,
       book.birthdayStoryMeta ? JSON.stringify(book.birthdayStoryMeta) : null,
-      book.progressMode,
+      book.progressMode ?? "pages",
       book.currentPage ?? 0,
       book.percentComplete ?? 0,
       book.rating ?? null,
       book.startedAt ?? null,
       book.finishedAt ?? null,
-      book.source,
+      book.source ?? "manual",
       book.ebookFormat ?? null,
       book.ebookFileName ?? null,
       book.ebookSizeBytes ?? null,

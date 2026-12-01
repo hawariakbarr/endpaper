@@ -315,6 +315,10 @@ describe("Local Storage Collections, Auto-Backfill, CSV Import & v1/v2 Backup Re
   let originalRaw: string | null = null;
 
   beforeAll(() => {
+    for (const suffix of [".db", ".db-wal", ".db-shm", ".json.bak"]) {
+      const p = path.join(path.dirname(dataFile), `library${suffix}`);
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    }
     if (fs.existsSync(dataFile)) {
       originalRaw = fs.readFileSync(dataFile, "utf8");
     }
@@ -347,6 +351,10 @@ describe("Local Storage Collections, Auto-Backfill, CSV Import & v1/v2 Backup Re
   });
 
   afterAll(() => {
+    for (const suffix of [".db", ".db-wal", ".db-shm", ".json.bak"]) {
+      const p = path.join(path.dirname(dataFile), `library${suffix}`);
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    }
     if (originalRaw !== null) {
       fs.writeFileSync(dataFile, originalRaw, "utf8");
     } else if (fs.existsSync(dataFile)) {
