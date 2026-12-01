@@ -6,7 +6,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type MouseEvent,
+  type PointerEvent,
   type TouchEvent
 } from "react";
 import {
@@ -16,6 +18,8 @@ import {
   Check,
   DownloadSimple,
   Moon,
+  Pause,
+  Play,
   ShareNetwork,
   Sparkle,
   Sun,
@@ -39,9 +43,11 @@ import {
 import {
   exportWrapUpSlidePngBlob,
   getWrapUpPalette,
+  getWrappedSlideVisual,
   loadCoverImagesForWrapUp,
   type WrapUpCardTheme,
-  type WrapUpSlideId
+  type WrapUpSlideId,
+  type WrappedSlideVisual
 } from "@/lib/wrap-up-canvas";
 
 export interface ReadingWrapUpModalProps {
@@ -58,6 +64,8 @@ export interface ReadingWrapUpModalProps {
 
 type WrapUpMode = "story" | "overview";
 
+const AUTO_PLAY_DURATION_MS = 7500;
+
 const SLIDE_META: Array<{ id: WrapUpSlideId; label: string }> = [
   { id: "opening", label: "Opening" },
   { id: "persona", label: "Persona & Genres" },
@@ -66,6 +74,8 @@ const SLIDE_META: Array<{ id: WrapUpSlideId; label: string }> = [
   { id: "lines", label: "Lines You Kept" },
   { id: "poster", label: "Summary Poster" }
 ];
+
+const THEME_CYCLE_ORDER: WrapUpCardTheme[] = ["wrapped", "paper", "night"];
 
 const MONTH_NAMES = [
   "January",
@@ -81,6 +91,49 @@ const MONTH_NAMES = [
   "November",
   "December"
 ];
+
+interface ConfettiSpec {
+  leftPct: number;
+  topPct: number;
+  width: number;
+  height: number;
+  shape: "rect" | "circle" | "spark";
+  colorIndex: number;
+  delaySec: number;
+  durationSec: number;
+  driftPx: number;
+  rotDeg: number;
+}
+
+const CONFETTI_PIECES: ConfettiSpec[] = [
+  { leftPct: 8, topPct: 4, width: 7, height: 11, shape: "rect", colorIndex: 0, delaySec: 0.02, durationSec: 3.2, driftPx: 18, rotDeg: 220 },
+  { leftPct: 16, topPct: 8, width: 6, height: 6, shape: "circle", colorIndex: 1, delaySec: 0.14, durationSec: 3.5, driftPx: -14, rotDeg: 180 },
+  { leftPct: 24, topPct: 2, width: 8, height: 8, shape: "spark", colorIndex: 2, delaySec: 0.08, durationSec: 3.1, driftPx: 12, rotDeg: 280 },
+  { leftPct: 33, topPct: 6, width: 6, height: 10, shape: "rect", colorIndex: 3, delaySec: 0.22, durationSec: 3.7, driftPx: -18, rotDeg: -240 },
+  { leftPct: 42, topPct: 3, width: 5, height: 5, shape: "circle", colorIndex: 0, delaySec: 0.11, durationSec: 3.3, driftPx: 16, rotDeg: 190 },
+  { leftPct: 51, topPct: 5, width: 7, height: 11, shape: "rect", colorIndex: 2, delaySec: 0.28, durationSec: 3.6, driftPx: -12, rotDeg: 260 },
+  { leftPct: 60, topPct: 2, width: 9, height: 9, shape: "spark", colorIndex: 1, delaySec: 0.06, durationSec: 3.4, driftPx: 20, rotDeg: -210 },
+  { leftPct: 69, topPct: 7, width: 6, height: 10, shape: "rect", colorIndex: 3, delaySec: 0.19, durationSec: 3.8, driftPx: -16, rotDeg: 250 },
+  { leftPct: 78, topPct: 4, width: 6, height: 6, shape: "circle", colorIndex: 0, delaySec: 0.25, durationSec: 3.2, driftPx: 14, rotDeg: 170 },
+  { leftPct: 86, topPct: 6, width: 7, height: 11, shape: "rect", colorIndex: 2, delaySec: 0.1, durationSec: 3.5, driftPx: -20, rotDeg: -260 },
+  { leftPct: 92, topPct: 3, width: 8, height: 8, shape: "spark", colorIndex: 1, delaySec: 0.31, durationSec: 3.4, driftPx: -10, rotDeg: 210 },
+  { leftPct: 12, topPct: 16, width: 5, height: 9, shape: "rect", colorIndex: 2, delaySec: 0.35, durationSec: 3.9, driftPx: 22, rotDeg: 300 },
+  { leftPct: 28, topPct: 14, width: 6, height: 6, shape: "circle", colorIndex: 3, delaySec: 0.42, durationSec: 3.6, driftPx: -14, rotDeg: 190 },
+  { leftPct: 47, topPct: 12, width: 8, height: 8, shape: "spark", colorIndex: 0, delaySec: 0.38, durationSec: 3.3, driftPx: 10, rotDeg: -220 },
+  { leftPct: 65, topPct: 15, width: 6, height: 10, shape: "rect", colorIndex: 1, delaySec: 0.45, durationSec: 3.7, driftPx: -18, rotDeg: 240 },
+  { leftPct: 82, topPct: 13, width: 5, height: 5, shape: "circle", colorIndex: 3, delaySec: 0.29, durationSec: 3.5, driftPx: 15, rotDeg: 160 }
+];
+
+function nextTheme(current: WrapUpCardTheme): WrapUpCardTheme {
+  const idx = THEME_CYCLE_ORDER.indexOf(current);
+  return THEME_CYCLE_ORDER[(idx + 1) % THEME_CYCLE_ORDER.length];
+}
+
+function getThemeLabel(theme: WrapUpCardTheme): string {
+  if (theme === "wrapped") return "Wrapped";
+  if (theme === "paper") return "Paper";
+  return "Night";
+}
 
 function formatMonthKeyLabel(monthKey: string): string {
   const year = monthKey.slice(0, 4);
@@ -116,6 +169,18 @@ function isLightColor(hex: string): boolean {
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62;
 }
 
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "").trim();
+  if (clean.length !== 6) return `rgba(245, 158, 11, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
+    return `rgba(245, 158, 11, ${alpha})`;
+  }
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 function formatCount(value: number): string {
   return Math.max(0, Math.round(value)).toLocaleString("en-US");
 }
@@ -144,6 +209,67 @@ function resolveRhythmSeries(buckets: WrapUpActivityBucket[]) {
   };
 }
 
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setReduced(mq.matches);
+    const onChange = (event: MediaQueryListEvent) => setReduced(event.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  return reduced;
+}
+
+function useCountUp(
+  target: number,
+  resetKey: string,
+  reducedMotion: boolean,
+  durationMs = 650
+): number {
+  const [display, setDisplay] = useState(target);
+
+  useEffect(() => {
+    if (reducedMotion || target <= 0) {
+      setDisplay(target);
+      return;
+    }
+
+    let frameId = 0;
+    let startTime: number | null = null;
+    setDisplay(0);
+
+    const tick = (now: number) => {
+      if (startTime === null) startTime = now;
+      const elapsed = now - startTime;
+      const progress = Math.min(1, elapsed / durationMs);
+      const eased = progress >= 1 ? 1 : 1 - Math.pow(2, -10 * progress);
+      setDisplay(Math.round(target * eased));
+      if (progress < 1) {
+        frameId = window.requestAnimationFrame(tick);
+      } else {
+        setDisplay(target);
+      }
+    };
+
+    frameId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frameId);
+  }, [target, resetKey, reducedMotion, durationMs]);
+
+  return reducedMotion ? target : display;
+}
+
+function staggerStyle(delayMs: number): CSSProperties {
+  return { "--stagger-delay": `${delayMs}ms` } as CSSProperties;
+}
+
+function barDelayStyle(delayMs: number): CSSProperties {
+  return { "--bar-delay": `${delayMs}ms` } as CSSProperties;
+}
+
 function WrapUpBookThumb({
   book,
   onClick,
@@ -167,14 +293,14 @@ function WrapUpBookThumb({
 
   const body = (
     <div
-      className={`relative aspect-[2/3] w-full overflow-hidden rounded-[6px] shadow-[0_6px_16px_rgba(24,18,12,0.18)] transition-transform duration-200 ${
+      className={`relative aspect-[2/3] w-full overflow-hidden rounded-[6px] shadow-[0_6px_16px_rgba(24,18,12,0.22)] transition-transform duration-200 ${
         onClick ? "group-hover:-translate-y-0.5" : ""
       } ${className}`}
       style={{
         backgroundColor: book.spineColor || "#2B4C7E",
         color: textColor,
         boxShadow:
-          "inset 6px 0 10px rgba(0,0,0,0.22), 0 6px 14px rgba(24,18,12,0.16)"
+          "inset 6px 0 10px rgba(0,0,0,0.24), 0 6px 14px rgba(12,8,20,0.26)"
       }}
     >
       {showImg ? (
@@ -232,6 +358,154 @@ function WrapUpBookThumb({
   );
 }
 
+function WrappedCardDecorations({
+  visual,
+  confettiKey
+}: {
+  visual: WrappedSlideVisual;
+  confettiKey: string;
+}) {
+  const confettiColors = [
+    visual.accent,
+    visual.orbColors[0],
+    visual.orbColors[1],
+    "#FFFDF9"
+  ];
+
+  return (
+    <>
+      {/* Animated Glowing Aura Orbs */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 overflow-hidden"
+      >
+        <div
+          className="wrap-up-aura-orb absolute -top-16 -right-14 h-56 w-56 rounded-full opacity-55 blur-3xl"
+          style={
+            {
+              background: `radial-gradient(circle, ${visual.orbColors[0]} 0%, transparent 72%)`,
+              "--orb-duration": "12s",
+              "--orb-delay": "0s"
+            } as CSSProperties
+          }
+        />
+        <div
+          className="wrap-up-aura-orb absolute -bottom-20 -left-16 h-64 w-64 rounded-full opacity-50 blur-3xl"
+          style={
+            {
+              background: `radial-gradient(circle, ${visual.orbColors[1]} 0%, transparent 72%)`,
+              "--orb-duration": "14s",
+              "--orb-delay": "-3s"
+            } as CSSProperties
+          }
+        />
+        <div
+          className="wrap-up-aura-orb absolute top-1/2 left-1/2 h-44 w-44 -translate-x-1/2 -translate-y-1/2 rounded-full opacity-35 blur-3xl"
+          style={
+            {
+              background: `radial-gradient(circle, ${visual.orbColors[2]} 0%, transparent 70%)`,
+              "--orb-duration": "10s",
+              "--orb-delay": "-5s"
+            } as CSSProperties
+          }
+        />
+      </div>
+
+      {/* Sweeping Decorative SVG Ribbon Curves */}
+      {visual.hasRibbons && (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 360 640"
+          fill="none"
+          preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-0 h-full w-full opacity-25"
+        >
+          <path
+            d="M-30 110 C 75 50, 175 190, 390 125"
+            stroke={visual.accent}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            opacity="0.7"
+          />
+          <path
+            d="M-40 135 C 90 85, 195 225, 395 160"
+            stroke="#FFFDF9"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+            opacity="0.45"
+          />
+          <path
+            d="M-35 510 C 110 445, 220 580, 400 495"
+            stroke={visual.orbColors[1]}
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            opacity="0.6"
+          />
+          <path
+            d="M-25 538 C 120 480, 235 602, 395 528"
+            stroke="#FFFDF9"
+            strokeWidth="1"
+            strokeLinecap="round"
+            opacity="0.35"
+          />
+        </svg>
+      )}
+
+      {/* Celebratory Confetti / Sparkle Burst on Slide 1 & Slide 6 */}
+      {visual.hasConfetti && (
+        <div
+          key={confettiKey}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-56 overflow-hidden"
+        >
+          {CONFETTI_PIECES.map((piece, idx) => {
+            const color = confettiColors[piece.colorIndex % confettiColors.length];
+            const pieceStyle = {
+              left: `${piece.leftPct}%`,
+              top: `${piece.topPct}%`,
+              width: `${piece.width}px`,
+              height: `${piece.height}px`,
+              "--confetti-delay": `${piece.delaySec}s`,
+              "--confetti-duration": `${piece.durationSec}s`,
+              "--confetti-drift": `${piece.driftPx}px`,
+              "--confetti-rot": `${piece.rotDeg}deg`
+            } as CSSProperties;
+
+            if (piece.shape === "spark") {
+              return (
+                <svg
+                  key={idx}
+                  viewBox="0 0 12 12"
+                  className="wrap-up-confetti-piece absolute"
+                  style={pieceStyle}
+                >
+                  <path
+                    d="M6 0 L7.4 4.6 L12 6 L7.4 7.4 L6 12 L4.6 7.4 L0 6 L4.6 4.6 Z"
+                    fill={color}
+                  />
+                </svg>
+              );
+            }
+
+            return (
+              <span
+                key={idx}
+                className={`wrap-up-confetti-piece absolute ${
+                  piece.shape === "circle" ? "rounded-full" : "rounded-[2px]"
+                }`}
+                style={{
+                  ...pieceStyle,
+                  backgroundColor: color
+                }}
+              />
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function ReadingWrapUpModal({
   open,
   books,
@@ -244,15 +518,20 @@ export function ReadingWrapUpModal({
   onOpenBook
 }: ReadingWrapUpModalProps) {
   const currentYear = new Date().getFullYear();
+  const prefersReducedMotion = usePrefersReducedMotion();
 
   const [period, setPeriod] = useState<WrapUpPeriod>(() => ({
     kind: "year",
     year: currentYear
   }));
   const [mode, setMode] = useState<WrapUpMode>("story");
-  const [cardTheme, setCardTheme] = useState<WrapUpCardTheme>(settings.theme);
+  const [cardTheme, setCardTheme] = useState<WrapUpCardTheme>("wrapped");
   const [slideIndex, setSlideIndex] = useState(0);
   const [keptLineIndex, setKeptLineIndex] = useState(0);
+
+  const [isAutoPlaying, setIsAutoPlaying] = useState(true);
+  const [isHoldPaused, setIsHoldPaused] = useState(false);
+  const [slideProgress, setSlideProgress] = useState(0);
 
   const [goalDraft, setGoalDraft] = useState(String(settings.yearlyGoal));
   const [savingGoal, setSavingGoal] = useState(false);
@@ -262,16 +541,20 @@ export function ReadingWrapUpModal({
   const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const pointerDownAtRef = useRef<number>(0);
+  const elapsedMsRef = useRef<number>(0);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
   useEffect(() => {
-    setCardTheme(settings.theme);
-  }, [settings.theme]);
-
-  useEffect(() => {
     setGoalDraft(String(settings.yearlyGoal));
   }, [settings.yearlyGoal]);
+
+  useEffect(() => {
+    if (prefersReducedMotion) {
+      setIsAutoPlaying(false);
+    }
+  }, [prefersReducedMotion]);
 
   const availablePeriods = useMemo(
     () =>
@@ -307,7 +590,35 @@ export function ReadingWrapUpModal({
   const bookMap = useMemo(() => new Map(books.map((b) => [b.id, b])), [books]);
 
   const activeSlide = SLIDE_META[slideIndex]?.id ?? "opening";
+  const periodSlug = getPeriodFileSlug(period);
   const palette = useMemo(() => getWrapUpPalette(cardTheme), [cardTheme]);
+  const wrappedVisual = useMemo(
+    () => getWrappedSlideVisual(activeSlide, summary.readingAura),
+    [activeSlide, summary.readingAura]
+  );
+
+  const effectiveSlidePalette = useMemo(() => {
+    if (cardTheme !== "wrapped") return palette;
+    return {
+      ...palette,
+      bg: wrappedVisual.gradientStops[0],
+      sheet: wrappedVisual.surface,
+      surface: "rgba(255, 255, 255, 0.16)",
+      ink: wrappedVisual.ink,
+      muted: wrappedVisual.muted,
+      accent: wrappedVisual.accent,
+      accentSoft: wrappedVisual.accentSoft,
+      cobalt: summary.readingAura.primaryHex,
+      cobaltSoft: hexToRgba(summary.readingAura.primaryHex, 0.24),
+      terracotta: wrappedVisual.accent,
+      terracottaSoft: wrappedVisual.accentSoft,
+      sage: summary.readingAura.secondaryHex,
+      sageSoft: hexToRgba(summary.readingAura.secondaryHex, 0.24),
+      amber: "#FDE047",
+      hairline: wrappedVisual.surfaceBorder,
+      ruleStrong: "rgba(255, 255, 255, 0.34)"
+    };
+  }, [cardTheme, palette, wrappedVisual, summary.readingAura]);
 
   const safeKeptLineIndex =
     summary.keptLines.length > 0
@@ -325,6 +636,48 @@ export function ReadingWrapUpModal({
   const goNextSlide = useCallback(() => {
     setSlideIndex((idx) => Math.min(SLIDE_META.length - 1, idx + 1));
   }, []);
+
+  // Reset auto-play progress whenever slide, period, mode, or open changes
+  useEffect(() => {
+    elapsedMsRef.current = 0;
+    setSlideProgress(0);
+  }, [slideIndex, periodSlug, mode, open]);
+
+  // Smooth 7.5s/slide Auto-Play loop (pauses on hold, toggle, reduced motion, or final Slide 6)
+  const isFinalSlide = slideIndex >= SLIDE_META.length - 1;
+  const shouldTickAutoPlay =
+    open &&
+    mode === "story" &&
+    isAutoPlaying &&
+    !isHoldPaused &&
+    !prefersReducedMotion &&
+    !isFinalSlide;
+
+  useEffect(() => {
+    if (!shouldTickAutoPlay) return;
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const step = (now: number) => {
+      const dt = Math.min(120, Math.max(0, now - lastTime));
+      lastTime = now;
+      elapsedMsRef.current += dt;
+      const ratio = Math.min(1, elapsedMsRef.current / AUTO_PLAY_DURATION_MS);
+      setSlideProgress(ratio);
+
+      if (elapsedMsRef.current >= AUTO_PLAY_DURATION_MS) {
+        elapsedMsRef.current = 0;
+        setSlideProgress(0);
+        setSlideIndex((idx) => Math.min(SLIDE_META.length - 1, idx + 1));
+        return;
+      }
+
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [shouldTickAutoPlay]);
 
   useEffect(() => {
     if (!open) return;
@@ -350,6 +703,9 @@ export function ReadingWrapUpModal({
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
         goNextSlide();
+      } else if (e.key === " ") {
+        e.preventDefault();
+        setIsAutoPlaying((playing) => !playing);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -359,9 +715,12 @@ export function ReadingWrapUpModal({
   if (!open) return null;
 
   const headerTitle = getPeriodHeaderTitle(period, summary);
-  const periodSlug = getPeriodFileSlug(period);
   const canWebShare =
     typeof navigator !== "undefined" && typeof navigator.share === "function";
+  const isStoryMode = mode === "story";
+  const isWrappedCard = cardTheme === "wrapped";
+  const slideAnimKey = `${activeSlide}-${periodSlug}-${cardTheme}`;
+  const isActivelyAutoPlaying = isAutoPlaying && !isFinalSlide && !prefersReducedMotion;
 
   const flashNotice = (msg: string) => {
     setExportNotice(msg);
@@ -403,6 +762,21 @@ export function ReadingWrapUpModal({
       return;
     }
     setPeriod({ kind: "all" });
+  };
+
+  const handleToggleAutoPlay = () => {
+    if (isFinalSlide && !isAutoPlaying) {
+      setSlideIndex(0);
+      setIsAutoPlaying(true);
+      return;
+    }
+    if (isFinalSlide && isAutoPlaying) {
+      setSlideIndex(0);
+      elapsedMsRef.current = 0;
+      setSlideProgress(0);
+      return;
+    }
+    setIsAutoPlaying((playing) => !playing);
   };
 
   const buildSlideBlob = async (slideToRender: WrapUpSlideId): Promise<Blob> => {
@@ -499,9 +873,28 @@ export function ReadingWrapUpModal({
     }
   };
 
+  const handleCardPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, input, select, [data-interactive]")) {
+      return;
+    }
+    pointerDownAtRef.current = Date.now();
+    setIsHoldPaused(true);
+  };
+
+  const handleCardPointerRelease = () => {
+    setIsHoldPaused(false);
+  };
+
   const handleCardEdgeClick = (e: MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
     if (target?.closest("button, a, input, select, [data-interactive]")) {
+      return;
+    }
+    if (
+      pointerDownAtRef.current > 0 &&
+      Date.now() - pointerDownAtRef.current > 260
+    ) {
       return;
     }
     const rect = e.currentTarget.getBoundingClientRect();
@@ -550,6 +943,38 @@ export function ReadingWrapUpModal({
       ? [selectedMonthValue, ...availablePeriods.months]
       : availablePeriods.months;
 
+  const stageAmbientBg = isStoryMode
+    ? {
+        backgroundImage: `radial-gradient(circle at 18% 12%, ${hexToRgba(
+          wrappedVisual.orbColors[0],
+          isWrappedCard ? 0.36 : 0.16
+        )}, transparent 48%), radial-gradient(circle at 82% 85%, ${hexToRgba(
+          wrappedVisual.orbColors[1],
+          isWrappedCard ? 0.34 : 0.14
+        )}, transparent 52%), linear-gradient(165deg, #09070F 0%, #110C1B 52%, #07060B 100%)`
+      }
+    : undefined;
+
+  const cardSurfaceStyle: CSSProperties = isWrappedCard
+    ? {
+        backgroundImage: `linear-gradient(150deg, ${wrappedVisual.gradientStops[0]} 0%, ${wrappedVisual.gradientStops[1]} 52%, ${wrappedVisual.gradientStops[2]} 100%)`,
+        color: wrappedVisual.ink,
+        borderColor: wrappedVisual.surfaceBorder,
+        boxShadow: `0 24px 56px rgba(0, 0, 0, 0.52), 0 0 0 1px ${wrappedVisual.surfaceBorder}`
+      }
+    : {
+        backgroundColor: palette.bg,
+        color: palette.ink,
+        borderColor: palette.hairline,
+        boxShadow: "0 20px 48px rgba(0, 0, 0, 0.38)"
+      };
+
+  const renderThemeIcon = () => {
+    if (cardTheme === "wrapped") return <Sparkle size={13} weight="fill" />;
+    if (cardTheme === "paper") return <Sun size={13} />;
+    return <Moon size={13} />;
+  };
+
   return (
     <div
       data-modal="true"
@@ -557,49 +982,102 @@ export function ReadingWrapUpModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="wrap-up-modal-heading"
-      className="fixed inset-0 z-[78] flex items-center justify-center bg-black/35 p-2 backdrop-blur-xs sm:p-4"
+      className={`fixed inset-0 z-[78] flex items-center justify-center backdrop-blur-sm ${
+        isStoryMode ? "bg-black/80 p-0 sm:p-4" : "bg-black/45 p-2 sm:p-4"
+      }`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
         data-theme={cardTheme}
-        className="stationery-card flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden bg-[var(--paper)] text-[var(--ink)]"
+        style={stageAmbientBg}
+        className={
+          isStoryMode
+            ? "relative flex h-[100dvh] w-full max-w-full flex-col overflow-hidden text-white shadow-[0_24px_80px_rgba(0,0,0,0.65)] sm:h-auto sm:max-h-[95dvh] sm:max-w-4xl sm:rounded-3xl sm:border sm:border-white/15"
+            : "stationery-card flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden bg-[var(--paper)] text-[var(--ink)]"
+        }
       >
         {/* Top Bar & Controls */}
-        <header className="shrink-0 border-b border-[var(--hairline)] bg-[var(--sheet)] px-3.5 py-3 sm:px-6 sm:py-4">
-          <div className="flex items-start justify-between gap-3">
+        <header
+          className={
+            isStoryMode
+              ? "relative z-20 shrink-0 border-b border-white/10 bg-black/25 px-3 py-2.5 backdrop-blur-md sm:px-5 sm:py-3.5"
+              : "shrink-0 border-b border-[var(--hairline)] bg-[var(--sheet)] px-3.5 py-3 sm:px-6 sm:py-4"
+          }
+        >
+          <div className="flex items-start justify-between gap-2.5">
             <div className="min-w-0">
-              <span className="lbl inline-flex items-center gap-1.5 text-[var(--accent)]">
+              <span
+                className={`lbl inline-flex items-center gap-1.5 ${
+                  isStoryMode ? "text-amber-300" : "text-[var(--accent)]"
+                }`}
+              >
                 <Sparkle size={12} weight="fill" />
                 READING WRAP-UP
               </span>
               <h2
                 id="wrap-up-modal-heading"
-                className="serif mt-0.5 truncate text-xl font-normal tracking-[-0.02em] sm:text-2xl"
+                className="serif mt-0.5 truncate text-lg font-normal tracking-[-0.02em] sm:text-2xl"
               >
                 {headerTitle}
               </h2>
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="box-btn h-8 w-8 shrink-0 px-0"
-              aria-label="Close reading wrap-up"
-            >
-              <X size={15} />
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {isStoryMode && (
+                <button
+                  type="button"
+                  data-testid="wrap-up-autoplay-toggle"
+                  onClick={handleToggleAutoPlay}
+                  aria-pressed={isActivelyAutoPlaying}
+                  aria-label={
+                    isActivelyAutoPlaying
+                      ? "Pause story auto-play"
+                      : isFinalSlide
+                        ? "Replay story auto-play"
+                        : "Play story auto-play"
+                  }
+                  className="inline-flex h-8 items-center gap-1 rounded-full border border-white/20 bg-white/10 px-2.5 text-[11px] font-medium text-white backdrop-blur-md transition-colors hover:bg-white/20"
+                >
+                  {isActivelyAutoPlaying ? (
+                    <Pause size={12} weight="fill" />
+                  ) : (
+                    <Play size={12} weight="fill" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {isActivelyAutoPlaying ? "Pause" : isFinalSlide ? "Replay" : "Play"}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onClose}
+                className={
+                  isStoryMode
+                    ? "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white backdrop-blur-md transition-colors hover:bg-white/20"
+                    : "box-btn h-8 w-8 shrink-0 px-0"
+                }
+                aria-label="Close reading wrap-up"
+              >
+                <X size={15} />
+              </button>
+            </div>
           </div>
 
           {/* Controls Bar */}
-          <div className="mt-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <div className="mt-2.5 flex min-w-0 flex-wrap items-center justify-between gap-2">
             {/* Period Switcher + Sub-selector */}
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               <div
                 role="group"
                 aria-label="Wrap-up period type"
-                className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
+                className={
+                  isStoryMode
+                    ? "inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-full border border-white/15 bg-white/10 p-0.5 backdrop-blur-md"
+                    : "inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
+                }
               >
                 {(
                   [
@@ -616,9 +1094,13 @@ export function ReadingWrapUpModal({
                       onClick={() => handleSelectPeriodKind(item.kind)}
                       aria-pressed={active}
                       className={`lbl rounded-full px-2.5 py-1 text-[11px] transition-colors ${
-                        active
-                          ? "bg-[var(--sheet)] text-[var(--ink)] shadow-xs"
-                          : "text-[var(--muted)] hover:text-[var(--ink)]"
+                        isStoryMode
+                          ? active
+                            ? "bg-white text-neutral-950 shadow-xs"
+                            : "text-white/75 hover:text-white"
+                          : active
+                            ? "bg-[var(--sheet)] text-[var(--ink)] shadow-xs"
+                            : "text-[var(--muted)] hover:text-[var(--ink)]"
                       }`}
                     >
                       {item.label}
@@ -634,10 +1116,18 @@ export function ReadingWrapUpModal({
                   onChange={(e) =>
                     setPeriod({ kind: "year", year: Number(e.target.value) })
                   }
-                  className="stationery-input mono h-8 max-w-full min-w-0 rounded-full px-3 text-xs"
+                  className={
+                    isStoryMode
+                      ? "mono h-7 max-w-full min-w-0 rounded-full border border-white/20 bg-white/10 px-2.5 text-xs text-white backdrop-blur-md focus:border-white/50 sm:h-8"
+                      : "stationery-input mono h-8 max-w-full min-w-0 rounded-full px-3 text-xs"
+                  }
                 >
                   {yearOptions.map((y) => (
-                    <option key={y} value={y}>
+                    <option
+                      key={y}
+                      value={y}
+                      className={isStoryMode ? "bg-[#14111C] text-white" : undefined}
+                    >
                       {y}
                     </option>
                   ))}
@@ -656,10 +1146,18 @@ export function ReadingWrapUpModal({
                       month: Number(val.slice(5, 7))
                     });
                   }}
-                  className="stationery-input h-8 max-w-[175px] min-w-0 rounded-full px-3 text-xs"
+                  className={
+                    isStoryMode
+                      ? "h-7 max-w-[160px] min-w-0 rounded-full border border-white/20 bg-white/10 px-2.5 text-xs text-white backdrop-blur-md focus:border-white/50 sm:h-8"
+                      : "stationery-input h-8 max-w-[175px] min-w-0 rounded-full px-3 text-xs"
+                  }
                 >
                   {monthOptions.map((m) => (
-                    <option key={m} value={m}>
+                    <option
+                      key={m}
+                      value={m}
+                      className={isStoryMode ? "bg-[#14111C] text-white" : undefined}
+                    >
                       {formatMonthKeyLabel(m)}
                     </option>
                   ))}
@@ -672,7 +1170,11 @@ export function ReadingWrapUpModal({
               <div
                 role="tablist"
                 aria-label="Wrap-up display mode"
-                className="inline-flex items-center gap-0.5 rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
+                className={
+                  isStoryMode
+                    ? "inline-flex items-center gap-0.5 rounded-full border border-white/15 bg-white/10 p-0.5 backdrop-blur-md"
+                    : "inline-flex items-center gap-0.5 rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
+                }
               >
                 <button
                   type="button"
@@ -681,8 +1183,8 @@ export function ReadingWrapUpModal({
                   data-testid="wrap-up-mode-story"
                   onClick={() => setMode("story")}
                   className={`lbl rounded-full px-2.5 py-1 text-[11px] transition-colors ${
-                    mode === "story"
-                      ? "bg-[var(--ink)] text-[var(--sheet)]"
+                    isStoryMode
+                      ? "bg-white text-neutral-950"
                       : "text-[var(--muted)] hover:text-[var(--ink)]"
                   }`}
                 >
@@ -695,9 +1197,9 @@ export function ReadingWrapUpModal({
                   data-testid="wrap-up-mode-overview"
                   onClick={() => setMode("overview")}
                   className={`lbl rounded-full px-2.5 py-1 text-[11px] transition-colors ${
-                    mode === "overview"
-                      ? "bg-[var(--ink)] text-[var(--sheet)]"
-                      : "text-[var(--muted)] hover:text-[var(--ink)]"
+                    isStoryMode
+                      ? "text-white/75 hover:text-white"
+                      : "bg-[var(--ink)] text-[var(--sheet)]"
                   }`}
                 >
                   Overview
@@ -707,44 +1209,60 @@ export function ReadingWrapUpModal({
               <button
                 type="button"
                 data-testid="wrap-up-theme-toggle"
-                onClick={() =>
-                  setCardTheme((t) => (t === "paper" ? "night" : "paper"))
+                onClick={() => setCardTheme((t) => nextTheme(t))}
+                aria-label={`Switch wrap-up card theme (current: ${getThemeLabel(cardTheme)})`}
+                className={
+                  isStoryMode
+                    ? "lbl inline-flex h-7 items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-2.5 text-[11px] text-white backdrop-blur-md transition-colors hover:bg-white/20 sm:h-8"
+                    : "box-btn lbl h-8 min-h-0 px-2.5 text-[11px]"
                 }
-                aria-label={`Switch wrap-up card theme (current: ${
-                  cardTheme === "paper" ? "Paper" : "Night"
-                })`}
-                className="box-btn lbl h-8 min-h-0 px-2.5 text-[11px]"
               >
-                {cardTheme === "paper" ? <Sun size={13} /> : <Moon size={13} />}
-                <span>{cardTheme === "paper" ? "Paper" : "Night"}</span>
+                {renderThemeIcon()}
+                <span>{getThemeLabel(cardTheme)}</span>
               </button>
             </div>
           </div>
         </header>
 
         {/* Scrollable Body */}
-        <div className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-3 sm:p-6">
+        <div
+          className={`min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain ${
+            isStoryMode ? "px-2.5 py-3 sm:px-6 sm:py-5" : "p-3 sm:p-6"
+          }`}
+        >
           {exportNotice && (
             <div
               role="status"
-              className="mx-auto mb-3 flex max-w-xl items-center gap-2 rounded-xl border border-[var(--hairline)] bg-[var(--cobalt-soft)] px-3.5 py-2 text-xs font-medium text-[var(--cobalt)]"
+              className={
+                isStoryMode
+                  ? "mx-auto mb-3 flex max-w-xl items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-medium text-white backdrop-blur-md"
+                  : "mx-auto mb-3 flex max-w-xl items-center gap-2 rounded-xl border border-[var(--hairline)] bg-[var(--cobalt-soft)] px-3.5 py-2 text-xs font-medium text-[var(--cobalt)]"
+              }
             >
               <Check size={13} weight="bold" />
               <span className="min-w-0 break-words">{exportNotice}</span>
             </div>
           )}
 
-          {mode === "story" ? (
-            <div className="mx-auto flex w-full max-w-xl min-w-0 flex-col items-center gap-3">
-              {/* Segmented Top Progress Bar */}
+          {isStoryMode ? (
+            <div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col items-center gap-2.5 sm:gap-3">
+              {/* Segmented Top Progress Bar with Live Auto-Play Fill */}
               <div
-                className="grid w-full max-w-[380px] grid-cols-6 gap-1.5"
+                className="grid w-full max-w-[390px] grid-cols-6 gap-1.5"
                 role="tablist"
                 aria-label="Story slides"
               >
                 {SLIDE_META.map((item, idx) => {
                   const isActive = idx === slideIndex;
                   const isVisited = idx < slideIndex;
+                  const fillWidth = isVisited
+                    ? "100%"
+                    : isActive
+                      ? isFinalSlide || !isAutoPlaying || prefersReducedMotion
+                        ? "100%"
+                        : `${Math.round(slideProgress * 1000) / 10}%`
+                      : "0%";
+
                   return (
                     <button
                       key={item.id}
@@ -755,76 +1273,91 @@ export function ReadingWrapUpModal({
                       onClick={() => setSlideIndex(idx)}
                       className="group py-1.5"
                     >
-                      <span
-                        className={`block h-1.5 w-full rounded-full transition-colors ${
-                          isActive
-                            ? "bg-[var(--accent)]"
-                            : isVisited
-                              ? "bg-[var(--ink)]/45"
-                              : "bg-[var(--rule)] group-hover:bg-[var(--muted)]"
-                        }`}
-                      />
+                      <span className="relative block h-1.5 w-full overflow-hidden rounded-full bg-white/20 transition-colors group-hover:bg-white/30">
+                        <span
+                          className="block h-full rounded-full"
+                          style={{
+                            width: fillWidth,
+                            backgroundColor: isActive
+                              ? isWrappedCard
+                                ? wrappedVisual.accent
+                                : "#FFFDF9"
+                              : "rgba(255, 253, 249, 0.72)"
+                          }}
+                        />
+                      </span>
                     </button>
                   );
                 })}
               </div>
 
-              {/* Stage: Prev button + 9:16 Live Editorial Story Card + Next button */}
+              {/* Stage: Prev button + 9:16 Live Story Card + Next button */}
               <div className="flex w-full min-w-0 flex-wrap items-center justify-center gap-2 sm:flex-nowrap sm:gap-4">
-                {/* Live 9:16 Fine-Press Card */}
-                <div className="order-1 flex w-full min-w-0 justify-center sm:order-2 sm:w-auto sm:flex-1 sm:max-w-[380px]">
+                {/* Live 9:16 Story Card */}
+                <div className="order-1 flex w-full min-w-0 justify-center sm:order-2 sm:w-auto sm:flex-1 sm:max-w-[390px]">
                   <div
                     data-testid={`wrap-up-slide-${activeSlide}`}
                     onClick={handleCardEdgeClick}
+                    onPointerDown={handleCardPointerDown}
+                    onPointerUp={handleCardPointerRelease}
+                    onPointerCancel={handleCardPointerRelease}
+                    onPointerLeave={handleCardPointerRelease}
                     onTouchStart={handleTouchStart}
                     onTouchEnd={handleTouchEnd}
-                    style={{
-                      backgroundColor: palette.bg,
-                      color: palette.ink,
-                      borderColor: palette.hairline
-                    }}
-                    className="relative flex aspect-[9/16] w-full max-w-[360px] min-w-0 flex-col justify-between overflow-hidden rounded-2xl border p-4 shadow-[0_18px_40px_rgba(0,0,0,0.20)] select-none sm:max-w-[380px] sm:p-5"
+                    style={cardSurfaceStyle}
+                    className="relative flex aspect-[9/16] w-full max-w-[390px] min-w-0 flex-col justify-between overflow-hidden rounded-[22px] border p-4 select-none sm:p-5"
                   >
-                    {/* Subtle inner double press rule */}
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-2.5 rounded-xl border"
-                      style={{ borderColor: palette.hairline }}
-                    />
+                    {isWrappedCard ? (
+                      <WrappedCardDecorations
+                        visual={wrappedVisual}
+                        confettiKey={`${activeSlide}-${periodSlug}`}
+                      />
+                    ) : (
+                      /* Subtle inner double press rule for Paper & Night */
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-2.5 rounded-xl border"
+                        style={{ borderColor: palette.hairline }}
+                      />
+                    )}
 
                     {/* Card Header */}
                     <div
                       className="relative z-10 flex min-w-0 items-center justify-between gap-2 border-b pb-2.5"
-                      style={{ borderColor: palette.hairline }}
+                      style={{ borderColor: effectiveSlidePalette.hairline }}
                     >
                       <span
                         className="mono truncate text-[9px] font-semibold tracking-[0.16em] uppercase"
-                        style={{ color: palette.muted }}
+                        style={{ color: effectiveSlidePalette.muted }}
                       >
                         ENDPAPER · READING WRAP-UP
                       </span>
                       <span
                         className="mono shrink-0 rounded-full border px-2 py-0.5 text-[9px] font-semibold tracking-[0.1em] uppercase"
                         style={{
-                          backgroundColor: palette.accentSoft,
-                          borderColor: palette.accent,
-                          color: palette.accent
+                          backgroundColor: effectiveSlidePalette.accentSoft,
+                          borderColor: effectiveSlidePalette.accent,
+                          color: effectiveSlidePalette.accent
                         }}
                       >
                         {summary.periodLabel}
                       </span>
                     </div>
 
-                    {/* Active Slide Content */}
-                    <div className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col justify-center py-2.5">
+                    {/* Active Slide Content (keyed to replay kinetic stagger & bars cleanly) */}
+                    <div
+                      key={slideAnimKey}
+                      className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col justify-center py-2"
+                    >
                       <StorySlideContent
                         slide={activeSlide}
                         summary={summary}
-                        palette={palette}
+                        palette={effectiveSlidePalette}
+                        isWrapped={isWrappedCard}
+                        animKey={slideAnimKey}
+                        reducedMotion={prefersReducedMotion}
                         keptLineIndex={safeKeptLineIndex}
-                        onCycleLine={() =>
-                          setKeptLineIndex((i) => i + 1)
-                        }
+                        onCycleLine={() => setKeptLineIndex((i) => i + 1)}
                         onOpenBook={openBookById}
                       />
                     </div>
@@ -832,17 +1365,21 @@ export function ReadingWrapUpModal({
                     {/* Card Footer */}
                     <div
                       className="relative z-10 flex items-center justify-between gap-2 border-t pt-2"
-                      style={{ borderColor: palette.hairline }}
+                      style={{ borderColor: effectiveSlidePalette.hairline }}
                     >
                       <span
                         className="mono truncate text-[8.5px] tracking-[0.18em] uppercase"
-                        style={{ color: palette.muted }}
+                        style={{ color: effectiveSlidePalette.muted }}
                       >
-                        ENDPAPER · QUIET PAGES
+                        {isHoldPaused
+                          ? "PAUSED · RELEASE TO CONTINUE"
+                          : isWrappedCard
+                            ? `ENDPAPER · ${wrappedVisual.vibeLabel.toUpperCase()}`
+                            : "ENDPAPER · QUIET PAGES"}
                       </span>
                       <span
                         className="mono shrink-0 text-[9px]"
-                        style={{ color: palette.muted }}
+                        style={{ color: effectiveSlidePalette.muted }}
                       >
                         {slideIndex + 1} / {SLIDE_META.length}
                       </span>
@@ -856,13 +1393,13 @@ export function ReadingWrapUpModal({
                   onClick={goPrevSlide}
                   disabled={slideIndex === 0}
                   aria-label="Previous slide"
-                  className="box-btn order-2 h-8 min-h-0 shrink-0 px-3 disabled:opacity-35 sm:order-1 sm:h-10 sm:w-10 sm:px-0"
+                  className="order-2 inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full border border-white/20 bg-white/10 px-3 text-white backdrop-blur-md transition-colors hover:bg-white/20 disabled:opacity-30 sm:order-1 sm:h-10 sm:w-10 sm:px-0"
                 >
                   <CaretLeft size={16} weight="bold" />
                   <span className="lbl text-[11px] sm:hidden">Prev</span>
                 </button>
 
-                <span className="lbl order-3 px-1 text-[11px] text-[var(--muted)] sm:hidden">
+                <span className="lbl order-3 px-1 text-[11px] text-white/75 sm:hidden">
                   {SLIDE_META[slideIndex]?.label}
                 </span>
 
@@ -870,9 +1407,9 @@ export function ReadingWrapUpModal({
                   type="button"
                   data-testid="wrap-up-next-slide"
                   onClick={goNextSlide}
-                  disabled={slideIndex === SLIDE_META.length - 1}
+                  disabled={isFinalSlide}
                   aria-label="Next slide"
-                  className="box-btn order-4 h-8 min-h-0 shrink-0 px-3 disabled:opacity-35 sm:order-3 sm:h-10 sm:w-10 sm:px-0"
+                  className="order-4 inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full border border-white/20 bg-white/10 px-3 text-white backdrop-blur-md transition-colors hover:bg-white/20 disabled:opacity-30 sm:order-3 sm:h-10 sm:w-10 sm:px-0"
                 >
                   <span className="lbl text-[11px] sm:hidden">Next</span>
                   <CaretRight size={16} weight="bold" />
@@ -880,13 +1417,13 @@ export function ReadingWrapUpModal({
               </div>
 
               {/* Bottom Export Bar */}
-              <div className="flex w-full max-w-[380px] min-w-0 flex-wrap items-center justify-center gap-2 pt-1">
+              <div className="flex w-full max-w-[390px] min-w-0 flex-wrap items-center justify-center gap-2 pt-0.5 pb-2 sm:pb-0">
                 <button
                   type="button"
                   data-testid="wrap-up-export-png"
                   disabled={exporting}
                   onClick={() => void handleExportPng(activeSlide)}
-                  className="box-btn box-btn-solid lbl min-w-0 flex-1 justify-center px-4 py-2 text-[11px]"
+                  className="lbl inline-flex min-h-[38px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full bg-white px-4 py-2 text-[11px] font-semibold text-neutral-950 shadow-[0_10px_24px_rgba(0,0,0,0.32)] transition-transform hover:bg-white/92 disabled:opacity-50"
                 >
                   <DownloadSimple size={14} weight="bold" />
                   {exporting ? "Exporting PNG..." : "Save Story PNG"}
@@ -897,7 +1434,7 @@ export function ReadingWrapUpModal({
                     data-testid="wrap-up-share-png"
                     disabled={exporting}
                     onClick={() => void handleSharePng()}
-                    className="box-btn lbl px-3.5 py-2 text-[11px]"
+                    className="lbl inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3.5 py-2 text-[11px] text-white backdrop-blur-md transition-colors hover:bg-white/20 disabled:opacity-50"
                   >
                     <ShareNetwork size={14} />
                     Share
@@ -929,6 +1466,9 @@ function StorySlideContent({
   slide,
   summary,
   palette,
+  isWrapped,
+  animKey,
+  reducedMotion,
   keptLineIndex,
   onCycleLine,
   onOpenBook
@@ -936,21 +1476,39 @@ function StorySlideContent({
   slide: WrapUpSlideId;
   summary: WrapUpSummary;
   palette: ReturnType<typeof getWrapUpPalette>;
+  isWrapped: boolean;
+  animKey: string;
+  reducedMotion: boolean;
   keptLineIndex: number;
   onCycleLine: () => void;
   onOpenBook: (bookId: string) => void;
 }) {
+  const useInProgress =
+    summary.booksFinished === 0 && summary.booksInProgress > 0;
+  const heroBooksTarget = useInProgress
+    ? summary.booksInProgress
+    : summary.booksFinished;
+
+  const animatedHeroBooks = useCountUp(heroBooksTarget, animKey, reducedMotion);
+  const animatedPages = useCountUp(
+    summary.totalPagesRead,
+    animKey,
+    reducedMotion
+  );
+  const animatedStreak = useCountUp(
+    summary.longestStreakDays,
+    animKey,
+    reducedMotion
+  );
+
+  const glassClass = isWrapped ? "backdrop-blur-md" : "";
+
   if (slide === "opening") {
-    const useInProgress =
-      summary.booksFinished === 0 && summary.booksInProgress > 0;
-    const heroValue = useInProgress
-      ? summary.booksInProgress
-      : summary.booksFinished;
     const heroUnit = useInProgress
-      ? heroValue === 1
+      ? heroBooksTarget === 1
         ? "BOOK IN PROGRESS"
         : "BOOKS IN PROGRESS"
-      : heroValue === 1
+      : heroBooksTarget === 1
         ? "BOOK FINISHED"
         : "BOOKS FINISHED";
     const pagesLabel = summary.isEarlyReader
@@ -958,10 +1516,11 @@ function StorySlideContent({
       : "Pages turned";
 
     return (
-      <div className="flex min-w-0 flex-col items-center justify-center gap-3.5 text-center">
+      <div className="flex min-w-0 flex-col items-center justify-center gap-2.5 text-center">
         <span
-          className="mono rounded-full border px-2.5 py-0.5 text-[9.5px] font-semibold tracking-[0.14em] uppercase"
+          className="wrap-up-stagger mono rounded-full border px-2.5 py-0.5 text-[9.5px] font-semibold tracking-[0.14em] uppercase"
           style={{
+            ...staggerStyle(40),
             backgroundColor: palette.accentSoft,
             borderColor: palette.accent,
             color: palette.accent
@@ -970,28 +1529,24 @@ function StorySlideContent({
           {summary.periodSubLabel}
         </span>
 
-        <div className="min-w-0">
+        <div className="wrap-up-stagger min-w-0" style={staggerStyle(110)}>
           <p
-            className="serif text-base italic"
+            className="serif text-sm italic sm:text-base"
             style={{ color: palette.muted }}
           >
-            {summary.period.kind === "year"
-              ? "Your reading year,"
-              : summary.period.kind === "month"
-                ? "Pages lived inside,"
-                : "Your library at a glance,"}
+            {summary.funFacts.headlineHook}
           </p>
           <p className="serif mt-1 text-6xl leading-none font-normal tracking-tight sm:text-7xl">
-            {heroValue}
+            {animatedHeroBooks}
           </p>
           <p
-            className="mono mt-2 text-[10px] font-semibold tracking-[0.2em] uppercase"
+            className="mono mt-1.5 text-[10px] font-semibold tracking-[0.2em] uppercase"
             style={{ color: palette.accent }}
           >
             {heroUnit}
           </p>
           <p
-            className="serif mt-1 text-sm italic"
+            className="serif mt-0.5 text-xs italic sm:text-sm"
             style={{ color: palette.muted }}
           >
             {summary.booksFinished > 0 && summary.booksInProgress > 0
@@ -1006,8 +1561,9 @@ function StorySlideContent({
 
         {/* Pages + Hours */}
         <div
-          className="grid w-full grid-cols-2 divide-x rounded-xl border p-3"
+          className={`wrap-up-stagger grid w-full grid-cols-2 divide-x rounded-xl border p-2.5 ${glassClass}`}
           style={{
+            ...staggerStyle(190),
             backgroundColor: palette.sheet,
             borderColor: palette.hairline
           }}
@@ -1019,8 +1575,8 @@ function StorySlideContent({
             >
               {pagesLabel}
             </span>
-            <p className="serif mt-1 text-2xl leading-tight">
-              {formatCount(summary.totalPagesRead)}
+            <p className="serif mt-0.5 text-2xl leading-tight">
+              {formatCount(animatedPages)}
             </p>
           </div>
           <div
@@ -1033,17 +1589,32 @@ function StorySlideContent({
             >
               Hours read
             </span>
-            <p className="serif mt-1 text-2xl leading-tight">
+            <p className="serif mt-0.5 text-2xl leading-tight">
               {summary.totalHoursFormatted}
             </p>
           </div>
         </div>
 
+        {/* Playful Stack Comparison Callout */}
+        <div
+          className={`wrap-up-stagger w-full rounded-xl border px-3 py-2 text-center ${glassClass}`}
+          style={{
+            ...staggerStyle(250),
+            backgroundColor: palette.sheet,
+            borderColor: palette.hairline
+          }}
+        >
+          <p className="serif text-xs leading-snug italic">
+            {summary.funFacts.stackComparison}
+          </p>
+        </div>
+
         {/* Yearly Goal Bar */}
         {summary.yearlyGoal > 0 && (
           <div
-            className="w-full rounded-xl border p-3 text-left"
+            className={`wrap-up-stagger w-full rounded-xl border p-2.5 text-left ${glassClass}`}
             style={{
+              ...staggerStyle(310),
               backgroundColor: palette.sheet,
               borderColor: palette.hairline
             }}
@@ -1063,12 +1634,13 @@ function StorySlideContent({
               </span>
             </div>
             <div
-              className="mt-2 h-2 w-full overflow-hidden rounded-full"
+              className="mt-1.5 h-2 w-full overflow-hidden rounded-full"
               style={{ backgroundColor: palette.surface }}
             >
               <div
-                className="h-full rounded-full transition-all"
+                className="wrap-up-bar-grow h-full rounded-full"
                 style={{
+                  ...barDelayStyle(280),
                   width: `${Math.max(0, Math.min(100, summary.goalPct))}%`,
                   backgroundColor: palette.accent
                 }}
@@ -1081,23 +1653,32 @@ function StorySlideContent({
   }
 
   if (slide === "persona") {
-    const personaColor =
-      summary.persona.accent === "cobalt"
+    const personaColor = isWrapped
+      ? palette.accent
+      : summary.persona.accent === "cobalt"
         ? palette.cobalt
         : summary.persona.accent === "sage"
           ? palette.sage
           : palette.terracotta;
-    const personaSoft =
-      summary.persona.accent === "cobalt"
+    const personaSoft = isWrapped
+      ? palette.accentSoft
+      : summary.persona.accent === "cobalt"
         ? palette.cobaltSoft
         : summary.persona.accent === "sage"
           ? palette.sageSoft
           : palette.terracottaSoft;
-    const barColors = [personaColor, palette.sage, palette.cobalt, palette.amber];
+    const barColors = isWrapped
+      ? [
+          summary.readingAura.tertiaryHex,
+          "#FFFDF9",
+          summary.readingAura.secondaryHex,
+          "#FDE047"
+        ]
+      : [personaColor, palette.sage, palette.cobalt, palette.amber];
 
     return (
-      <div className="flex min-w-0 flex-col gap-3.5">
-        <div className="text-center">
+      <div className="flex min-w-0 flex-col gap-3">
+        <div className="wrap-up-stagger text-center" style={staggerStyle(40)}>
           <span
             className="mono inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[9.5px] font-semibold tracking-[0.15em] uppercase"
             style={{
@@ -1109,26 +1690,60 @@ function StorySlideContent({
             <Sparkle size={10} weight="fill" />
             READING PERSONA
           </span>
-          <h3 className="serif mt-2 text-2xl leading-tight font-normal italic sm:text-[26px]">
+          <h3 className="serif mt-1.5 text-2xl leading-tight font-normal italic sm:text-[26px]">
             {summary.persona.title}
           </h3>
           <p
-            className="serif mt-1.5 text-sm leading-snug"
+            className="serif mt-1 text-xs leading-snug sm:text-sm"
             style={{ color: palette.muted }}
           >
             {summary.persona.tagline}
           </p>
         </div>
 
+        {/* Dynamic Reading Aura Pill */}
         <div
-          className="rounded-xl border p-3.5"
+          className={`wrap-up-stagger flex items-center gap-2.5 rounded-xl border px-3 py-2.5 ${glassClass}`}
           style={{
+            ...staggerStyle(120),
+            backgroundColor: palette.sheet,
+            borderColor: palette.hairline
+          }}
+        >
+          <span
+            aria-hidden="true"
+            className="h-8 w-8 shrink-0 rounded-full border border-white/30 shadow-sm"
+            style={{
+              background: `radial-gradient(circle at 30% 30%, ${summary.readingAura.tertiaryHex} 0%, ${summary.readingAura.primaryHex} 52%, ${summary.readingAura.secondaryHex} 100%)`
+            }}
+          />
+          <div className="min-w-0 text-left">
+            <span
+              className="mono block text-[8.5px] font-semibold tracking-[0.14em] uppercase"
+              style={{ color: palette.accent }}
+            >
+              READING AURA · {summary.readingAura.label}
+            </span>
+            <p
+              className="serif line-clamp-2 text-xs leading-snug"
+              style={{ color: palette.muted }}
+            >
+              {summary.readingAura.moodDescription}
+            </p>
+          </div>
+        </div>
+
+        {/* Top Genres with Growing Bars */}
+        <div
+          className={`wrap-up-stagger rounded-xl border p-3 ${glassClass}`}
+          style={{
+            ...staggerStyle(200),
             backgroundColor: palette.sheet,
             borderColor: palette.hairline
           }}
         >
           <div
-            className="flex items-center justify-between border-b pb-2"
+            className="flex items-center justify-between border-b pb-1.5"
             style={{ borderColor: palette.hairline }}
           >
             <span
@@ -1147,13 +1762,13 @@ function StorySlideContent({
 
           {summary.topGenres.length === 0 ? (
             <p
-              className="serif py-6 text-center text-sm italic"
+              className="serif py-5 text-center text-sm italic"
               style={{ color: palette.muted }}
             >
               Genres will appear here as books join your shelf.
             </p>
           ) : (
-            <div className="mt-3 flex flex-col gap-2.5">
+            <div className="mt-2.5 flex flex-col gap-2">
               {summary.topGenres.slice(0, 4).map((g, idx) => (
                 <div key={g.genre} className="min-w-0">
                   <div className="flex items-baseline justify-between gap-2 text-xs">
@@ -1170,8 +1785,9 @@ function StorySlideContent({
                     style={{ backgroundColor: palette.surface }}
                   >
                     <div
-                      className="h-full rounded-full"
+                      className="wrap-up-bar-grow h-full rounded-full"
                       style={{
+                        ...barDelayStyle(180 + idx * 80),
                         width: `${Math.max(4, Math.min(100, g.percentage))}%`,
                         backgroundColor: barColors[idx % barColors.length]
                       }}
@@ -1192,7 +1808,7 @@ function StorySlideContent({
 
     return (
       <div className="flex min-w-0 flex-col justify-between gap-3">
-        <div className="text-center">
+        <div className="wrap-up-stagger text-center" style={staggerStyle(40)}>
           <span
             className="mono text-[9.5px] font-semibold tracking-[0.16em] uppercase"
             style={{ color: palette.accent }}
@@ -1208,8 +1824,9 @@ function StorySlideContent({
 
         {mosaicBooks.length === 0 ? (
           <div
-            className="rounded-xl border border-dashed px-4 py-8 text-center"
+            className={`wrap-up-stagger rounded-xl border border-dashed px-4 py-8 text-center ${glassClass}`}
             style={{
+              ...staggerStyle(120),
               backgroundColor: palette.sheet,
               borderColor: palette.ruleStrong
             }}
@@ -1220,7 +1837,8 @@ function StorySlideContent({
           </div>
         ) : (
           <div
-            className={`mx-auto grid w-full max-w-[270px] ${gridCols} gap-2 sm:gap-2.5`}
+            className={`wrap-up-stagger mx-auto grid w-full max-w-[270px] ${gridCols} gap-2 sm:gap-2.5`}
+            style={staggerStyle(120)}
           >
             {mosaicBooks.map((book) => (
               <WrapUpBookThumb
@@ -1235,8 +1853,9 @@ function StorySlideContent({
 
         {/* Standouts Strip */}
         <div
-          className="grid grid-cols-3 divide-x rounded-xl border p-2.5 text-center"
+          className={`wrap-up-stagger grid grid-cols-3 divide-x rounded-xl border p-2.5 text-center ${glassClass}`}
           style={{
+            ...staggerStyle(220),
             backgroundColor: palette.sheet,
             borderColor: palette.hairline
           }}
@@ -1321,8 +1940,8 @@ function StorySlideContent({
           : "YEAR BY YEAR";
 
     return (
-      <div className="flex min-w-0 flex-col gap-3">
-        <div className="text-center">
+      <div className="flex min-w-0 flex-col gap-2.5">
+        <div className="wrap-up-stagger text-center" style={staggerStyle(40)}>
           <span
             className="mono text-[9.5px] font-semibold tracking-[0.16em] uppercase"
             style={{ color: palette.accent }}
@@ -1338,8 +1957,9 @@ function StorySlideContent({
 
         {/* Bar Chart */}
         <div
-          className="rounded-xl border p-3"
+          className={`wrap-up-stagger rounded-xl border p-3 ${glassClass}`}
           style={{
+            ...staggerStyle(110),
             backgroundColor: palette.sheet,
             borderColor: palette.hairline
           }}
@@ -1361,13 +1981,13 @@ function StorySlideContent({
 
           {buckets.length === 0 ? (
             <p
-              className="serif py-10 text-center text-sm italic"
+              className="serif py-8 text-center text-sm italic"
               style={{ color: palette.muted }}
             >
               Log a reading session to chart your rhythm.
             </p>
           ) : (
-            <div className="mt-4 flex h-36 items-end justify-between gap-1">
+            <div className="mt-3 flex h-32 items-end justify-between gap-1">
               {buckets.map((bucket, idx) => {
                 const val = values[idx];
                 const isPeak =
@@ -1382,8 +2002,9 @@ function StorySlideContent({
                   >
                     <div className="flex w-full flex-1 items-end justify-center">
                       <div
-                        className="w-full max-w-[18px] rounded-t-sm transition-all"
+                        className="wrap-up-bar-grow-y w-full max-w-[18px] rounded-t-sm"
                         style={{
+                          ...barDelayStyle(120 + idx * 35),
                           height: `${heightPct}%`,
                           backgroundColor:
                             val === 0
@@ -1410,8 +2031,9 @@ function StorySlideContent({
 
         {/* 3-stat Strip */}
         <div
-          className="grid grid-cols-3 divide-x rounded-xl border p-2.5 text-center"
+          className={`wrap-up-stagger grid grid-cols-3 divide-x rounded-xl border p-2.5 text-center ${glassClass}`}
           style={{
+            ...staggerStyle(200),
             backgroundColor: palette.sheet,
             borderColor: palette.hairline
           }}
@@ -1442,7 +2064,7 @@ function StorySlideContent({
             >
               STREAK
             </span>
-            <p className="serif mt-0.5 text-lg">{summary.longestStreakDays}d</p>
+            <p className="serif mt-0.5 text-lg">{animatedStreak}d</p>
           </div>
           <div
             className="min-w-0 px-1"
@@ -1455,9 +2077,25 @@ function StorySlideContent({
               PACE
             </span>
             <p className="serif mt-0.5 truncate text-lg">
-              {summary.pagesPerHour !== null ? `${summary.pagesPerHour} p/h` : "—"}
+              {summary.pagesPerHour !== null
+                ? `${summary.pagesPerHour} p/h`
+                : "—"}
             </p>
           </div>
+        </div>
+
+        {/* Playful Time Comparison Pill */}
+        <div
+          className={`wrap-up-stagger rounded-xl border px-3 py-2 text-center ${glassClass}`}
+          style={{
+            ...staggerStyle(270),
+            backgroundColor: palette.sheet,
+            borderColor: palette.hairline
+          }}
+        >
+          <p className="serif text-xs leading-snug italic">
+            {summary.funFacts.timeComparison}
+          </p>
         </div>
       </div>
     );
@@ -1476,7 +2114,7 @@ function StorySlideContent({
 
     return (
       <div className="flex min-w-0 flex-col gap-3">
-        <div className="text-center">
+        <div className="wrap-up-stagger text-center" style={staggerStyle(40)}>
           <span
             className="mono text-[9.5px] font-semibold tracking-[0.16em] uppercase"
             style={{ color: palette.accent }}
@@ -1492,15 +2130,16 @@ function StorySlideContent({
                 color: palette.accent
               }}
             >
-              {summary.totalHighlightsCount} highlights · {summary.totalNotesCount}{" "}
-              notes
+              {summary.totalHighlightsCount} highlights ·{" "}
+              {summary.totalNotesCount} notes
             </span>
           </div>
         </div>
 
         <div
-          className="flex min-h-[250px] flex-col justify-between rounded-xl border p-4"
+          className={`wrap-up-stagger flex min-h-[245px] flex-col justify-between rounded-xl border p-4 ${glassClass}`}
           style={{
+            ...staggerStyle(130),
             backgroundColor: palette.sheet,
             borderColor: palette.hairline
           }}
@@ -1581,7 +2220,7 @@ function StorySlideContent({
                 className="mono text-[9px] tracking-[0.14em] uppercase"
                 style={{ color: palette.muted }}
               >
-                QUIET THOUGHTS WAITING FOR INK
+                {summary.funFacts.highlightTagline}
               </span>
             )}
 
@@ -1612,19 +2251,14 @@ function StorySlideContent({
 
   // Slide 6: Final Summary Poster
   const stripBooks = summary.mosaicBooks.slice(0, 5);
-  const useInProgress =
-    summary.booksFinished === 0 && summary.booksInProgress > 0;
-  const posterBookCount = useInProgress
-    ? summary.booksInProgress
-    : summary.booksFinished;
   const posterBookLabel = useInProgress ? "In progress" : "Books finished";
   const posterPagesLabel = summary.isEarlyReader
     ? "Pages turned so far"
     : "Pages turned";
 
   return (
-    <div className="flex min-w-0 flex-col gap-2.5">
-      <div className="text-center">
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="wrap-up-stagger text-center" style={staggerStyle(40)}>
         <span
           className="mono text-[9px] font-semibold tracking-[0.16em] uppercase"
           style={{ color: palette.accent }}
@@ -1635,7 +2269,10 @@ function StorySlideContent({
       </div>
 
       {stripBooks.length > 0 && (
-        <div className="mx-auto grid w-full max-w-[280px] grid-cols-5 gap-1.5">
+        <div
+          className="wrap-up-stagger mx-auto grid w-full max-w-[270px] grid-cols-5 gap-1.5"
+          style={staggerStyle(100)}
+        >
           {stripBooks.map((book) => (
             <WrapUpBookThumb
               key={book.id}
@@ -1649,28 +2286,31 @@ function StorySlideContent({
 
       {/* 2x2 Summary Stats */}
       <div
-        className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border"
+        className={`wrap-up-stagger grid grid-cols-2 gap-px overflow-hidden rounded-xl border ${glassClass}`}
         style={{
+          ...staggerStyle(160),
           backgroundColor: palette.hairline,
           borderColor: palette.hairline
         }}
       >
         {[
-          { label: posterBookLabel, value: String(posterBookCount) },
+          { label: posterBookLabel, value: String(animatedHeroBooks) },
           {
             label: posterPagesLabel,
-            value: formatCount(summary.totalPagesRead)
+            value: formatCount(animatedPages)
           },
           { label: "Time in pages", value: summary.totalHoursFormatted },
           {
             label: "Longest streak",
-            value: `${summary.longestStreakDays}d`
+            value: `${animatedStreak}d`
           }
         ].map((cell) => (
           <div
             key={cell.label}
-            className="min-w-0 p-2.5 text-center"
-            style={{ backgroundColor: palette.sheet }}
+            className="min-w-0 p-2 text-center"
+            style={{
+              backgroundColor: isWrapped ? "rgba(12, 11, 18, 0.56)" : palette.sheet
+            }}
           >
             <span
               className="mono block truncate text-[8.5px] tracking-[0.12em] uppercase"
@@ -1678,15 +2318,20 @@ function StorySlideContent({
             >
               {cell.label}
             </span>
-            <span className="serif mt-0.5 block text-xl">{cell.value}</span>
+            <span className="serif mt-0.5 block text-lg sm:text-xl">
+              {cell.value}
+            </span>
           </div>
         ))}
       </div>
 
-      {/* Top Genre + Persona Badge */}
-      <div className="grid grid-cols-2 gap-2">
+      {/* Top Genre + Lines Kept */}
+      <div
+        className="wrap-up-stagger grid grid-cols-2 gap-2"
+        style={staggerStyle(220)}
+      >
         <div
-          className="min-w-0 rounded-xl border p-2.5 text-center"
+          className={`min-w-0 rounded-xl border p-2 text-center ${glassClass}`}
           style={{
             backgroundColor: palette.sheet,
             borderColor: palette.hairline
@@ -1705,7 +2350,7 @@ function StorySlideContent({
           </span>
         </div>
         <div
-          className="min-w-0 rounded-xl border p-2.5 text-center"
+          className={`min-w-0 rounded-xl border p-2 text-center ${glassClass}`}
           style={{
             backgroundColor: palette.sheet,
             borderColor: palette.hairline
@@ -1724,24 +2369,43 @@ function StorySlideContent({
         </div>
       </div>
 
+      {/* Persona + Reading Aura Pill */}
       <div
-        className="rounded-xl border px-3 py-2.5"
+        className={`wrap-up-stagger rounded-xl border px-3 py-2 ${glassClass}`}
         style={{
+          ...staggerStyle(280),
           backgroundColor: palette.sheet,
           borderColor: palette.accent
         }}
       >
-        <span
-          className="mono block text-[8.5px] font-semibold tracking-[0.14em] uppercase"
-          style={{ color: palette.accent }}
-        >
-          READING PERSONA
-        </span>
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className="mono text-[8.5px] font-semibold tracking-[0.14em] uppercase"
+            style={{ color: palette.accent }}
+          >
+            READING PERSONA
+          </span>
+          <span className="inline-flex min-w-0 items-center gap-1 rounded-full border border-white/20 px-2 py-0.5">
+            <span
+              aria-hidden="true"
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{
+                background: `linear-gradient(135deg, ${summary.readingAura.primaryHex}, ${summary.readingAura.secondaryHex})`
+              }}
+            />
+            <span
+              className="mono truncate text-[8px] font-medium uppercase"
+              style={{ color: palette.muted }}
+            >
+              {summary.readingAura.label}
+            </span>
+          </span>
+        </div>
         <p className="serif mt-0.5 truncate text-base italic">
           {summary.persona.title}
         </p>
         <p
-          className="serif line-clamp-2 text-xs"
+          className="serif line-clamp-1 text-xs"
           style={{ color: palette.muted }}
         >
           {summary.persona.tagline}
@@ -1791,6 +2455,58 @@ function OverviewReport({
       data-testid="wrap-up-overview"
       className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-5"
     >
+      {/* 0. Vibrant Reading Aura Hero Banner */}
+      <section
+        data-testid="wrap-up-aura-banner"
+        className="relative overflow-hidden rounded-2xl border border-white/15 p-4 text-[#FFFDF9] shadow-[0_14px_34px_rgba(12,8,20,0.22)] sm:p-5"
+        style={{
+          backgroundImage: `linear-gradient(135deg, #120D1D 0%, ${summary.readingAura.primaryHex} 58%, ${summary.readingAura.secondaryHex} 100%)`
+        }}
+      >
+        <div
+          aria-hidden="true"
+          className="wrap-up-aura-orb pointer-events-none absolute -top-12 -right-10 h-44 w-44 rounded-full opacity-45 blur-3xl"
+          style={{
+            background: `radial-gradient(circle, ${summary.readingAura.tertiaryHex} 0%, transparent 72%)`
+          }}
+        />
+        <div className="relative z-10 flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="mono inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/12 px-2.5 py-0.5 text-[10px] font-semibold tracking-[0.14em] uppercase backdrop-blur-md">
+              <span
+                aria-hidden="true"
+                className="h-2.5 w-2.5 rounded-full"
+                style={{
+                  background: `linear-gradient(135deg, ${summary.readingAura.tertiaryHex}, ${summary.readingAura.secondaryHex})`
+                }}
+              />
+              READING AURA · {summary.readingAura.label}
+            </span>
+            <span className="mono text-[10px] tracking-[0.12em] text-white/80 uppercase">
+              {summary.periodLabel}
+            </span>
+          </div>
+
+          <div className="min-w-0">
+            <h3 className="serif text-xl leading-snug font-normal italic sm:text-2xl">
+              {summary.funFacts.headlineHook}
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-white/85 sm:text-sm">
+              {summary.readingAura.moodDescription}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <span className="rounded-xl border border-white/20 bg-white/10 px-3 py-1.5 text-xs text-white/95 backdrop-blur-md">
+              {summary.funFacts.stackComparison}
+            </span>
+            <span className="rounded-xl border border-white/20 bg-white/10 px-3 py-1.5 text-xs text-white/95 backdrop-blur-md">
+              {summary.funFacts.timeComparison}
+            </span>
+          </div>
+        </div>
+      </section>
+
       {/* 1. Headline Metrics + Yearly Goal */}
       <section className="rounded-2xl border border-[var(--hairline)] bg-[var(--sheet)] p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
