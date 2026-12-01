@@ -520,38 +520,29 @@ test.describe.serial("Cross-Device UI/UX & Reader Verification", () => {
     const vp = page.viewportSize()!;
     const isPhone = vp.width < 768;
 
-    // 1. Reading Ledger (Member Card 7-day streak + Stamps + Sessions & Backup)
+    // 1. Reading Wrap-Up (Story Deck + Overview)
     if (isPhone) {
       await page
         .getByTestId("mobile-dock")
-        .getByRole("button", { name: /open reading ledger/i })
+        .getByRole("button", { name: /open reading wrap-up/i })
         .click();
     } else {
-      await page.getByRole("button", { name: "Ledger", exact: true }).click();
+      await page.getByRole("button", { name: /open reading wrap-up/i }).click();
     }
-    await expect(page.getByTestId("member-card")).toBeVisible();
-    await assertNoHorizontalOverflow(page, "Reading Ledger Member Card");
-    const streakBubbles = page
-      .getByTestId("weekly-streak-grid")
-      .locator("> div");
-    expect(await streakBubbles.count()).toBe(7);
-    await assertWithinViewport(
-      page,
-      streakBubbles.first(),
-      "First weekly streak bubble"
-    );
-    await assertWithinViewport(
-      page,
-      streakBubbles.last(),
-      "Last weekly streak bubble"
-    );
+    const wrapUpModal = page.getByTestId("wrap-up-modal");
+    await expect(wrapUpModal).toBeVisible();
+    await expect(wrapUpModal.getByTestId("wrap-up-slide-opening")).toBeVisible();
+    await assertNoHorizontalOverflow(page, "Reading Wrap-Up Story Opening");
 
-    await page.getByRole("button", { name: /Archival Stamps/i }).click();
-    await assertNoHorizontalOverflow(page, "Reading Ledger Stamps");
-    await page.getByRole("button", { name: /Sessions & Backup/i }).click();
-    await assertNoHorizontalOverflow(page, "Reading Ledger Sessions");
+    await wrapUpModal.getByTestId("wrap-up-next-slide").click();
+    await expect(wrapUpModal.getByTestId("wrap-up-slide-persona")).toBeVisible();
+    await assertNoHorizontalOverflow(page, "Reading Wrap-Up Story Persona");
+
+    await wrapUpModal.getByTestId("wrap-up-mode-overview").click();
+    await expect(wrapUpModal.getByTestId("wrap-up-overview")).toBeVisible();
+    await assertNoHorizontalOverflow(page, "Reading Wrap-Up Overview");
     await expect(page.getByText(/iPad reader/i)).toHaveCount(0);
-    await page.getByRole("button", { name: "Close reading ledger" }).click();
+    await page.getByRole("button", { name: "Close reading wrap-up" }).click();
 
     // 2. Catalog Intake (Add Book modal: Search, Upload, Manual)
     await page.getByRole("button", { name: "Add book" }).click();
