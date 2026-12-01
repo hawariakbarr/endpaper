@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BIRTHDAY_EDITION_BOOK_ID,
@@ -39,18 +42,27 @@ describe("birthday story pure helpers", () => {
 });
 
 describe("Birthday Edition idempotent backfill and PATCH API", () => {
+  let tmpDir: string | null = null;
+
   afterEach(() => {
-    vi.doUnmock("node:fs/promises");
     vi.doUnmock("@/lib/auth");
     vi.doUnmock("@/lib/storage");
     vi.resetModules();
     vi.restoreAllMocks();
+    if (tmpDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      tmpDir = null;
+    }
   });
 
   it("auto-backfills For Mila once on existing libraries and never re-creates after explicit delete", async () => {
     const now = "2026-11-30T00:00:00Z";
-    const memFiles = new Map<string, string>();
-    let latestContent = JSON.stringify({
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "birthday-story-test-"));
+    const dataDir = path.join(tmpDir, ".data");
+    fs.mkdirSync(dataDir, { recursive: true });
+    vi.spyOn(process, "cwd").mockReturnValue(tmpDir);
+
+    const legacyContent = JSON.stringify({
       books: [
         {
           id: "milas-journal",
@@ -85,21 +97,7 @@ describe("Birthday Edition idempotent backfill and PATCH API", () => {
       }
     });
 
-    vi.doMock("node:fs/promises", () => ({
-      default: {
-        mkdir: vi.fn().mockResolvedValue(undefined),
-        readFile: vi.fn().mockImplementation(async () => latestContent),
-        writeFile: vi
-          .fn()
-          .mockImplementation(async (p: string, data: string) => {
-            memFiles.set(p, data);
-          }),
-        rename: vi.fn().mockImplementation(async (from: string) => {
-          latestContent = memFiles.get(from) ?? latestContent;
-        }),
-        unlink: vi.fn().mockResolvedValue(undefined)
-      }
-    }));
+    fs.writeFileSync(path.join(dataDir, "library.json"), legacyContent, "utf8");
 
     const storage = await import("@/lib/storage");
     const snap1 = await storage.getLibrarySnapshot();

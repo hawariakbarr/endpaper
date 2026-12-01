@@ -683,13 +683,17 @@ Tea steam rises slower when the chapter is good.
     await expect(page.getByText("4 / 5")).toBeVisible();
     await page.getByRole("button", { name: "Cobalt Cloth" }).click();
 
-    // Close and verify Reading Ledger records sessions and saves yearly goal
+    // Close and verify Reading Wrap-Up Overview shows active book and saves yearly goal
     await page.getByRole("button", { name: "Close book sheet" }).click();
-    await page.getByRole("button", { name: "Ledger", exact: true }).click();
+    await page.getByRole("button", { name: /Open reading wrap-up/i }).click();
+    const wrapUpModal = page.getByTestId("wrap-up-modal");
+    await expect(wrapUpModal).toBeVisible();
+    await expect(wrapUpModal.getByTestId("wrap-up-slide-opening")).toBeVisible();
+    await wrapUpModal.getByTestId("wrap-up-mode-overview").click();
+    await expect(wrapUpModal.getByTestId("wrap-up-overview")).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: /Reading Year/i })
+      wrapUpModal.getByTestId("wrap-up-overview").getByText("E2E Test Novel").first()
     ).toBeVisible();
-    await expect(page.getByTestId("member-card")).toBeVisible();
 
     const goalSaved = page.waitForResponse(
       (r) =>
@@ -697,21 +701,18 @@ Tea steam rises slower when the chapter is good.
         r.request().method() === "PATCH" &&
         r.status() === 200
     );
-    await page.locator("#goal-input").fill("30");
-    await page.getByRole("button", { name: "SET" }).click();
+    await wrapUpModal.getByTestId("wrap-up-goal-input").fill("30");
+    await wrapUpModal.getByRole("button", { name: "Save Goal" }).click();
     await goalSaved;
-    await expect(page.getByText(/of 30 books finished/i)).toBeVisible();
-
-    // Verify recent session logged under Sessions & Backup tab
-    await page.getByRole("button", { name: /SESSIONS & BACKUP/i }).click();
-    await expect(page.getByText("E2E Test Novel").first()).toBeVisible();
-    await page.getByRole("button", { name: "Close reading ledger" }).click();
+    await expect(wrapUpModal.getByText(/of 30 books/i)).toBeVisible();
+    await page.getByRole("button", { name: "Close reading wrap-up" }).click();
 
     // Confirm goal persisted after reload
     await page.reload({ waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: "Ledger", exact: true }).click();
-    await expect(page.getByText(/of 30 books finished/i)).toBeVisible();
-    await page.getByRole("button", { name: "Close reading ledger" }).click();
+    await page.getByRole("button", { name: /Open reading wrap-up/i }).click();
+    await wrapUpModal.getByTestId("wrap-up-mode-overview").click();
+    await expect(wrapUpModal.getByText(/of 30 books/i)).toBeVisible();
+    await page.getByRole("button", { name: "Close reading wrap-up" }).click();
 
     // Confirm Mila's Journal cannot be deleted
     await page.getByRole("button", { name: "Journal", exact: true }).click();
@@ -923,40 +924,36 @@ E2E StoryGraph Book,Yoko Ogawa,9781101870600,digital,read,2026/06/01-2026/06/12,
     ).toHaveValue("Imported review line for E2E.");
     await page.getByRole("button", { name: "Close book sheet" }).click();
 
-    // 9d. Member Card PNG download, Archival Stamps PNG download, and real non-empty Backup Export/Restore
-    await page.getByRole("button", { name: "Ledger", exact: true }).click();
-    await expect(page.getByTestId("member-card")).toBeVisible();
-    await expect(page.getByTestId("member-card")).toContainText(/MEMBER CARD/i);
+    // 9d. Reading Wrap-Up Story PNG download, 390px mobile layout, and real non-empty Backup Export/Restore APIs
+    // Note: Old Ledger Member Card, Archival Stamps, and Backup UI tabs were removed in favor of Reading Wrap-Up;
+    // backend /api/library/export and /api/library/restore endpoints remain intact and are verified below.
+    await page.getByRole("button", { name: /Open reading wrap-up/i }).click();
+    const wrapUpModal9d = page.getByTestId("wrap-up-modal");
+    await expect(wrapUpModal9d).toBeVisible();
+    await expect(wrapUpModal9d.getByTestId("wrap-up-slide-opening")).toBeVisible();
 
-    const [memberDownload] = await Promise.all([
+    const [storyDownload] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: /SAVE CARD PNG/i }).click()
+      wrapUpModal9d.getByTestId("wrap-up-export-png").click()
     ]);
-    expect(memberDownload.suggestedFilename()).toMatch(/member-card\.png$/);
+    expect(storyDownload.suggestedFilename()).toMatch(/^endpaper-wrap-up-.*\.png$/);
 
-    await page.getByRole("button", { name: /ARCHIVAL STAMPS/i }).click();
-    await expect(page.getByTestId("archival-stamps-panel")).toBeVisible();
-    await page.getByRole("button", { name: /The Arrival/i }).click();
-    const [stampDownload] = await Promise.all([
-      page.waitForEvent("download"),
-      page.getByRole("button", { name: /SAVE STAMP PNG/i }).click()
-    ]);
-    expect(stampDownload.suggestedFilename()).toMatch(/stamp-the-arrival\.png$/);
-
-    // Verify 390px mobile viewport renders Ledger Member Card & Stamps without horizontal overflow
+    // Verify 390px mobile viewport renders Wrap-Up Story & Overview without horizontal overflow
     await page.setViewportSize({ width: 390, height: 844 });
-    const stampsOverflow = await page.evaluate(
+    const storyOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth
     );
-    expect(stampsOverflow).toBe(false);
-    await page.getByRole("button", { name: /MEMBER CARD & GOAL/i }).click();
-    const cardOverflow = await page.evaluate(
+    expect(storyOverflow).toBe(false);
+    await wrapUpModal9d.getByTestId("wrap-up-mode-overview").click();
+    await expect(wrapUpModal9d.getByTestId("wrap-up-overview")).toBeVisible();
+    const overviewOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth
     );
-    expect(cardOverflow).toBe(false);
+    expect(overviewOverflow).toBe(false);
     await page.setViewportSize({ width: 1280, height: 860 });
+    await page.getByRole("button", { name: "Close reading wrap-up" }).click();
 
-    // Export full JSON backup, delete E2E Goodreads Book, restore from backup, and verify both restoration & idempotency
+    // Export full JSON backup, delete E2E Goodreads Book, restore via /api/library/restore, and verify idempotency
     const exportRes = await page.request.get("/api/library/export");
     expect(exportRes.status()).toBe(200);
     const backupJson = await exportRes.json();
@@ -972,36 +969,30 @@ E2E StoryGraph Book,Yoko Ogawa,9781101870600,digital,read,2026/06/01-2026/06/12,
       )
     ).toBe(true);
 
-    // Delete E2E Goodreads Book via API, then restore it via SESSIONS & BACKUP tab
+    // Delete E2E Goodreads Book via API, then restore it via /api/library/restore
     const delRes = await page.request.delete(
       `/api/books/${encodeURIComponent(goodreadsBook.id)}`
     );
     expect(delRes.status()).toBe(200);
 
-    await page.getByRole("button", { name: /SESSIONS & BACKUP/i }).click();
-    await page
-      .locator("[data-modal='true'] input[type='file']")
-      .setInputFiles({
-        name: "ex-libris-backup.json",
-        mimeType: "application/json",
-        buffer: Buffer.from(JSON.stringify(backupJson), "utf8")
-      });
-    await expect(
-      page.getByText(/Restored 1 book\(s\), 1 journal page\(s\), and 0 reading session\(s\)/i)
-    ).toBeVisible();
+    const restoreRes1 = await page.request.post("/api/library/restore", {
+      data: backupJson
+    });
+    expect(restoreRes1.status()).toBe(200);
+    const restoreBody1 = await restoreRes1.json();
+    expect(restoreBody1.restoredBooks).toBe(1);
+    expect(restoreBody1.restoredPages).toBe(1);
+    expect(restoreBody1.restoredSessions).toBe(0);
 
-    // Re-upload the same backup file to verify true idempotency (0 books, 0 pages, 0 sessions)
-    await page
-      .locator("[data-modal='true'] input[type='file']")
-      .setInputFiles({
-        name: "ex-libris-backup.json",
-        mimeType: "application/json",
-        buffer: Buffer.from(JSON.stringify(backupJson), "utf8")
-      });
-    await expect(
-      page.getByText(/Restored 0 book\(s\), 0 journal page\(s\), and 0 reading session\(s\)/i)
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Close reading ledger" }).click();
+    // Re-post the same backup payload to verify true idempotency (0 books, 0 pages, 0 sessions)
+    const restoreRes2 = await page.request.post("/api/library/restore", {
+      data: backupJson
+    });
+    expect(restoreRes2.status()).toBe(200);
+    const restoreBody2 = await restoreRes2.json();
+    expect(restoreBody2.restoredBooks).toBe(0);
+    expect(restoreBody2.restoredPages).toBe(0);
+    expect(restoreBody2.restoredSessions).toBe(0);
 
     // Confirm restored book & review are back after reload
     await page.reload({ waitUntil: "domcontentloaded" });
@@ -1245,25 +1236,22 @@ E2E StoryGraph Book,Yoko Ogawa,9781101870600,digital,read,2026/06/01-2026/06/12,
     );
     expect(rangeInvalid.status()).toBe(416);
 
-    // 10c. Personal OPDS Library connector persistence in Ledger -> Sessions & Backup
+    // 10c. Personal OPDS Library connector persistence via /api/library
+    // Note: OPDS UI input inside the old Ledger -> Sessions & Backup tab was removed in favor of Reading Wrap-Up;
+    // backend opdsUrl persistence via /api/library remains intact.
     await page.setViewportSize({ width: 1280, height: 860 });
-    await page.getByRole("button", { name: "Ledger", exact: true }).click();
-    await page.getByRole("button", { name: /Sessions & Backup/i }).click();
-    const opdsInput = page.getByLabel("Personal OPDS feed URL");
-    await opdsInput.fill("https://books.example.com/opds");
-    await page.getByRole("button", { name: /Save OPDS/i }).click();
-    await expect(
-      page.getByText(/Personal OPDS catalog connected/i)
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Close reading ledger" }).click();
+    const opdsSaveRes = await page.request.patch("/api/library", {
+      data: { opdsUrl: "https://books.example.com/opds" }
+    });
+    expect(opdsSaveRes.status()).toBe(200);
 
     await page.reload({ waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: "Ledger", exact: true }).click();
-    await page.getByRole("button", { name: /Sessions & Backup/i }).click();
-    await expect(page.getByLabel("Personal OPDS feed URL")).toHaveValue(
+    const opdsCheckRes = await page.request.get("/api/library");
+    expect(opdsCheckRes.status()).toBe(200);
+    const opdsSnapshot = await opdsCheckRes.json();
+    expect(opdsSnapshot.settings?.opdsUrl).toBe(
       "https://books.example.com/opds"
     );
-    await page.getByRole("button", { name: "Close reading ledger" }).click();
 
     guard.assertClean();
   });
