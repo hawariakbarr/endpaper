@@ -759,33 +759,35 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
         />
       )}
 
-      {/* Quiet Editorial Footer Colophon (Tablet & Desktop) */}
-      <footer className="footer-bar hidden md:flex" data-testid="desktop-footer">
-        <span className="lbl hidden text-[11px] text-[var(--muted)] md:inline">
-          {BIRTHDAY_CONFIG.colophon}
-        </span>
-        <div className="ml-auto flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setShowReadingWrapUp(true)}
-            className="lbl rounded-full bg-[var(--sheet)]/90 px-3 py-1.5 text-[11px] text-[var(--muted)] shadow-xs hover:text-[var(--cobalt)] lg:hidden"
-            aria-label="Open reading wrap-up"
-          >
-            Wrap-Up
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowBirthdayLetter(true)}
-            className="lbl inline-flex items-center gap-1.5 rounded-full bg-[var(--sheet)]/90 px-3 py-1.5 text-[11px] text-[var(--ink)] shadow-xs hover:text-[var(--cobalt)]"
-          >
-            <EnvelopeSimple size={13} />
-            Birthday Note
-          </button>
-          <span className="mono hidden rounded-full bg-[var(--sheet)]/80 px-2.5 py-1 text-[10px] text-[var(--muted)] sm:inline">
-            {snapshot.storageMode === "supabase" ? "Cloud Sync" : "Local"}
+      {/* Quiet Editorial Footer Colophon (Shelf View on Tablet & Desktop) */}
+      {viewMode === "shelf" && (
+        <footer className="footer-bar hidden md:flex" data-testid="desktop-footer">
+          <span className="lbl hidden text-[11px] text-[var(--muted)] md:inline">
+            {BIRTHDAY_CONFIG.colophon}
           </span>
-        </div>
-      </footer>
+          <div className="ml-auto flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setShowReadingWrapUp(true)}
+              className="lbl rounded-full bg-[var(--sheet)]/90 px-3 py-1.5 text-[11px] text-[var(--muted)] shadow-xs hover:text-[var(--cobalt)] lg:hidden"
+              aria-label="Open reading wrap-up"
+            >
+              Wrap-Up
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowBirthdayLetter(true)}
+              className="lbl inline-flex items-center gap-1.5 rounded-full bg-[var(--sheet)]/90 px-3 py-1.5 text-[11px] text-[var(--ink)] shadow-xs hover:text-[var(--cobalt)]"
+            >
+              <EnvelopeSimple size={13} />
+              Birthday Note
+            </button>
+            <span className="mono hidden rounded-full bg-[var(--sheet)]/80 px-2.5 py-1 text-[10px] text-[var(--muted)] sm:inline">
+              {snapshot.storageMode === "supabase" ? "Cloud Sync" : "Local"}
+            </span>
+          </div>
+        </footer>
+      )}
 
       {/* Phone Bottom Navigation Dock (<768px) */}
       <nav

@@ -1002,8 +1002,8 @@ export function ReadingWrapUpModal({
         <header
           className={
             isStoryMode
-              ? "relative z-20 shrink-0 border-b border-white/10 bg-black/25 px-3 py-2.5 backdrop-blur-md sm:px-5 sm:py-3.5"
-              : "shrink-0 border-b border-[var(--hairline)] bg-[var(--sheet)] px-3.5 py-3 sm:px-6 sm:py-4"
+              ? "wrap-up-modal-header relative z-20 shrink-0 border-b border-white/10 bg-black/25 px-3 py-2.5 backdrop-blur-md sm:px-5 sm:py-3.5"
+              : "wrap-up-modal-header shrink-0 border-b border-[var(--hairline)] bg-[var(--sheet)] px-3.5 py-3 sm:px-6 sm:py-4"
           }
         >
           <div className="flex items-start justify-between gap-2.5">
@@ -1067,7 +1067,7 @@ export function ReadingWrapUpModal({
           </div>
 
           {/* Controls Bar */}
-          <div className="mt-2.5 flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <div className="wrap-up-modal-controls mt-2.5 flex min-w-0 flex-wrap items-center justify-between gap-2">
             {/* Period Switcher + Sub-selector */}
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               <div
@@ -1347,7 +1347,7 @@ export function ReadingWrapUpModal({
                     {/* Active Slide Content (keyed to replay kinetic stagger & bars cleanly) */}
                     <div
                       key={slideAnimKey}
-                      className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col justify-center py-2"
+                      className="wrap-up-story-card-body relative z-10 flex min-h-0 min-w-0 flex-1 flex-col justify-center py-2"
                     >
                       <StorySlideContent
                         slide={activeSlide}

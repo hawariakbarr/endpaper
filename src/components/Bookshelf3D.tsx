@@ -468,11 +468,17 @@ export function Bookshelf3D({
       const ring = openRingRef.current;
       if (ring) {
         const scale = computeOpenRingScale(st.T, st.s, pausedRef.current);
-        const left = Math.max(28, st.W / 2 - 0.5 * st.dims.d - 8);
-        const top = st.shelfCy + 0.36 * st.dims.H;
+        const isCompactLandscape = st.dims.H < 170;
+        const left = isCompactLandscape
+          ? Math.min(st.W - 36, st.W / 2 + 0.5 * st.dims.d + 10)
+          : Math.max(28, st.W / 2 - 0.5 * st.dims.d - 8);
+        const top = isCompactLandscape
+          ? st.shelfCy + 0.34 * st.dims.H
+          : st.shelfCy + 0.36 * st.dims.H;
+        const visualScale = isCompactLandscape ? scale * 0.82 : scale;
         ring.style.left = `${left.toFixed(1)}px`;
         ring.style.top = `${top.toFixed(1)}px`;
-        ring.style.transform = `scale(${scale.toFixed(4)})`;
+        ring.style.transform = `scale(${visualScale.toFixed(4)})`;
         ring.style.pointerEvents =
           scale > 0.25 && !pausedRef.current ? "auto" : "none";
       }
