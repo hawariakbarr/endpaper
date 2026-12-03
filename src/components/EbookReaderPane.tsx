@@ -805,7 +805,7 @@ export function EbookReaderPane({
     const el = epubContainerRef.current;
     let lastW = el.clientWidth;
     let lastH = el.clientHeight;
-    const observer = new ResizeObserver(() => {
+    const scheduleEpubResize = () => {
       const w = el.clientWidth;
       const h = el.clientHeight;
       if (w < 100 || h < 100) return;
@@ -821,15 +821,27 @@ export function EbookReaderPane({
         lastH = nextH;
         try {
           epubRenditionRef.current?.resize?.(nextW, nextH);
+          const cfi =
+            epubRenditionRef.current?.location?.start?.cfi ||
+            currentEpubCfiRef.current ||
+            undefined;
+          if (cfi) {
+            void epubRenditionRef.current?.display?.(cfi);
+          }
           requestAnimationFrame(() => recomputeEpubNoteBadgesRef.current());
         } catch {
           // ignore if rendition is mid-destroy
         }
-      }, 100);
-    });
+      }, 140);
+    };
+    const observer = new ResizeObserver(scheduleEpubResize);
     observer.observe(el);
+    window.addEventListener("orientationchange", scheduleEpubResize);
+    window.visualViewport?.addEventListener("resize", scheduleEpubResize);
     return () => {
       observer.disconnect();
+      window.removeEventListener("orientationchange", scheduleEpubResize);
+      window.visualViewport?.removeEventListener("resize", scheduleEpubResize);
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
     };
   }, [book.ebookFormat]);
@@ -848,7 +860,13 @@ export function EbookReaderPane({
     updateWidth();
     const observer = new ResizeObserver(() => updateWidth());
     observer.observe(el);
-    return () => observer.disconnect();
+    window.addEventListener("orientationchange", updateWidth);
+    window.visualViewport?.addEventListener("resize", updateWidth);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("orientationchange", updateWidth);
+      window.visualViewport?.removeEventListener("resize", updateWidth);
+    };
   }, [book.ebookFormat, splitView, focusMode]);
 
   // Load attached EPUB or PDF binary (from IndexedDB cache or authenticated server route)

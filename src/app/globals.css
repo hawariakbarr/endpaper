@@ -25,7 +25,7 @@
   --sans: "Inter Tight", system-ui, -apple-system, sans-serif;
   --serif: "Newsreader", Georgia, serif;
   --mono: "JetBrains Mono", ui-monospace, monospace;
-  --H: min(46vh, 30vw);
+  --H: min(46dvh, 30vw);
 }
 
 [data-theme="night"] {
@@ -956,6 +956,16 @@ g.endpaper-ul-noted[data-color="rose"] line {
 
   .tabs-nav {
     top: calc(max(10px, env(safe-area-inset-top, 0px)) + 58px);
+  }
+}
+
+@media (max-height: 540px) {
+  .wrap-up-story-card {
+    aspect-ratio: auto !important;
+    max-width: 560px !important;
+    max-height: calc(100dvh - 7.5rem) !important;
+    overflow-y: auto !important;
+    padding: 12px 16px !important;
   }
 }
 

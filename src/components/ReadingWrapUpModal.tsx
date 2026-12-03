@@ -1305,7 +1305,7 @@ export function ReadingWrapUpModal({
                     onTouchStart={handleTouchStart}
                     onTouchEnd={handleTouchEnd}
                     style={cardSurfaceStyle}
-                    className="relative flex aspect-[9/16] w-full max-w-[390px] min-w-0 flex-col justify-between overflow-hidden rounded-[22px] border p-4 select-none sm:p-5"
+                    className="wrap-up-story-card relative flex aspect-[9/16] w-full max-w-[390px] min-w-0 flex-col justify-between overflow-hidden rounded-[22px] border p-4 select-none sm:p-5"
                   >
                     {isWrappedCard ? (
                       <WrappedCardDecorations

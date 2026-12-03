@@ -177,9 +177,21 @@ export function Bookshelf3D({
       }
     };
     updateIndicator(false);
-    const onResize = () => updateIndicator(true);
+    let settleTimer: number | null = null;
+    const onResize = () => {
+      updateIndicator(true);
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(() => updateIndicator(true), 200);
+    };
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    window.addEventListener("orientationchange", onResize);
+    window.visualViewport?.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("orientationchange", onResize);
+      window.visualViewport?.removeEventListener("resize", onResize);
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+    };
   }, [activeTab, tabCounts]);
 
   // Keep latest callbacks in refs for the rAF & DOM event loop
@@ -217,7 +229,25 @@ export function Bookshelf3D({
     };
 
     measure();
-    window.addEventListener("resize", measure);
+    let orientTimer: number | null = null;
+    const scheduleMeasure = () => {
+      measure();
+      requestAnimationFrame(measure);
+      if (orientTimer !== null) window.clearTimeout(orientTimer);
+      orientTimer = window.setTimeout(() => {
+        orientTimer = null;
+        measure();
+      }, 200);
+    };
+    window.addEventListener("resize", scheduleMeasure);
+    window.addEventListener("orientationchange", scheduleMeasure);
+    window.visualViewport?.addEventListener("resize", scheduleMeasure);
+    const resizeObs =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => measure())
+        : null;
+    resizeObs?.observe(probeEl);
+    resizeObs?.observe(shelfEl);
 
     const onPointerMoveWindow = (e: PointerEvent) => {
       const st = animState.current;
@@ -454,7 +484,11 @@ export function Bookshelf3D({
 
     return () => {
       cancelAnimationFrame(rafId);
-      window.removeEventListener("resize", measure);
+      window.removeEventListener("resize", scheduleMeasure);
+      window.removeEventListener("orientationchange", scheduleMeasure);
+      window.visualViewport?.removeEventListener("resize", scheduleMeasure);
+      resizeObs?.disconnect();
+      if (orientTimer !== null) window.clearTimeout(orientTimer);
       shelfEl.removeEventListener("pointerdown", onPointerDownShelf);
       window.removeEventListener("pointermove", onPointerMoveWindow);
       window.removeEventListener("pointerup", endDrag);
