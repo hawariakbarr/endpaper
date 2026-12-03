@@ -15,7 +15,8 @@ import {
   checkAuthRateLimit,
   checkAuthRateLimits,
   extractClientIp,
-  recordAuthFailures
+  recordAuthFailures,
+  tooManyRequestsResponse
 } from "@/lib/auth-rate-limit";
 import { resolveAppOrigin, sendVerificationEmail } from "@/lib/email";
 import { openLibraryDb } from "@/lib/sqlite-store";
@@ -42,19 +43,6 @@ const registerSchema = z.object({
     .max(256, "Password must be 256 characters or fewer.")
 });
 
-function tooManyRequestsResponse(retryAfterSeconds: number) {
-  const mins = Math.max(1, Math.ceil(retryAfterSeconds / 60));
-  return NextResponse.json(
-    {
-      error: `Too many requests. Try again in ${mins} minute${mins === 1 ? "" : "s"}.`
-    },
-    {
-      status: 429,
-      headers: { "Retry-After": String(retryAfterSeconds) }
-    }
-  );
-}
-
 export async function POST(request: Request) {
   const clientIp = extractClientIp(request);
   const earlyLimit = checkAuthRateLimit(clientIp);
@@ -74,6 +62,7 @@ export async function POST(request: Request) {
 
   const parsed = registerSchema.safeParse(body);
   if (!parsed.success) {
+    recordAuthFailures([clientIp]);
     const firstIssue = parsed.error.issues[0];
     return NextResponse.json(
       { error: firstIssue?.message || "Invalid registration details." },
@@ -85,6 +74,7 @@ export async function POST(request: Request) {
   const rawUsername = parsed.data.username?.trim() || "";
   const username = rawUsername ? normalizeUsername(rawUsername) : null;
   if (username && (username.length < 3 || !/^[a-z0-9_.-]+$/.test(username))) {
+    recordAuthFailures([clientIp]);
     return NextResponse.json(
       {
         error:
@@ -108,6 +98,7 @@ export async function POST(request: Request) {
   const db = openLibraryDb();
   try {
     if (findUserByEmail(db, email)) {
+      recordAuthFailures(rateKeys);
       return NextResponse.json(
         { error: "An account with this email already exists." },
         { status: 409 }
@@ -115,6 +106,7 @@ export async function POST(request: Request) {
     }
 
     if (username && findUserByUsername(db, username)) {
+      recordAuthFailures(rateKeys);
       return NextResponse.json(
         { error: "This username is already taken." },
         { status: 409 }

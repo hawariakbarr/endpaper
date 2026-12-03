@@ -1,3 +1,5 @@
+import { NextResponse } from "next/server";
+
 export interface AuthRateLimitResult {
   allowed: boolean;
   remaining: number;
@@ -236,4 +238,20 @@ export function clearAuthFailuresForKeys(keys: string[]): void {
   for (const key of keys) {
     if (key) clearAuthFailures(key);
   }
+}
+
+export function tooManyRequestsResponse(
+  retryAfterSeconds: number,
+  messagePrefix = "Too many requests"
+) {
+  const mins = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+  return NextResponse.json(
+    {
+      error: `${messagePrefix}. Try again in ${mins} minute${mins === 1 ? "" : "s"}.`
+    },
+    {
+      status: 429,
+      headers: { "Retry-After": String(retryAfterSeconds) }
+    }
+  );
 }

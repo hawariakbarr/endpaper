@@ -57,7 +57,8 @@ export async function POST(request: Request) {
           isbn: match.isbn,
           categories: match.categories.length ? match.categories : book.categories
           },
-          auth.user.id
+          auth.user.id,
+          { allowCachedCover: Boolean(cachedCover?.startsWith("/api/covers/")) }
         );
       })
     );

@@ -49,6 +49,19 @@ export function toAuthenticatedUser(
   };
 }
 
+export function isHttpsOriginOrRequest(request: Request, origin?: string): boolean {
+  if (origin?.startsWith("https://")) return true;
+  if (request.headers.get("x-forwarded-proto") === "https") return true;
+  return request.url.startsWith("https://");
+}
+
+export function readCookieFromRequest(
+  request: Request,
+  name: string
+): string | undefined {
+  return parseCookieHeader(request.headers.get("cookie"), name);
+}
+
 function parseCookieHeader(
   cookieHeader: string | null,
   name: string

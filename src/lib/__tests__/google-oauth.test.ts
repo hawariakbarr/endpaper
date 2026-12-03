@@ -405,7 +405,7 @@ describe("Google OAuth 2.0 + PKCE and account linking", () => {
       const user = createUser(db, {
         email: "victim@example.com",
         username: "attacker_chosen",
-        displayName: null,
+        displayName: "Attacker Name",
         passwordHash: hashPassword("attacker-password-123"),
         emailVerifiedAt: null
       });
@@ -468,6 +468,8 @@ describe("Google OAuth 2.0 + PKCE and account linking", () => {
     try {
       const user = findUserByEmail(dbAfter, "victim@example.com");
       expect(user!.id).toBe(pendingUserId);
+      expect(user!.username).toBeNull();
+      expect(user!.displayName).toBe("Real Victim");
       expect(user!.passwordHash).toBeNull();
       expect(user!.emailVerifiedAt).toBeTruthy();
 

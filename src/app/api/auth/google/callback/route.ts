@@ -226,11 +226,12 @@ export async function GET(request: Request) {
           resolvedUserId = existingByEmail.id;
         } else {
           // Pre-hijacking protection: claim unverified pending password signup
-          // by clearing its password hash and pending verification/reset tokens.
+          // by clearing its password hash, attacker-chosen profile fields, and pending tokens.
           const updated = updateUser(db, existingByEmail.id, {
             passwordHash: null,
             emailVerifiedAt: now,
-            displayName: existingByEmail.displayName || displayName
+            username: null,
+            displayName
           });
           deleteEmailVerificationTokensForUser(db, existingByEmail.id);
           deletePasswordResetTokensForUser(db, existingByEmail.id);

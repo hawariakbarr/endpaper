@@ -141,12 +141,9 @@ describe("API ownership & cross-user isolation", () => {
   });
 
   it("enforces strict cross-user 404/isolation across books, collections, journal, annotations, ebooks, covers, export, and restore", async () => {
-    // Prepare local cover file on disk
-    const coversDir = path.join(tempDir, ".data", "covers");
-    fs.mkdirSync(coversDir, { recursive: true });
-    fs.writeFileSync(path.join(coversDir, "alex-cover.png"), Buffer.from([137, 80, 78, 71]));
-
-    // User A creates a Book with local cover
+    // User A creates a Book with a data-URI cover cached to /api/covers/...
+    const tinyPngDataUrl =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     const createBookRes = await booksPost(
       new Request("http://localhost:3000/api/books", {
         method: "POST",
@@ -154,12 +151,14 @@ describe("API ownership & cross-user isolation", () => {
         body: JSON.stringify({
           title: "Alex Private Book",
           authors: ["Author A"],
-          coverUrl: "/api/covers/alex-cover.png"
+          coverUrl: tinyPngDataUrl
         })
       })
     );
     expect(createBookRes.status).toBe(201);
     const bookA = (await createBookRes.json()).book;
+    expect(bookA.coverUrl).toMatch(/^\/api\/covers\/[^/]+\.png$/);
+    const coverAFilename = bookA.coverUrl.slice("/api/covers/".length);
 
     // User A creates a Collection
     const createColRes = await collectionsPost(
@@ -227,10 +226,10 @@ describe("API ownership & cross-user isolation", () => {
 
     // User A can fetch their own cover with private Cache-Control
     const coverARes = await coverGet(
-      new Request("http://localhost:3000/api/covers/alex-cover.png", {
+      new Request(`http://localhost:3000${bookA.coverUrl}`, {
         headers: { cookie: cookieA }
       }),
-      { params: Promise.resolve({ filename: "alex-cover.png" }) }
+      { params: Promise.resolve({ filename: coverAFilename }) }
     );
     expect(coverARes.status).toBe(200);
     expect(coverARes.headers.get("Cache-Control")).toBe("private, max-age=3600");
@@ -393,10 +392,10 @@ describe("API ownership & cross-user isolation", () => {
     expect(
       (
         await coverGet(
-          new Request("http://localhost:3000/api/covers/alex-cover.png", {
+          new Request(`http://localhost:3000${bookA.coverUrl}`, {
             headers: { cookie: cookieB }
           }),
-          { params: Promise.resolve({ filename: "alex-cover.png" }) }
+          { params: Promise.resolve({ filename: coverAFilename }) }
         )
       ).status
     ).toBe(404);
@@ -423,5 +422,170 @@ describe("API ownership & cross-user isolation", () => {
     );
     const libA = await libARes.json();
     expect(libA.books.some((b: { id: string }) => b.id === bookA.id)).toBe(true);
+  });
+
+  it("prevents User B from reading or deleting User A's local cover via coverUrl injection", async () => {
+    const tinyPngDataUrl =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const createARes = await booksPost(
+      new Request("http://localhost:3000/api/books", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: cookieA },
+        body: JSON.stringify({
+          title: "Alex Cover Book",
+          authors: ["Author A"],
+          coverUrl: tinyPngDataUrl
+        })
+      })
+    );
+    expect(createARes.status).toBe(201);
+    const bookA = (await createARes.json()).book;
+    expect(bookA.coverUrl).toMatch(/^\/api\/covers\/[^/]+\.png$/);
+    const filename = bookA.coverUrl.slice("/api/covers/".length);
+    const coverPath = path.join(tempDir, ".data", "covers", filename);
+    expect(fs.existsSync(coverPath)).toBe(true);
+
+    // 1. User B attempts injection via POST /api/books
+    const postInjectRes = await booksPost(
+      new Request("http://localhost:3000/api/books", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: cookieB },
+        body: JSON.stringify({
+          title: "Blair Injected Create",
+          authors: ["Author B"],
+          coverUrl: bookA.coverUrl
+        })
+      })
+    );
+    if (postInjectRes.status === 201) {
+      const injectedBook = (await postInjectRes.json()).book;
+      expect(injectedBook.coverUrl).toBeUndefined();
+      // Even if User B deletes that book, User A's cover file stays on disk
+      await bookDelete(
+        new Request(`http://localhost:3000/api/books/${injectedBook.id}`, {
+          method: "DELETE",
+          headers: { cookie: cookieB }
+        }),
+        { params: Promise.resolve({ id: injectedBook.id }) }
+      );
+    } else {
+      expect(postInjectRes.status).toBe(400);
+    }
+    expect(
+      (
+        await coverGet(
+          new Request(`http://localhost:3000${bookA.coverUrl}`, {
+            headers: { cookie: cookieB }
+          }),
+          { params: Promise.resolve({ filename }) }
+        )
+      ).status
+    ).toBe(404);
+    expect(fs.existsSync(coverPath)).toBe(true);
+
+    // 2. User B attempts injection via PATCH /api/books/[id]
+    const createBRes = await booksPost(
+      new Request("http://localhost:3000/api/books", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: cookieB },
+        body: JSON.stringify({
+          title: "Blair Clean Book",
+          authors: ["Author B"]
+        })
+      })
+    );
+    expect(createBRes.status).toBe(201);
+    const bookB = (await createBRes.json()).book;
+
+    const patchInjectRes = await bookPatch(
+      new Request(`http://localhost:3000/api/books/${bookB.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", cookie: cookieB },
+        body: JSON.stringify({ coverUrl: bookA.coverUrl })
+      }),
+      { params: Promise.resolve({ id: bookB.id }) }
+    );
+    if (patchInjectRes.status === 200) {
+      const patchedBook = (await patchInjectRes.json()).book;
+      expect(patchedBook.coverUrl).toBeUndefined();
+    } else {
+      expect(patchInjectRes.status).toBe(400);
+    }
+    expect(
+      (
+        await coverGet(
+          new Request(`http://localhost:3000${bookA.coverUrl}`, {
+            headers: { cookie: cookieB }
+          }),
+          { params: Promise.resolve({ filename }) }
+        )
+      ).status
+    ).toBe(404);
+
+    await bookDelete(
+      new Request(`http://localhost:3000/api/books/${bookB.id}`, {
+        method: "DELETE",
+        headers: { cookie: cookieB }
+      }),
+      { params: Promise.resolve({ id: bookB.id }) }
+    );
+    expect(fs.existsSync(coverPath)).toBe(true);
+
+    // 3. User B attempts injection via POST /api/library/restore
+    const restoreInjectRes = await restorePost(
+      new Request("http://localhost:3000/api/library/restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: cookieB },
+        body: JSON.stringify({
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          books: [
+            {
+              id: "restored-inject-book",
+              title: "Restored Inject",
+              authors: ["Author B"],
+              coverUrl: bookA.coverUrl
+            }
+          ],
+          collections: [],
+          journalPages: [],
+          readingSessions: []
+        })
+      })
+    );
+    expect(restoreInjectRes.status).toBe(200);
+    expect(
+      (
+        await coverGet(
+          new Request(`http://localhost:3000${bookA.coverUrl}`, {
+            headers: { cookie: cookieB }
+          }),
+          { params: Promise.resolve({ filename }) }
+        )
+      ).status
+    ).toBe(404);
+
+    const libBRes = await libraryGet(
+      new Request("http://localhost:3000/api/library", { headers: { cookie: cookieB } })
+    );
+    const libB = await libBRes.json();
+    const restoredBook = libB.books.find(
+      (b: { title: string }) => b.title === "Restored Inject"
+    );
+    expect(restoredBook).toBeDefined();
+    expect(restoredBook.coverUrl).toBeUndefined();
+    expect(fs.existsSync(coverPath)).toBe(true);
+
+    // User A can still fetch their own cover
+    expect(
+      (
+        await coverGet(
+          new Request(`http://localhost:3000${bookA.coverUrl}`, {
+            headers: { cookie: cookieA }
+          }),
+          { params: Promise.resolve({ filename }) }
+        )
+      ).status
+    ).toBe(200);
   });
 });

@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createUserSession, toAuthenticatedUser } from "@/lib/auth";
+import {
+  createUserSession,
+  isHttpsOriginOrRequest,
+  toAuthenticatedUser
+} from "@/lib/auth";
 import {
   consumeEmailVerificationToken,
   findUserById,
@@ -13,11 +17,6 @@ import { provisionUserLibrary } from "@/lib/storage";
 const verifyPostSchema = z.object({
   token: z.string().trim().min(1)
 });
-
-function isHttpsRequest(request: Request): boolean {
-  const forwardedProto = request.headers.get("x-forwarded-proto");
-  return forwardedProto === "https" || request.url.startsWith("https://");
-}
 
 async function verifyTokenAndCreateSession(rawToken: string, request: Request) {
   let userId = "";
@@ -57,7 +56,7 @@ async function verifyTokenAndCreateSession(rawToken: string, request: Request) {
     }
 
     const session = createUserSession(sessionDb, userId, {
-      isHttps: isHttpsRequest(request),
+      isHttps: isHttpsOriginOrRequest(request),
       userAgent: request.headers.get("user-agent")
     });
 
