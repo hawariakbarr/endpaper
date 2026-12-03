@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import nodemailer from "nodemailer";
 
 export interface OutboundEmailMessage {
@@ -128,6 +130,17 @@ export async function sendEmail(message: OutboundEmailMessage): Promise<void> {
       html: message.html,
       text: message.text
     });
+    return;
+  }
+
+  const captureFile = process.env.EMAIL_CAPTURE_FILE?.trim();
+  if (captureFile) {
+    fs.mkdirSync(path.dirname(captureFile), { recursive: true });
+    fs.appendFileSync(
+      captureFile,
+      `${JSON.stringify({ ...message, capturedAt: new Date().toISOString() })}\n`,
+      "utf8"
+    );
     return;
   }
 
