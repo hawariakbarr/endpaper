@@ -91,10 +91,26 @@ export function AccountModal({ open, onClose, user }: AccountModalProps) {
             <dt className="lbl text-[var(--muted)]">Email</dt>
             <dd className="truncate text-xs text-[var(--ink)]">{user.email}</dd>
           </div>
-          <div className="flex items-baseline justify-between gap-4 pb-1">
+          <div className="flex items-baseline justify-between gap-4 border-b border-[var(--hairline)] pb-2.5">
             <dt className="lbl text-[var(--muted)]">Sign-In Method</dt>
             <dd className="mono rounded-full bg-[var(--surface)] px-2.5 py-0.5 text-[11px] text-[var(--ink)]">
-              {user.googleConnected ? "Google + Password" : "Password"}
+              {user.googleConnected
+                ? user.hasPassword
+                  ? "Google + Password"
+                  : "Google"
+                : "Password"}
+            </dd>
+          </div>
+          <div className="flex items-baseline justify-between gap-4 pb-1">
+            <dt className="lbl text-[var(--muted)]">Google Sign-In</dt>
+            <dd
+              className={
+                user.googleConnected
+                  ? "mono rounded-full bg-[var(--cobalt)]/10 px-2.5 py-0.5 text-[11px] text-[var(--cobalt)]"
+                  : "mono rounded-full bg-[var(--surface)] px-2.5 py-0.5 text-[11px] text-[var(--muted)]"
+              }
+            >
+              {user.googleConnected ? "Connected" : "Not connected"}
             </dd>
           </div>
         </dl>
