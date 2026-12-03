@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isAuthenticated } from "@/lib/auth";
+import { requireSessionUser } from "@/lib/auth";
 import { importCsvBooks } from "@/lib/storage";
 
 const csvImportSchema = z.object({
@@ -26,9 +26,8 @@ const csvImportSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   try {
     const raw = await request.json();
     const parsed = csvImportSchema.safeParse(raw);
@@ -39,7 +38,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const result = await importCsvBooks(parsed.data.books);
+    const result = await importCsvBooks(parsed.data.books, auth.user.id);
     return NextResponse.json({
       importedCount: result.importedBooks.length,
       skippedCount: result.skippedCount,

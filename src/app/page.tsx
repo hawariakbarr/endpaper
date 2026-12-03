@@ -1,16 +1,16 @@
-import { isAuthenticated, isPasscodeCustomConfigured } from "@/lib/auth";
+import { getSessionUser, isGoogleOAuthConfigured } from "@/lib/auth";
 import { getLibrarySnapshot } from "@/lib/storage";
+import { AuthGate } from "@/components/AuthGate";
 import { LibraryApp } from "@/components/LibraryApp";
-import { PasscodeGate } from "@/components/PasscodeGate";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const authed = await isAuthenticated();
-  if (!authed) {
-    return <PasscodeGate showDevHint={!isPasscodeCustomConfigured()} />;
+  const user = await getSessionUser();
+  if (!user) {
+    return <AuthGate googleEnabled={isGoogleOAuthConfigured()} />;
   }
 
-  const snapshot = await getLibrarySnapshot();
-  return <LibraryApp initialSnapshot={snapshot} />;
+  const snapshot = await getLibrarySnapshot(user.id);
+  return <LibraryApp initialSnapshot={snapshot} currentUser={user} />;
 }

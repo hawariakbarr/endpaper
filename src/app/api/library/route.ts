@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isAuthenticated } from "@/lib/auth";
+import { requireSessionUser } from "@/lib/auth";
 import { getLibrarySnapshot, updateSettings } from "@/lib/storage";
 
 const settingsSchema = z.object({
@@ -17,18 +17,16 @@ const settingsSchema = z.object({
     .optional()
 });
 
-export async function GET() {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  const snapshot = await getLibrarySnapshot();
+export async function GET(request?: Request) {
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
+  const snapshot = await getLibrarySnapshot(auth.user.id);
   return NextResponse.json(snapshot);
 }
 
 export async function PATCH(request: Request) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   try {
     const body = await request.json();
     const parsed = settingsSchema.safeParse(body);
@@ -38,12 +36,15 @@ export async function PATCH(request: Request) {
         { status: 400 }
       );
     }
-    const settings = await updateSettings({
-      ...parsed.data,
-      ...(parsed.data.opdsUrl !== undefined
-        ? { opdsUrl: parsed.data.opdsUrl.trim() || undefined }
-        : {})
-    });
+    const settings = await updateSettings(
+      {
+        ...parsed.data,
+        ...(parsed.data.opdsUrl !== undefined
+          ? { opdsUrl: parsed.data.opdsUrl.trim() || undefined }
+          : {})
+      },
+      auth.user.id
+    );
     return NextResponse.json({ settings });
   } catch (err) {
     return NextResponse.json(

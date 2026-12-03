@@ -1,79 +1,184 @@
 import crypto from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
 import { cookies } from "next/headers";
+import { NextResponse } from "next/server";
+import {
+  createAuthSession,
+  deleteAllAuthSessionsForUser,
+  deleteAuthSessionByToken,
+  findAuthSessionByToken,
+  findUserById,
+  hasOAuthProvider,
+  touchAuthSession,
+  type UserRecord
+} from "@/lib/auth-db";
+import { openLibraryDb } from "@/lib/sqlite-store";
 
 export const SESSION_COOKIE_NAME = "ex_libris_mila_session";
-const SESSION_TTL_SECONDS = 60 * 60 * 24 * 180; // 180 days persistent on Mila's devices
+export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
 
-function getSessionSecret(): string {
-  return (
-    process.env.AUTH_SESSION_SECRET ||
-    process.env.MILA_PASSCODE ||
-    "ex-libris-mila-local-dev-secret-2026"
+export interface AuthenticatedUser {
+  id: string;
+  email: string;
+  username: string | null;
+  displayName: string | null;
+  isOwner: boolean;
+  hasPassword: boolean;
+  googleConnected: boolean;
+}
+
+export function isGoogleOAuthConfigured(): boolean {
+  return Boolean(
+    process.env.GOOGLE_CLIENT_ID?.trim() &&
+      process.env.GOOGLE_CLIENT_SECRET?.trim()
   );
 }
 
-export function getConfiguredPasscode(): string {
-  return (process.env.MILA_PASSCODE || "mila").trim();
+export function toAuthenticatedUser(
+  db: DatabaseSync,
+  user: UserRecord
+): AuthenticatedUser {
+  return {
+    id: user.id,
+    email: user.email,
+    username: user.username,
+    displayName: user.displayName,
+    isOwner: user.isOwner,
+    hasPassword: Boolean(user.passwordHash),
+    googleConnected: hasOAuthProvider(db, user.id, "google")
+  };
 }
 
-export function isPasscodeCustomConfigured(): boolean {
-  return Boolean(process.env.MILA_PASSCODE && process.env.MILA_PASSCODE.trim().length > 0);
+function parseCookieHeader(
+  cookieHeader: string | null,
+  name: string
+): string | undefined {
+  if (!cookieHeader) return undefined;
+  const parts = cookieHeader.split(";");
+  for (const part of parts) {
+    const eqIdx = part.indexOf("=");
+    if (eqIdx === -1) continue;
+    const key = part.slice(0, eqIdx).trim();
+    if (key === name) {
+      const rawVal = part.slice(eqIdx + 1).trim();
+      try {
+        return decodeURIComponent(rawVal);
+      } catch {
+        return rawVal;
+      }
+    }
+  }
+  return undefined;
 }
 
-export function createSessionToken(): string {
-  const issuedAt = Date.now().toString();
-  const payload = `mila:${issuedAt}`;
-  const sig = crypto
-    .createHmac("sha256", getSessionSecret())
-    .update(payload)
-    .digest("hex");
-  return `${payload}:${sig}`;
+async function extractSessionToken(request?: Request): Promise<string | undefined> {
+  if (request) {
+    return parseCookieHeader(request.headers.get("cookie"), SESSION_COOKIE_NAME);
+  }
+  try {
+    const cookieStore = await cookies();
+    return cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  } catch {
+    return undefined;
+  }
 }
 
-export function verifySessionToken(token: string | undefined): boolean {
-  if (!token) return false;
-  const parts = token.split(":");
-  if (parts.length !== 3) return false;
-  const [user, issuedAt, providedSig] = parts;
-  if (user !== "mila") return false;
-  const issuedMs = Number(issuedAt);
-  if (!Number.isFinite(issuedMs)) return false;
-  if (Date.now() - issuedMs > SESSION_TTL_SECONDS * 1000) return false;
+export async function getSessionUser(
+  request?: Request
+): Promise<AuthenticatedUser | null> {
+  const rawToken = await extractSessionToken(request);
+  if (!rawToken) return null;
 
-  const expectedSig = crypto
-    .createHmac("sha256", getSessionSecret())
-    .update(`${user}:${issuedAt}`)
-    .digest("hex");
+  const db = openLibraryDb();
+  try {
+    const session = findAuthSessionByToken(db, rawToken);
+    if (!session) return null;
 
-  const a = Buffer.from(providedSig, "utf8");
-  const b = Buffer.from(expectedSig, "utf8");
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
+    const user = findUserById(db, session.userId);
+    if (!user || !user.emailVerifiedAt) return null;
+
+    touchAuthSession(db, session.id);
+    return toAuthenticatedUser(db, user);
+  } finally {
+    db.close();
+  }
 }
 
-export function verifyPasscodeInput(input: string): boolean {
-  const expected = getConfiguredPasscode();
-  const normalized = input.trim();
-  const a = Buffer.from(normalized.toLowerCase(), "utf8");
-  const b = Buffer.from(expected.toLowerCase(), "utf8");
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
+export async function requireSessionUser(
+  request?: Request
+): Promise<
+  | { user: AuthenticatedUser; response?: never }
+  | { user?: never; response: NextResponse }
+> {
+  const user = await getSessionUser(request);
+  if (!user) {
+    return {
+      response: NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    };
+  }
+  return { user };
 }
 
-export async function isAuthenticated(): Promise<boolean> {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  return verifySessionToken(token);
+export function createUserSession(
+  db: DatabaseSync,
+  userId: string,
+  options?: { isHttps?: boolean; userAgent?: string | null }
+) {
+  const rawToken = crypto.randomBytes(32).toString("hex");
+  const expiresAt = new Date(
+    Date.now() + SESSION_TTL_SECONDS * 1000
+  ).toISOString();
+
+  createAuthSession(db, {
+    userId,
+    rawToken,
+    expiresAt,
+    userAgent: options?.userAgent ?? null
+  });
+
+  return {
+    rawToken,
+    expiresAt,
+    cookieOptions: {
+      name: SESSION_COOKIE_NAME,
+      value: rawToken,
+      httpOnly: true,
+      sameSite: "lax" as const,
+      secure: Boolean(options?.isHttps),
+      path: "/",
+      maxAge: SESSION_TTL_SECONDS
+    }
+  };
 }
 
-export function getSessionCookieOptions(isHttps = false) {
+export async function revokeCurrentSession(request?: Request): Promise<boolean> {
+  const rawToken = await extractSessionToken(request);
+  if (!rawToken) return false;
+
+  const db = openLibraryDb();
+  try {
+    return deleteAuthSessionByToken(db, rawToken);
+  } finally {
+    db.close();
+  }
+}
+
+export function revokeAllUserSessions(userId: string): number {
+  const db = openLibraryDb();
+  try {
+    return deleteAllAuthSessionsForUser(db, userId);
+  } finally {
+    db.close();
+  }
+}
+
+export function clearSessionCookieOptions() {
   return {
     name: SESSION_COOKIE_NAME,
-    value: createSessionToken(),
+    value: "",
     httpOnly: true,
     sameSite: "lax" as const,
-    secure: isHttps,
     path: "/",
-    maxAge: SESSION_TTL_SECONDS
+    maxAge: 0
   };
 }

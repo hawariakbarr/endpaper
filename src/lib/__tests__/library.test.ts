@@ -673,10 +673,15 @@ describe("Passcode Auth Brute-Force Rate Limiter", () => {
     const badJsonRes = await authPost(mkReq("{broken", "203.0.113.99"));
     expect(badJsonRes.status).toBe(400);
 
-    // 8 parallel wrong passcodes from one IP: exactly 5 get 401 and 3 get 429 (no TOCTOU bypass)
+    // 8 parallel wrong passwords from one IP: exactly 5 get 401 and 3 get 429 (no TOCTOU bypass)
     const parallel = await Promise.all(
       Array.from({ length: 8 }, () =>
-        authPost(mkReq(JSON.stringify({ passcode: "wrong-guess" }), "203.0.113.99"))
+        authPost(
+          mkReq(
+            JSON.stringify({ identifier: "mila", password: "wrong-guess" }),
+            "203.0.113.99"
+          )
+        )
       )
     );
     const statuses = parallel.map((r) => r.status).sort((a, b) => a - b);

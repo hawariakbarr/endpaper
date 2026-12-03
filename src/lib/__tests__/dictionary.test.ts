@@ -1,4 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/auth", () => ({
+  requireSessionUser: vi.fn(async () => ({
+    user: {
+      id: "user-owner-mila",
+      email: "mila@endpaper.local",
+      username: "mila",
+      displayName: "Mila",
+      isOwner: true,
+      hasPassword: true,
+      googleConnected: false
+    }
+  }))
+}));
+
 import {
   classifyDictionaryMode,
   clearDictionaryCache,

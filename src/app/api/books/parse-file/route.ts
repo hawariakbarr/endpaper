@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isAuthenticated } from "@/lib/auth";
+import { requireSessionUser } from "@/lib/auth";
 import { identifyBookFromCoverImage, isAiConfigured } from "@/lib/ai";
 import { searchGoogleBooks, searchOpenLibrary } from "@/lib/book-lookup";
 import {
@@ -12,9 +12,8 @@ import { MAX_EBOOK_BYTES, MAX_EBOOK_MB } from "@/lib/ebook-storage";
 import type { BookSearchCandidate } from "@/types/library";
 
 export async function POST(request: Request) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
 
   try {
     const formData = await request.formData();

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isAuthenticated } from "@/lib/auth";
+import { requireSessionUser } from "@/lib/auth";
 import { upsertReaderAnnotation } from "@/lib/storage";
 
 const annotationNoteSchema = z.object({
@@ -44,9 +44,8 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   const { id } = await context.params;
   try {
     const raw = await request.json();
@@ -59,20 +58,23 @@ export async function POST(
     }
     const { notes: rawNotes, ...rest } = parsed.data;
     const now = new Date().toISOString();
-    const annotation = await upsertReaderAnnotation({
-      bookId: id,
-      ...rest,
-      ...(rawNotes
-        ? {
-            notes: rawNotes.map((n, i) => ({
-              id: n.id || `note-${Date.now().toString(36)}-${i}`,
-              text: n.text,
-              createdAt: n.createdAt || now,
-              updatedAt: n.updatedAt || n.createdAt || now
-            }))
-          }
-        : {})
-    });
+    const annotation = await upsertReaderAnnotation(
+      {
+        bookId: id,
+        ...rest,
+        ...(rawNotes
+          ? {
+              notes: rawNotes.map((n, i) => ({
+                id: n.id || `note-${Date.now().toString(36)}-${i}`,
+                text: n.text,
+                createdAt: n.createdAt || now,
+                updatedAt: n.updatedAt || n.createdAt || now
+              }))
+            }
+          : {})
+      },
+      auth.user.id
+    );
     if (!annotation) {
       return NextResponse.json({ error: "Book not found" }, { status: 404 });
     }

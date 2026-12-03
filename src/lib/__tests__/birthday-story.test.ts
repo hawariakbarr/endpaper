@@ -161,7 +161,17 @@ describe("Birthday Edition idempotent backfill and PATCH API", () => {
     });
 
     vi.doMock("@/lib/auth", () => ({
-      isAuthenticated: vi.fn().mockResolvedValue(true)
+      requireSessionUser: vi.fn().mockResolvedValue({
+        user: {
+          id: "user-owner-mila",
+          email: "mila@endpaper.local",
+          username: "mila",
+          displayName: "Mila",
+          isOwner: true,
+          hasPassword: true,
+          googleConnected: false
+        }
+      })
     }));
     vi.doMock("@/lib/storage", () => ({
       getLibrarySnapshot: vi.fn().mockResolvedValue({ books: [mockBook] }),

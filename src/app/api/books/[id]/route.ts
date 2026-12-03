@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isAuthenticated } from "@/lib/auth";
+import { requireSessionUser } from "@/lib/auth";
 import { cacheCoverAsset } from "@/lib/book-lookup";
 import { BOOK_GENRES } from "@/lib/categorization";
 import { normalizeToIsoLanguage } from "@/lib/language";
@@ -63,9 +63,8 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   const { id } = await context.params;
   try {
     const raw = await request.json();
@@ -91,7 +90,7 @@ export async function PATCH(
       ebookBookmark,
       ...rest
     } = parsed.data;
-    const snapshot = await getLibrarySnapshot();
+    const snapshot = await getLibrarySnapshot(auth.user.id);
     const before = snapshot.books.find((b) => b.id === id);
     if (!before) {
       return NextResponse.json({ error: "Book not found." }, { status: 404 });
@@ -139,7 +138,7 @@ export async function PATCH(
         : {})
     };
 
-    const updated = await updateBook(id, patch);
+    const updated = await updateBook(id, patch, auth.user.id);
     if (!updated) {
       return NextResponse.json({ error: "Book not found." }, { status: 404 });
     }
@@ -152,11 +151,14 @@ export async function PATCH(
       updated.percentComplete - before.percentComplete
     );
     if (logSession && (pagesDelta > 0 || percentDelta > 0)) {
-      session = await recordReadingSession({
-        bookId: id,
-        pagesDelta,
-        percentDelta
-      });
+      session = await recordReadingSession(
+        {
+          bookId: id,
+          pagesDelta,
+          percentDelta
+        },
+        auth.user.id
+      );
     }
 
     return NextResponse.json({ book: updated, session });
@@ -169,18 +171,28 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   const { id } = await context.params;
-  const removed = await deleteBook(id);
-  if (!removed) {
+  const snapshot = await getLibrarySnapshot(auth.user.id);
+  const existing = snapshot.books.find((b) => b.id === id);
+  if (!existing) {
+    return NextResponse.json({ error: "Book not found." }, { status: 404 });
+  }
+  if (existing.isPersonalJournal) {
     return NextResponse.json(
       { error: "Cannot delete this item." },
       { status: 400 }
+    );
+  }
+  const removed = await deleteBook(id, auth.user.id);
+  if (!removed) {
+    return NextResponse.json(
+      { error: "Book not found." },
+      { status: 404 }
     );
   }
   return NextResponse.json({ deleted: true });

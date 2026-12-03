@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
-import { isAuthenticated } from "@/lib/auth";
+import { requireSessionUser } from "@/lib/auth";
 import { getLibrarySnapshot } from "@/lib/storage";
 import type { LibraryBackupPayload } from "@/types/library";
 
-export async function GET() {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+export async function GET(request?: Request) {
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
 
-  const snapshot = await getLibrarySnapshot();
+  const snapshot = await getLibrarySnapshot(auth.user.id);
   const payload: LibraryBackupPayload = {
     version: 2,
     exportedAt: new Date().toISOString(),

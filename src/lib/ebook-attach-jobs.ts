@@ -111,6 +111,7 @@ export function mapAttachError(err: unknown): { message: string; status: number 
 
 export interface StartRemoteAttachJobParams {
   bookId: string;
+  userId?: string;
   bookTitle: string;
   bookFormat: BookFormat;
   source: "zlib" | "welib" | "libgen";
@@ -288,15 +289,19 @@ export function startRemoteAttachJob(
 
       if (failIfSuperseded()) return;
 
-      const updated: Book | null = await updateBookFn(params.bookId, {
-        ebookFormat: format,
-        ebookFileName: fileName,
-        ebookSizeBytes: sizeBytes,
-        ebookBookmark: undefined,
-        ebookSourceLabel: sourceLabel,
-        format: params.bookFormat === "physical" ? "both" : params.bookFormat,
-        ...(params.language ? { language: params.language } : {})
-      });
+      const updated: Book | null = await updateBookFn(
+        params.bookId,
+        {
+          ebookFormat: format,
+          ebookFileName: fileName,
+          ebookSizeBytes: sizeBytes,
+          ebookBookmark: undefined,
+          ebookSourceLabel: sourceLabel,
+          format: params.bookFormat === "physical" ? "both" : params.bookFormat,
+          ...(params.language ? { language: params.language } : {})
+        },
+        params.userId
+      );
 
       if (!updated) {
         patchJob({

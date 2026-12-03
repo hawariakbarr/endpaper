@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isAuthenticated } from "@/lib/auth";
-import { deleteJournalPage, upsertJournalPage } from "@/lib/storage";
+import { requireSessionUser } from "@/lib/auth";
+import {
+  deleteJournalPage,
+  getLibrarySnapshot,
+  upsertJournalPage
+} from "@/lib/storage";
 
 const pointSchema = z.object({
   x: z.number(),
@@ -57,9 +61,8 @@ const journalSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   try {
     const raw = await request.json();
     const parsed = journalSchema.safeParse(raw);
@@ -69,7 +72,11 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-    const page = await upsertJournalPage(parsed.data);
+    const snapshot = await getLibrarySnapshot(auth.user.id);
+    if (!snapshot.books.some((b) => b.id === parsed.data.bookId)) {
+      return NextResponse.json({ error: "Book not found." }, { status: 404 });
+    }
+    const page = await upsertJournalPage(parsed.data, auth.user.id);
     return NextResponse.json({ page });
   } catch (err) {
     return NextResponse.json(
@@ -80,14 +87,16 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   const { searchParams } = new URL(request.url);
   const id = searchParams.get("id");
   if (!id) {
     return NextResponse.json({ error: "Missing page id" }, { status: 400 });
   }
-  const deleted = await deleteJournalPage(id);
-  return NextResponse.json({ deleted });
+  const deleted = await deleteJournalPage(id, auth.user.id);
+  if (!deleted) {
+    return NextResponse.json({ error: "Journal page not found." }, { status: 404 });
+  }
+  return NextResponse.json({ deleted: true });
 }
