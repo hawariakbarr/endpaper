@@ -400,4 +400,50 @@ describe("email transport, signup, and email verification", () => {
     expect(rateLimitedRes).not.toBeNull();
     expect(rateLimitedRes!.headers.get("Retry-After")).toBeTruthy();
   });
+
+  it("rate-limits repeated 409 duplicate email/username signup probes from the same IP", async () => {
+    // Seed an existing account
+    const seedRes = await registerPost(
+      new Request("http://localhost:3000/api/auth/register", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-client-ip": "10.4.0.1"
+        },
+        body: JSON.stringify({
+          email: "target@example.com",
+          username: "targetuser",
+          password: "strong-password-123"
+        })
+      })
+    );
+    expect(seedRes.status).toBe(201);
+
+    // Repeated 409 probes from a single attacker IP must hit HTTP 429
+    let rateLimitedRes: Response | null = null;
+    for (let i = 0; i < 6; i++) {
+      const probeRes = await registerPost(
+        new Request("http://localhost:3000/api/auth/register", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-client-ip": "10.4.0.99"
+          },
+          body: JSON.stringify({
+            email: i % 2 === 0 ? "target@example.com" : `probe${i}@example.com`,
+            username: i % 2 === 0 ? `probeuser${i}` : "targetuser",
+            password: "strong-password-123"
+          })
+        })
+      );
+      if (probeRes.status === 429) {
+        rateLimitedRes = probeRes;
+        break;
+      }
+      expect(probeRes.status).toBe(409);
+    }
+
+    expect(rateLimitedRes).not.toBeNull();
+    expect(rateLimitedRes!.headers.get("Retry-After")).toBeTruthy();
+  });
 });

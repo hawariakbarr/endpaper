@@ -97,13 +97,29 @@ export async function PATCH(
     }
 
     let resolvedCoverUrl: string | undefined;
+    let allowCachedCover = false;
     const hasCoverPatch = rawCoverUrl !== undefined;
     if (typeof rawCoverUrl === "string" && rawCoverUrl.trim()) {
       const trimmed = rawCoverUrl.trim();
-      resolvedCoverUrl =
-        trimmed !== before.coverUrl
-          ? await cacheCoverAsset(trimmed, id)
-          : trimmed;
+      if (trimmed.startsWith("/api/covers/")) {
+        const ownsCover = snapshot.books.some((b) => b.coverUrl === trimmed);
+        if (!ownsCover) {
+          return NextResponse.json(
+            { error: "Invalid cover URL." },
+            { status: 400 }
+          );
+        }
+        resolvedCoverUrl = trimmed;
+      } else {
+        resolvedCoverUrl =
+          trimmed !== before.coverUrl
+            ? await cacheCoverAsset(trimmed, id)
+            : trimmed;
+        allowCachedCover = Boolean(
+          resolvedCoverUrl?.startsWith("/api/covers/") &&
+            trimmed !== before.coverUrl
+        );
+      }
     } else if (hasCoverPatch) {
       resolvedCoverUrl = undefined;
     }
@@ -138,7 +154,9 @@ export async function PATCH(
         : {})
     };
 
-    const updated = await updateBook(id, patch, auth.user.id);
+    const updated = await updateBook(id, patch, auth.user.id, {
+      allowCachedCover
+    });
     if (!updated) {
       return NextResponse.json({ error: "Book not found." }, { status: 404 });
     }
@@ -184,7 +202,7 @@ export async function DELETE(
   }
   if (existing.isPersonalJournal) {
     return NextResponse.json(
-      { error: "Cannot delete this item." },
+      { error: "Cannot delete your Personal Journal." },
       { status: 400 }
     );
   }

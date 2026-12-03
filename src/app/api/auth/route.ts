@@ -5,6 +5,7 @@ import {
   createUserSession,
   getSessionUser,
   isGoogleOAuthConfigured,
+  isHttpsOriginOrRequest,
   revokeAllUserSessions,
   revokeCurrentSession,
   toAuthenticatedUser
@@ -103,11 +104,8 @@ export async function POST(request: Request) {
       }
 
       clearAuthFailuresForKeys(rateKeys);
-      const forwardedProto = request.headers.get("x-forwarded-proto");
-      const isHttps =
-        forwardedProto === "https" || request.url.startsWith("https://");
       const session = createUserSession(db, user.id, {
-        isHttps,
+        isHttps: isHttpsOriginOrRequest(request),
         userAgent: request.headers.get("user-agent")
       });
 

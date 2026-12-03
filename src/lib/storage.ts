@@ -706,9 +706,27 @@ function buildBookRecord(
   );
 }
 
+function sanitizeLocalCoverUrl(
+  coverUrl: string | undefined,
+  ownedCoverUrls: Set<string>,
+  allowCachedCover = false
+): string | undefined {
+  if (!coverUrl) return undefined;
+  const trimmed = coverUrl.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith("/api/covers/")) {
+    if (allowCachedCover || ownedCoverUrls.has(trimmed)) {
+      return trimmed;
+    }
+    return undefined;
+  }
+  return coverUrl;
+}
+
 export async function createBook(
   input: CreateBookInput,
-  userId?: string
+  userId?: string,
+  options?: { allowCachedCover?: boolean }
 ): Promise<Book> {
   const now = new Date().toISOString();
 
@@ -716,7 +734,11 @@ export async function createBook(
   if (supabase) {
     const { data: colRows } = await supabase.from("collections").select("id");
     const validColIds = new Set((colRows || []).map((r) => String(r.id)));
-    const book = buildBookRecord(input, now, validColIds);
+    const safeCoverUrl =
+      !options?.allowCachedCover && input.coverUrl?.trim().startsWith("/api/covers/")
+        ? undefined
+        : input.coverUrl;
+    const book = buildBookRecord({ ...input, coverUrl: safeCoverUrl }, now, validColIds);
     const { error } = await supabase.from("books").insert(mapBookToRow(book));
     if (error) throw new Error(error.message);
     const colIds = getBookCollectionIds(book);
@@ -735,7 +757,19 @@ export async function createBook(
   return withLocalStoreLock(async () => {
     const store = await readLocalStore(userId);
     const validColIds = new Set(store.collections.map((c) => c.id));
-    const book = buildBookRecord(input, now, validColIds);
+    const ownedCoverUrls = new Set(
+      store.books.map((b) => b.coverUrl).filter((u): u is string => Boolean(u))
+    );
+    const safeCoverUrl = sanitizeLocalCoverUrl(
+      input.coverUrl,
+      ownedCoverUrls,
+      options?.allowCachedCover
+    );
+    const book = buildBookRecord(
+      { ...input, coverUrl: safeCoverUrl },
+      now,
+      validColIds
+    );
     store.books.push(book);
     await writeLocalStore(store, store.userId);
     return book;
@@ -745,7 +779,8 @@ export async function createBook(
 export async function updateBook(
   id: string,
   patch: Partial<Book>,
-  userId?: string
+  userId?: string,
+  options?: { allowCachedCover?: boolean }
 ): Promise<Book | null> {
   const now = new Date().toISOString();
   const computedPatch: Partial<Book> = { ...patch, updatedAt: now };
@@ -812,12 +847,26 @@ export async function updateBook(
     if (idx === -1) return null;
     const validColIds = new Set(store.collections.map((c) => c.id));
     const existing = store.books[idx];
+    const ownedCoverUrls = new Set(
+      store.books.map((b) => b.coverUrl).filter((u): u is string => Boolean(u))
+    );
+    const sanitizedPatch =
+      patch.coverUrl !== undefined
+        ? {
+            ...computedPatch,
+            coverUrl: sanitizeLocalCoverUrl(
+              patch.coverUrl,
+              ownedCoverUrls,
+              options?.allowCachedCover
+            )
+          }
+        : computedPatch;
     const nextColIds =
       patch.collectionIds !== undefined
         ? normalizeCollectionIds(patch.collectionIds, validColIds)
         : getBookCollectionIds(existing);
     store.books[idx] = normalizeBookRecord(
-      { ...existing, ...computedPatch, id, collectionIds: nextColIds },
+      { ...existing, ...sanitizedPatch, id, collectionIds: nextColIds },
       validColIds
     );
     await writeLocalStore(store, store.userId);
@@ -1136,13 +1185,25 @@ export async function deleteBook(
 
   await deleteEbookFile(id);
 
-  // Clean up locally cached cover file so deleted books never leak files on disk
+  // Clean up locally cached cover file only if no remaining book in SQLite references it
   if (coverToClean?.startsWith("/api/covers/")) {
     const filename = coverToClean.slice("/api/covers/".length);
     if (/^[a-zA-Z0-9_-]+\.(png|jpg|jpeg|webp|gif)$/.test(filename)) {
-      await fs
-        .unlink(path.join(DATA_DIR, "covers", filename))
-        .catch(() => undefined);
+      const db = openLibraryDb();
+      let stillReferenced = false;
+      try {
+        const refRow = db
+          .prepare("SELECT 1 AS ok FROM books WHERE cover_url = ? LIMIT 1")
+          .get(coverToClean) as { ok: number } | undefined;
+        stillReferenced = Boolean(refRow);
+      } finally {
+        db.close();
+      }
+      if (!stillReferenced) {
+        await fs
+          .unlink(path.join(DATA_DIR, "covers", filename))
+          .catch(() => undefined);
+      }
     }
   }
   return true;
@@ -1872,6 +1933,9 @@ export async function restoreLibraryBackup(
     allowBirthdayEdition = true
   ) => {
     const existingBookIds = new Set(existingBooks.map((b) => b.id));
+    const ownedCoverUrls = new Set(
+      existingBooks.map((b) => b.coverUrl).filter((u): u is string => Boolean(u))
+    );
     const bookByKey = new Map(
       existingBooks.map((b) => [normalizeBookKey(b.title, b.authors), b.id])
     );
@@ -1970,6 +2034,7 @@ export async function restoreLibraryBackup(
         {
           ...b,
           id: targetBookId,
+          coverUrl: sanitizeLocalCoverUrl(b.coverUrl, ownedCoverUrls, false),
           isPersonalJournal: false,
           isBirthdayEdition: allowBirthdayEdition ? b.isBirthdayEdition : false,
           collectionIds: mappedColIds,

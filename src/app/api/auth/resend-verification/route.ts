@@ -12,7 +12,8 @@ import {
   checkAuthRateLimit,
   checkAuthRateLimits,
   extractClientIp,
-  recordAuthFailures
+  recordAuthFailures,
+  tooManyRequestsResponse
 } from "@/lib/auth-rate-limit";
 import { resolveAppOrigin, sendVerificationEmail } from "@/lib/email";
 import { openLibraryDb } from "@/lib/sqlite-store";
@@ -26,24 +27,14 @@ const resendSchema = z.object({
 const NEUTRAL_MESSAGE =
   "If an unverified account exists for that email, a verification link has been sent.";
 
-function tooManyRequestsResponse(retryAfterSeconds: number) {
-  const mins = Math.max(1, Math.ceil(retryAfterSeconds / 60));
-  return NextResponse.json(
-    {
-      error: `Too many resend attempts. Try again in ${mins} minute${mins === 1 ? "" : "s"}.`
-    },
-    {
-      status: 429,
-      headers: { "Retry-After": String(retryAfterSeconds) }
-    }
-  );
-}
-
 export async function POST(request: Request) {
   const clientIp = extractClientIp(request);
   const earlyLimit = checkAuthRateLimit(clientIp);
   if (!earlyLimit.allowed) {
-    return tooManyRequestsResponse(earlyLimit.retryAfterSeconds);
+    return tooManyRequestsResponse(
+      earlyLimit.retryAfterSeconds,
+      "Too many resend attempts"
+    );
   }
 
   let body: unknown;
@@ -68,7 +59,10 @@ export async function POST(request: Request) {
   const rateKeys = [clientIp, buildIdentifierBucketKey(email)];
   const syncLimit = checkAuthRateLimits(rateKeys);
   if (!syncLimit.allowed) {
-    return tooManyRequestsResponse(syncLimit.retryAfterSeconds);
+    return tooManyRequestsResponse(
+      syncLimit.retryAfterSeconds,
+      "Too many resend attempts"
+    );
   }
 
   recordAuthFailures(rateKeys);
