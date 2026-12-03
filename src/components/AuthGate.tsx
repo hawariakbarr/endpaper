@@ -8,28 +8,128 @@ interface AuthGateProps {
   googleEnabled?: boolean;
 }
 
+type AuthMode = "signin" | "signup" | "check-inbox" | "resend";
+
+const RESEND_COOLDOWN_SECONDS = 30;
+
+function mapAuthErrorMessage(codeOrMessage: string): string {
+  switch (codeOrMessage) {
+    case "verification_invalid":
+      return "That verification link is invalid or has expired. Request a new verification link below.";
+    case "oauth_cancelled":
+      return "Google sign-in was cancelled. You can try again or sign in with your password.";
+    case "oauth_failed":
+      return "We could not complete Google sign-in. Please try again.";
+    default:
+      return codeOrMessage;
+  }
+}
+
 export function AuthGate({ googleEnabled = false }: AuthGateProps) {
+  const [mode, setMode] = useState<AuthMode>("signin");
+
+  // Sign In state
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+
+  // Sign Up state
+  const [signupEmail, setSignupEmail] = useState("");
+  const [signupDisplayName, setSignupDisplayName] = useState("");
+  const [signupUsername, setSignupUsername] = useState("");
+  const [signupPassword, setSignupPassword] = useState("");
+
+  // Verification / Resend state
+  const [pendingEmail, setPendingEmail] = useState("");
+  const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
+  const [resendEmailInput, setResendEmailInput] = useState("");
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resending, setResending] = useState(false);
+
+  // Feedback banners
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [showRecoveryResendLink, setShowRecoveryResendLink] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const authError = params.get("authError");
+    const verified = params.get("verified");
+
+    let changed = false;
     if (authError) {
-      setError(authError);
+      setError(mapAuthErrorMessage(authError));
+      if (authError === "verification_invalid") {
+        setShowRecoveryResendLink(true);
+      }
       params.delete("authError");
+      changed = true;
+    } else if (verified === "1") {
+      setNotice("Your email is verified. Sign in below to open your library.");
+      params.delete("verified");
+      changed = true;
+    }
+
+    if (changed) {
       const nextQuery = params.toString();
       const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ""}${window.location.hash}`;
       window.history.replaceState({}, "", nextUrl);
     }
   }, []);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldown]);
+
+  const switchMode = (nextMode: AuthMode) => {
+    setMode(nextMode);
+    setError(null);
+    setNotice(null);
+    setUnverifiedEmail(null);
+    setShowRecoveryResendLink(false);
+  };
+
+  const triggerResend = async (targetEmail: string) => {
+    const cleanEmail = targetEmail.trim();
+    if (!cleanEmail || resending || resendCooldown > 0) return;
+    setResending(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/auth/resend-verification", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: cleanEmail })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Could not resend verification email.");
+        return;
+      }
+      setNotice(
+        data.message ||
+          "If an unverified account exists for that email, a verification link has been sent."
+      );
+      setResendCooldown(RESEND_COOLDOWN_SECONDS);
+    } catch {
+      setError("Network error while resending verification email.");
+    } finally {
+      setResending(false);
+    }
+  };
+
+  const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!identifier.trim() || !password) return;
     setError(null);
+    setNotice(null);
+    setUnverifiedEmail(null);
+    setShowRecoveryResendLink(false);
     setSubmitting(true);
     try {
       const res = await fetch("/api/auth", {
@@ -40,8 +140,9 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
       const data = await res.json();
       if (!res.ok) {
         if (res.status === 403 && data.code === "EMAIL_NOT_VERIFIED") {
-          setError(
-            "Please verify your email address before signing in."
+          setError("Please verify your email address before signing in.");
+          setUnverifiedEmail(
+            typeof data.email === "string" ? data.email : identifier.trim()
           );
           return;
         }
@@ -54,6 +155,56 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSignUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+
+    if (!signupEmail.trim()) {
+      setError("Please enter your email address.");
+      return;
+    }
+    if (signupPassword.length < 8) {
+      setError("Password must be at least 8 characters.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: signupEmail.trim(),
+          displayName: signupDisplayName.trim() || undefined,
+          username: signupUsername.trim() || undefined,
+          password: signupPassword
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Could not create your account.");
+        return;
+      }
+      setPendingEmail(data.email || signupEmail.trim().toLowerCase());
+      setResendCooldown(RESEND_COOLDOWN_SECONDS);
+      setMode("check-inbox");
+    } catch {
+      setError("Network error while creating your account.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRecoveryResend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resendEmailInput.trim()) {
+      setError("Please enter your email address.");
+      return;
+    }
+    await triggerResend(resendEmailInput);
   };
 
   return (
@@ -70,68 +221,255 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
           </h1>
           <p className="serif mt-2 text-sm text-[var(--muted)] sm:mt-3 sm:text-base">
             Private bookshelf, built-in ebook reader, and personal journal.
-            Sign in to open your library.
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-3.5 sm:mt-8 sm:space-y-4">
-          <div>
-            <label
-              htmlFor="auth-identifier"
-              className="lbl block text-[var(--muted)]"
-            >
-              Email or username
-            </label>
-            <input
-              id="auth-identifier"
-              name="identifier"
-              type="text"
-              autoComplete="username"
-              autoFocus
-              required
-              value={identifier}
-              onChange={(e) => setIdentifier(e.target.value)}
-              placeholder="name@example.com or username"
-              className="stationery-input mt-1.5 h-10 w-full px-3.5 text-sm sm:h-11"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="auth-password"
-              className="lbl block text-[var(--muted)]"
-            >
-              Password
-            </label>
-            <input
-              id="auth-password"
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter password..."
-              className="stationery-input mt-1.5 h-10 w-full px-3.5 text-sm sm:h-11"
-            />
-          </div>
-
-          {error && (
-            <p role="alert" className="text-xs text-[var(--danger)]">
-              {error}
-            </p>
-          )}
-
-          <button
-            type="submit"
-            disabled={submitting}
-            className="lbl box-btn box-btn-solid h-10 w-full sm:h-11"
+        {(mode === "signin" || mode === "signup") && (
+          <div
+            role="tablist"
+            aria-label="Authentication mode"
+            className="mt-5 grid grid-cols-2 gap-1 rounded-lg border border-[var(--rule)] bg-[var(--paper)] p-1 sm:mt-7"
           >
-            {submitting ? "Signing in..." : "Sign In"}
-          </button>
-        </form>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "signin"}
+              onClick={() => switchMode("signin")}
+              className={`lbl rounded-md px-3 py-2 text-center transition-colors ${
+                mode === "signin"
+                  ? "bg-[var(--ink)] text-[var(--paper)]"
+                  : "text-[var(--muted)] hover:text-[var(--ink)]"
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "signup"}
+              onClick={() => switchMode("signup")}
+              className={`lbl rounded-md px-3 py-2 text-center transition-colors ${
+                mode === "signup"
+                  ? "bg-[var(--ink)] text-[var(--paper)]"
+                  : "text-[var(--muted)] hover:text-[var(--ink)]"
+              }`}
+            >
+              Create Account
+            </button>
+          </div>
+        )}
 
-        {googleEnabled && (
+        {mode === "signin" && (
+          <form onSubmit={handleSignIn} className="mt-5 space-y-3.5 sm:mt-6 sm:space-y-4">
+            <div>
+              <label
+                htmlFor="auth-identifier"
+                className="lbl block text-[var(--muted)]"
+              >
+                Email or username
+              </label>
+              <input
+                id="auth-identifier"
+                name="identifier"
+                type="text"
+                autoComplete="username"
+                autoFocus
+                required
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder="name@example.com or username"
+                className="stationery-input mt-1.5 h-10 w-full px-3.5 text-sm sm:h-11"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="auth-password"
+                className="lbl block text-[var(--muted)]"
+              >
+                Password
+              </label>
+              <input
+                id="auth-password"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter password..."
+                className="stationery-input mt-1.5 h-10 w-full px-3.5 text-sm sm:h-11"
+              />
+            </div>
+
+            {notice && (
+              <p
+                role="status"
+                className="rounded-md border border-[var(--rule)] bg-[#FAF8F3] px-3 py-2 text-xs text-[var(--ink)]"
+              >
+                {notice}
+              </p>
+            )}
+
+            {error && (
+              <div
+                role="alert"
+                className="space-y-2 rounded-md border border-[var(--danger)]/30 bg-[var(--danger)]/5 px-3 py-2 text-xs text-[var(--danger)]"
+              >
+                <p>{error}</p>
+                {unverifiedEmail && unverifiedEmail.includes("@") && (
+                  <button
+                    type="button"
+                    disabled={resending || resendCooldown > 0}
+                    onClick={() => triggerResend(unverifiedEmail)}
+                    className="lbl inline-block underline underline-offset-2 disabled:opacity-60"
+                  >
+                    {resending
+                      ? "Sending..."
+                      : resendCooldown > 0
+                        ? `Resend available in ${resendCooldown}s`
+                        : "Resend verification email"}
+                  </button>
+                )}
+                {unverifiedEmail && !unverifiedEmail.includes("@") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResendEmailInput("");
+                      switchMode("resend");
+                    }}
+                    className="lbl inline-block underline underline-offset-2"
+                  >
+                    Resend verification email
+                  </button>
+                )}
+                {showRecoveryResendLink && (
+                  <button
+                    type="button"
+                    onClick={() => switchMode("resend")}
+                    className="lbl inline-block underline underline-offset-2"
+                  >
+                    Request a new verification link
+                  </button>
+                )}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="lbl box-btn box-btn-solid h-10 w-full sm:h-11"
+            >
+              {submitting ? "Signing in..." : "Sign In"}
+            </button>
+          </form>
+        )}
+
+        {mode === "signup" && (
+          <form onSubmit={handleSignUp} className="mt-5 space-y-3.5 sm:mt-6 sm:space-y-4">
+            <div>
+              <label
+                htmlFor="signup-email"
+                className="lbl block text-[var(--muted)]"
+              >
+                Email
+              </label>
+              <input
+                id="signup-email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                autoFocus
+                required
+                value={signupEmail}
+                onChange={(e) => setSignupEmail(e.target.value)}
+                placeholder="name@example.com"
+                className="stationery-input mt-1.5 h-10 w-full px-3.5 text-sm sm:h-11"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="signup-display-name"
+                  className="lbl block text-[var(--muted)]"
+                >
+                  Display name (optional)
+                </label>
+                <input
+                  id="signup-display-name"
+                  name="displayName"
+                  type="text"
+                  autoComplete="name"
+                  maxLength={80}
+                  value={signupDisplayName}
+                  onChange={(e) => setSignupDisplayName(e.target.value)}
+                  placeholder="Alex"
+                  className="stationery-input mt-1.5 h-10 w-full px-3.5 text-sm sm:h-11"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="signup-username"
+                  className="lbl block text-[var(--muted)]"
+                >
+                  Username (optional)
+                </label>
+                <input
+                  id="signup-username"
+                  name="username"
+                  type="text"
+                  autoComplete="username"
+                  maxLength={32}
+                  value={signupUsername}
+                  onChange={(e) => setSignupUsername(e.target.value)}
+                  placeholder="alex"
+                  className="stationery-input mt-1.5 h-10 w-full px-3.5 text-sm sm:h-11"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="signup-password"
+                className="lbl block text-[var(--muted)]"
+              >
+                Password
+              </label>
+              <input
+                id="signup-password"
+                name="password"
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={8}
+                value={signupPassword}
+                onChange={(e) => setSignupPassword(e.target.value)}
+                placeholder="At least 8 characters"
+                className="stationery-input mt-1.5 h-10 w-full px-3.5 text-sm sm:h-11"
+              />
+            </div>
+
+            {error && (
+              <p
+                role="alert"
+                className="rounded-md border border-[var(--danger)]/30 bg-[var(--danger)]/5 px-3 py-2 text-xs text-[var(--danger)]"
+              >
+                {error}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="lbl box-btn box-btn-solid h-10 w-full sm:h-11"
+            >
+              {submitting ? "Creating account..." : "Create Account"}
+            </button>
+          </form>
+        )}
+
+        {googleEnabled && (mode === "signin" || mode === "signup") && (
           <div className="mt-4">
             <div className="relative flex items-center py-1">
               <div className="flex-grow border-t border-[var(--hairline)]" />
@@ -169,6 +507,132 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
               Continue with Google
             </a>
           </div>
+        )}
+
+        {mode === "check-inbox" && (
+          <div className="mt-6 space-y-4 text-center">
+            <div className="rounded-lg border border-[var(--rule)] bg-[#FAF8F3] p-4 text-left">
+              <p className="lbl text-[var(--cobalt)]">Check your inbox</p>
+              <p className="serif mt-2 text-sm text-[var(--ink)]">
+                We sent a verification link to{" "}
+                <span className="font-medium">{pendingEmail}</span>.
+              </p>
+              <p className="mt-1.5 text-xs text-[var(--muted)]">
+                Click the link in that email within 24 hours to verify your
+                address and open your personal bookshelf.
+              </p>
+            </div>
+
+            {notice && (
+              <p
+                role="status"
+                className="rounded-md border border-[var(--rule)] bg-[#FAF8F3] px-3 py-2 text-xs text-[var(--ink)]"
+              >
+                {notice}
+              </p>
+            )}
+
+            {error && (
+              <p
+                role="alert"
+                className="rounded-md border border-[var(--danger)]/30 bg-[var(--danger)]/5 px-3 py-2 text-xs text-[var(--danger)]"
+              >
+                {error}
+              </p>
+            )}
+
+            <button
+              type="button"
+              disabled={resending || resendCooldown > 0}
+              onClick={() => triggerResend(pendingEmail)}
+              className="lbl box-btn w-full py-2.5 disabled:opacity-60"
+            >
+              {resending
+                ? "Sending..."
+                : resendCooldown > 0
+                  ? `Resend verification email (${resendCooldown}s)`
+                  : "Resend verification email"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchMode("signin")}
+              className="lbl block w-full pt-1 text-center text-xs text-[var(--muted)] underline underline-offset-2 hover:text-[var(--ink)]"
+            >
+              Back to Sign In
+            </button>
+          </div>
+        )}
+
+        {mode === "resend" && (
+          <form onSubmit={handleRecoveryResend} className="mt-6 space-y-4">
+            <div>
+              <p className="lbl text-[var(--cobalt)]">Verify your email</p>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                Enter your email address and we will send you a fresh
+                verification link.
+              </p>
+            </div>
+
+            <div>
+              <label
+                htmlFor="resend-email"
+                className="lbl block text-[var(--muted)]"
+              >
+                Email
+              </label>
+              <input
+                id="resend-email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                autoFocus
+                required
+                value={resendEmailInput}
+                onChange={(e) => setResendEmailInput(e.target.value)}
+                placeholder="name@example.com"
+                className="stationery-input mt-1.5 h-10 w-full px-3.5 text-sm sm:h-11"
+              />
+            </div>
+
+            {notice && (
+              <p
+                role="status"
+                className="rounded-md border border-[var(--rule)] bg-[#FAF8F3] px-3 py-2 text-xs text-[var(--ink)]"
+              >
+                {notice}
+              </p>
+            )}
+
+            {error && (
+              <p
+                role="alert"
+                className="rounded-md border border-[var(--danger)]/30 bg-[var(--danger)]/5 px-3 py-2 text-xs text-[var(--danger)]"
+              >
+                {error}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={resending || resendCooldown > 0}
+              className="lbl box-btn box-btn-solid h-10 w-full disabled:opacity-60 sm:h-11"
+            >
+              {resending
+                ? "Sending..."
+                : resendCooldown > 0
+                  ? `Resend available in ${resendCooldown}s`
+                  : "Send verification link"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchMode("signin")}
+              className="lbl block w-full pt-1 text-center text-xs text-[var(--muted)] underline underline-offset-2 hover:text-[var(--ink)]"
+            >
+              Back to Sign In
+            </button>
+          </form>
         )}
       </div>
     </main>
