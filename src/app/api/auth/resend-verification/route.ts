@@ -90,11 +90,16 @@ export async function POST(request: Request) {
   if (rawToken) {
     const origin = resolveAppOrigin(request);
     const verificationUrl = `${origin}/api/auth/verify-email?token=${encodeURIComponent(rawToken)}`;
-    await sendVerificationEmail({
-      to: email,
-      displayName,
-      verificationUrl
-    });
+    try {
+      await sendVerificationEmail({
+        to: email,
+        displayName,
+        verificationUrl
+      });
+    } catch (err) {
+      // Never leak account existence via 500 vs 200 if outbound email fails
+      console.error("[auth/resend-verification] Failed sending verification email:", err);
+    }
   }
 
   return NextResponse.json({ ok: true, message: NEUTRAL_MESSAGE });

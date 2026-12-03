@@ -644,7 +644,11 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
                 setOpenBookState({ bookId: personalJournalBook.id })
               }
               className="lbl box-btn hidden md:inline-flex"
-              title="Open Mila's permanent random journal"
+              title={
+                currentUser?.isOwner
+                  ? "Open Mila's permanent Personal Journal"
+                  : "Open your Personal Journal"
+              }
             >
               <Notebook size={14} />
               Journal
@@ -844,7 +848,11 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
             type="button"
             onClick={() => setOpenBookState({ bookId: personalJournalBook.id })}
             className="mobile-dock-btn"
-            aria-label="Open Mila's journal"
+            aria-label={
+              currentUser?.isOwner
+                ? "Open Mila's journal"
+                : "Open Personal Journal"
+            }
           >
             <Notebook size={17} />
             <span>Journal</span>

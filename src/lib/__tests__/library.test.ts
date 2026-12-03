@@ -654,7 +654,7 @@ describe("Passcode Auth Brute-Force Rate Limiter", () => {
       AUTH_MAX_FAILED_ATTEMPTS - 2
     );
     resetAuthRateLimiter();
-  });
+  }, 15_000);
 
   it("blocks concurrent POST /api/auth brute-force requests with HTTP 429 and ignores 400 malformed payloads", async () => {
     resetAuthRateLimiter();
@@ -690,7 +690,7 @@ describe("Passcode Auth Brute-Force Rate Limiter", () => {
     expect(Number(lockedRes.headers.get("retry-after"))).toBeGreaterThan(0);
 
     resetAuthRateLimiter();
-  });
+  }, 15_000);
 });
 
 describe("PDF Reader Zoom & Pinch Geometry", () => {

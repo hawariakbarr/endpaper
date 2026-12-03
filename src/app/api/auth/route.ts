@@ -163,6 +163,8 @@ export async function DELETE(request?: Request) {
   }
 
   const res = NextResponse.json({ authenticated: false });
-  res.cookies.set(clearSessionCookieOptions());
+  res.cookies.set(
+    clearSessionCookieOptions(request ? isHttpsOriginOrRequest(request) : false)
+  );
   return res;
 }

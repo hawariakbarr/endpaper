@@ -309,7 +309,7 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
         <div className="flex flex-col items-center text-center">
           <BrandMarkIcon className="h-12 w-12 rounded-2xl border border-[var(--rule)] bg-[#FAF8F3] shadow-xs sm:h-14 sm:w-14" />
           <span className="lbl mt-3 text-[var(--cobalt)] sm:mt-4">
-            {BIRTHDAY_CONFIG.editionDate}
+            PERSONAL LIBRARY
           </span>
           <h1 className="serif mt-1.5 text-3xl font-normal tracking-[-0.025em] sm:mt-2 sm:text-4xl">
             {BIRTHDAY_CONFIG.libraryTitle}

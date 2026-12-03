@@ -185,12 +185,13 @@ export function revokeAllUserSessions(userId: string): number {
   }
 }
 
-export function clearSessionCookieOptions() {
+export function clearSessionCookieOptions(isHttps = false) {
   return {
     name: SESSION_COOKIE_NAME,
     value: "",
     httpOnly: true,
     sameSite: "lax" as const,
+    secure: isHttps,
     path: "/",
     maxAge: 0
   };

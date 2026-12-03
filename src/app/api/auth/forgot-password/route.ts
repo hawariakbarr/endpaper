@@ -90,11 +90,16 @@ export async function POST(request: Request) {
   if (rawToken) {
     const origin = resolveAppOrigin(request);
     const resetUrl = `${origin}/?resetToken=${encodeURIComponent(rawToken)}`;
-    await sendPasswordResetEmail({
-      to: email,
-      displayName,
-      resetUrl
-    });
+    try {
+      await sendPasswordResetEmail({
+        to: email,
+        displayName,
+        resetUrl
+      });
+    } catch (err) {
+      // Never leak account existence via 500 vs 200 if outbound email fails
+      console.error("[auth/forgot-password] Failed sending reset email:", err);
+    }
   }
 
   return NextResponse.json({ ok: true, message: NEUTRAL_MESSAGE });

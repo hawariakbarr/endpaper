@@ -475,4 +475,47 @@ describe("password recovery and account password management", () => {
     );
     expect(googlePwLogin.status).toBe(200);
   });
+
+  it("keeps forgot-password and resend-verification neutral 200 even if outbound email fails", async () => {
+    const db = openLibraryDb();
+    try {
+      createUser(db, {
+        email: "failing-mail@example.com",
+        displayName: "Mail User",
+        passwordHash: hashPassword("secret-pass-1"),
+        emailVerifiedAt: null
+      });
+    } finally {
+      db.close();
+    }
+
+    setEmailTransportForTests(async () => {
+      throw new Error("Simulated email transport outage");
+    });
+
+    const { POST: resendPost } = await import("@/app/api/auth/resend-verification/route");
+    const forgotRes = await forgotPasswordPost(
+      new Request("https://milis-bookshelf.my.id/api/auth/forgot-password", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-client-ip": "203.0.113.55"
+        },
+        body: JSON.stringify({ email: "failing-mail@example.com" })
+      })
+    );
+    expect(forgotRes.status).toBe(200);
+
+    const resendRes = await resendPost(
+      new Request("https://milis-bookshelf.my.id/api/auth/resend-verification", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-client-ip": "203.0.113.56"
+        },
+        body: JSON.stringify({ email: "failing-mail@example.com" })
+      })
+    );
+    expect(resendRes.status).toBe(200);
+  });
 });
