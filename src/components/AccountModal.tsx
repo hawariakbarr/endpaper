@@ -8,11 +8,29 @@ interface AccountModalProps {
   open: boolean;
   onClose: () => void;
   user: AuthenticatedUser;
+  onPasswordSet?: () => void;
 }
 
-export function AccountModal({ open, onClose, user }: AccountModalProps) {
+export function AccountModal({
+  open,
+  onClose,
+  user,
+  onPasswordSet
+}: AccountModalProps) {
   const [signingOut, setSigningOut] = useState<"current" | "all" | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const [hasPassword, setHasPassword] = useState(user.hasPassword);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [pwError, setPwError] = useState<string | null>(null);
+  const [pwSuccess, setPwSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHasPassword(user.hasPassword);
+  }, [user.hasPassword]);
 
   useEffect(() => {
     if (!open) return;
@@ -24,6 +42,57 @@ export function AccountModal({ open, onClose, user }: AccountModalProps) {
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwError(null);
+    setPwSuccess(null);
+
+    if (hasPassword && !currentPassword) {
+      setPwError("Please enter your current password.");
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPwError("New password must be at least 8 characters.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwError("New passwords do not match.");
+      return;
+    }
+
+    setSavingPassword(true);
+    try {
+      const res = await fetch("/api/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentPassword: hasPassword ? currentPassword : undefined,
+          newPassword
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPwError(data.error || "Failed to update password.");
+        return;
+      }
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setHasPassword(true);
+      onPasswordSet?.();
+      setPwSuccess(
+        data.message ||
+          (hasPassword
+            ? "Password updated."
+            : "Password set. You can now sign in with your email or username and password.")
+      );
+    } catch {
+      setPwError("Network error while updating password.");
+    } finally {
+      setSavingPassword(false);
+    }
+  };
 
   const handleSignOut = async (allDevices: boolean) => {
     setError(null);
@@ -95,7 +164,7 @@ export function AccountModal({ open, onClose, user }: AccountModalProps) {
             <dt className="lbl text-[var(--muted)]">Sign-In Method</dt>
             <dd className="mono rounded-full bg-[var(--surface)] px-2.5 py-0.5 text-[11px] text-[var(--ink)]">
               {user.googleConnected
-                ? user.hasPassword
+                ? hasPassword
                   ? "Google + Password"
                   : "Google"
                 : "Password"}
@@ -114,6 +183,111 @@ export function AccountModal({ open, onClose, user }: AccountModalProps) {
             </dd>
           </div>
         </dl>
+
+        <form
+          onSubmit={handlePasswordSubmit}
+          className="mt-5 space-y-3 border-t border-[var(--hairline)] pt-4"
+        >
+          <h3 className="lbl text-[var(--cobalt)]">
+            {hasPassword ? "Change Password" : "Set Password"}
+          </h3>
+          {!hasPassword && (
+            <p className="text-xs text-[var(--muted)]">
+              Add a password so you can also sign in with your email or username.
+            </p>
+          )}
+
+          {hasPassword && (
+            <div>
+              <label
+                htmlFor="account-current-password"
+                className="lbl block text-[var(--muted)]"
+              >
+                Current password
+              </label>
+              <input
+                id="account-current-password"
+                type="password"
+                autoComplete="current-password"
+                required
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="Enter current password"
+                className="stationery-input mt-1 h-9 w-full px-3 text-sm"
+              />
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="account-new-password"
+              className="lbl block text-[var(--muted)]"
+            >
+              {hasPassword ? "New password" : "Password"}
+            </label>
+            <input
+              id="account-new-password"
+              type="password"
+              autoComplete="new-password"
+              required
+              minLength={8}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="At least 8 characters"
+              className="stationery-input mt-1 h-9 w-full px-3 text-sm"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="account-confirm-password"
+              className="lbl block text-[var(--muted)]"
+            >
+              Confirm password
+            </label>
+            <input
+              id="account-confirm-password"
+              type="password"
+              autoComplete="new-password"
+              required
+              minLength={8}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Re-enter password"
+              className="stationery-input mt-1 h-9 w-full px-3 text-sm"
+            />
+          </div>
+
+          {pwError && (
+            <p
+              role="alert"
+              className="rounded-md border border-[var(--danger)]/30 bg-[var(--danger)]/5 px-3 py-2 text-xs text-[var(--danger)]"
+            >
+              {pwError}
+            </p>
+          )}
+
+          {pwSuccess && (
+            <p
+              role="status"
+              className="rounded-md border border-[var(--rule)] bg-[#FAF8F3] px-3 py-2 text-xs text-[var(--ink)]"
+            >
+              {pwSuccess}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={savingPassword}
+            className="lbl box-btn h-9 w-full disabled:opacity-60"
+          >
+            {savingPassword
+              ? "Saving..."
+              : hasPassword
+                ? "Update Password"
+                : "Set Password"}
+          </button>
+        </form>
 
         {error && (
           <p role="alert" className="mt-3 text-xs text-[var(--danger)]">
