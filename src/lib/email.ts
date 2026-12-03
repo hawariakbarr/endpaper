@@ -182,3 +182,44 @@ export async function sendVerificationEmail(input: {
     text
   });
 }
+
+/**
+ * Sends a 1-hour single-use password reset link to an existing user.
+ */
+export async function sendPasswordResetEmail(input: {
+  to: string;
+  displayName?: string | null;
+  resetUrl: string;
+}): Promise<void> {
+  const greetingName = input.displayName?.trim() || "Reader";
+  const safeName = escapeHtml(greetingName);
+  const safeUrl = escapeHtml(input.resetUrl);
+
+  const subject = "Reset your password — Ex Libris";
+  const text = [
+    `Hello ${greetingName},`,
+    "",
+    "We received a request to reset your Ex Libris password. Use the link below to choose a new password:",
+    input.resetUrl,
+    "",
+    "This link expires in 1 hour and can only be used once.",
+    "If you did not request a password reset, you can safely ignore this message."
+  ].join("\n");
+
+  const html = [
+    `<div style="font-family: Georgia, serif; color: #1F1E1B; max-width: 520px; margin: 0 auto; padding: 24px;">`,
+    `<p style="font-size: 16px; line-height: 1.5;">Hello ${safeName},</p>`,
+    `<p style="font-size: 15px; line-height: 1.6;">We received a request to reset your Ex Libris password. Click below to choose a new password:</p>`,
+    `<p style="margin: 24px 0;"><a href="${safeUrl}" style="display: inline-block; background: #1F1E1B; color: #FAF8F3; text-decoration: none; padding: 12px 20px; border-radius: 6px; font-family: sans-serif; font-size: 14px;">Reset password</a></p>`,
+    `<p style="font-size: 13px; color: #6B665E; line-height: 1.5;">Or paste this link into your browser:<br /><a href="${safeUrl}" style="color: #263B59;">${safeUrl}</a></p>`,
+    `<p style="font-size: 12px; color: #6B665E;">This link expires in 1 hour and can only be used once.</p>`,
+    `</div>`
+  ].join("");
+
+  await sendEmail({
+    to: input.to,
+    subject,
+    html,
+    text
+  });
+}

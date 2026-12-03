@@ -8,7 +8,7 @@ interface AuthGateProps {
   googleEnabled?: boolean;
 }
 
-type AuthMode = "signin" | "signup" | "check-inbox" | "resend";
+type AuthMode = "signin" | "signup" | "check-inbox" | "resend" | "forgot" | "reset";
 
 const RESEND_COOLDOWN_SECONDS = 30;
 
@@ -45,6 +45,13 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
   const [resendCooldown, setResendCooldown] = useState(0);
   const [resending, setResending] = useState(false);
 
+  // Forgot / Reset Password state
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [resetPassword, setResetPassword] = useState("");
+  const [resetConfirmPassword, setResetConfirmPassword] = useState("");
+  const [resetInvalidOrExpired, setResetInvalidOrExpired] = useState(false);
+
   // Feedback banners
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -56,9 +63,18 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
     const params = new URLSearchParams(window.location.search);
     const authError = params.get("authError");
     const verified = params.get("verified");
+    const resetTokenParam = params.get("resetToken");
 
     let changed = false;
-    if (authError) {
+    if (resetTokenParam) {
+      setResetToken(resetTokenParam);
+      setMode("reset");
+      setError(null);
+      setNotice(null);
+      setResetInvalidOrExpired(false);
+      params.delete("resetToken");
+      changed = true;
+    } else if (authError) {
       setError(mapAuthErrorMessage(authError));
       if (authError === "verification_invalid") {
         setShowRecoveryResendLink(true);
@@ -92,6 +108,7 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
     setNotice(null);
     setUnverifiedEmail(null);
     setShowRecoveryResendLink(false);
+    setResetInvalidOrExpired(false);
   };
 
   const triggerResend = async (targetEmail: string) => {
@@ -207,6 +224,84 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
     await triggerResend(resendEmailInput);
   };
 
+  const handleForgotPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = forgotEmail.trim();
+    if (!cleanEmail) {
+      setError("Please enter your email address.");
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: cleanEmail })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Could not process password reset request.");
+        return;
+      }
+      setNotice(
+        data.message ||
+          "If an account exists for that email, a password reset link has been sent."
+      );
+    } catch {
+      setError("Network error while requesting password reset.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    setResetInvalidOrExpired(false);
+
+    if (resetPassword.length < 8) {
+      setError("Password must be at least 8 characters.");
+      return;
+    }
+    if (resetPassword !== resetConfirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          token: resetToken,
+          password: resetPassword
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "This password reset link is invalid or has expired.");
+        setResetInvalidOrExpired(true);
+        return;
+      }
+      setResetPassword("");
+      setResetConfirmPassword("");
+      setResetToken("");
+      setMode("signin");
+      setNotice(
+        data.message ||
+          "Your password has been reset. You can now sign in with your new password."
+      );
+    } catch {
+      setError("Network error while resetting password.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <main className="relative flex min-h-[100dvh] items-center justify-center overflow-y-auto bg-[var(--paper)] px-4 py-4 sm:px-5 sm:py-6">
       <div className="grain" aria-hidden="true" />
@@ -283,12 +378,26 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
             </div>
 
             <div>
-              <label
-                htmlFor="auth-password"
-                className="lbl block text-[var(--muted)]"
-              >
-                Password
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="auth-password"
+                  className="lbl block text-[var(--muted)]"
+                >
+                  Password
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (identifier.includes("@")) {
+                      setForgotEmail(identifier.trim());
+                    }
+                    switchMode("forgot");
+                  }}
+                  className="lbl text-[11px] text-[var(--muted)] underline underline-offset-2 hover:text-[var(--ink)]"
+                >
+                  Forgot password?
+                </button>
+              </div>
               <input
                 id="auth-password"
                 name="password"
@@ -623,6 +732,162 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
                 : resendCooldown > 0
                   ? `Resend available in ${resendCooldown}s`
                   : "Send verification link"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchMode("signin")}
+              className="lbl block w-full pt-1 text-center text-xs text-[var(--muted)] underline underline-offset-2 hover:text-[var(--ink)]"
+            >
+              Back to Sign In
+            </button>
+          </form>
+        )}
+
+        {mode === "forgot" && (
+          <form onSubmit={handleForgotPassword} className="mt-6 space-y-4">
+            <div>
+              <p className="lbl text-[var(--cobalt)]">Forgot password</p>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                Enter your email address and we will send you a single-use link
+                to reset your password.
+              </p>
+            </div>
+
+            <div>
+              <label
+                htmlFor="forgot-email"
+                className="lbl block text-[var(--muted)]"
+              >
+                Email
+              </label>
+              <input
+                id="forgot-email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                autoFocus
+                required
+                value={forgotEmail}
+                onChange={(e) => setForgotEmail(e.target.value)}
+                placeholder="name@example.com"
+                className="stationery-input mt-1.5 h-10 w-full px-3.5 text-sm sm:h-11"
+              />
+            </div>
+
+            {notice && (
+              <p
+                role="status"
+                className="rounded-md border border-[var(--rule)] bg-[#FAF8F3] px-3 py-2 text-xs text-[var(--ink)]"
+              >
+                {notice}
+              </p>
+            )}
+
+            {error && (
+              <p
+                role="alert"
+                className="rounded-md border border-[var(--danger)]/30 bg-[var(--danger)]/5 px-3 py-2 text-xs text-[var(--danger)]"
+              >
+                {error}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="lbl box-btn box-btn-solid h-10 w-full disabled:opacity-60 sm:h-11"
+            >
+              {submitting ? "Sending..." : "Send reset link"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchMode("signin")}
+              className="lbl block w-full pt-1 text-center text-xs text-[var(--muted)] underline underline-offset-2 hover:text-[var(--ink)]"
+            >
+              Back to Sign In
+            </button>
+          </form>
+        )}
+
+        {mode === "reset" && (
+          <form onSubmit={handleResetPassword} className="mt-6 space-y-4">
+            <div>
+              <p className="lbl text-[var(--cobalt)]">Reset password</p>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                Choose a new password (at least 8 characters). This will sign
+                out every active session on all devices.
+              </p>
+            </div>
+
+            <div>
+              <label
+                htmlFor="reset-password"
+                className="lbl block text-[var(--muted)]"
+              >
+                New password
+              </label>
+              <input
+                id="reset-password"
+                name="password"
+                type="password"
+                autoComplete="new-password"
+                autoFocus
+                required
+                minLength={8}
+                value={resetPassword}
+                onChange={(e) => setResetPassword(e.target.value)}
+                placeholder="At least 8 characters"
+                className="stationery-input mt-1.5 h-10 w-full px-3.5 text-sm sm:h-11"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="reset-confirm-password"
+                className="lbl block text-[var(--muted)]"
+              >
+                Confirm new password
+              </label>
+              <input
+                id="reset-confirm-password"
+                name="confirmPassword"
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={8}
+                value={resetConfirmPassword}
+                onChange={(e) => setResetConfirmPassword(e.target.value)}
+                placeholder="Re-enter new password"
+                className="stationery-input mt-1.5 h-10 w-full px-3.5 text-sm sm:h-11"
+              />
+            </div>
+
+            {error && (
+              <div
+                role="alert"
+                className="space-y-2 rounded-md border border-[var(--danger)]/30 bg-[var(--danger)]/5 px-3 py-2 text-xs text-[var(--danger)]"
+              >
+                <p>{error}</p>
+                {resetInvalidOrExpired && (
+                  <button
+                    type="button"
+                    onClick={() => switchMode("forgot")}
+                    className="lbl inline-block underline underline-offset-2"
+                  >
+                    Request a new reset link
+                  </button>
+                )}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="lbl box-btn box-btn-solid h-10 w-full disabled:opacity-60 sm:h-11"
+            >
+              {submitting ? "Resetting..." : "Reset password"}
             </button>
 
             <button

@@ -54,7 +54,10 @@ interface LibraryAppProps {
 }
 
 export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
-  const isOwner = Boolean(currentUser?.isOwner);
+  const [activeUser, setActiveUser] = useState<AuthenticatedUser | null>(
+    currentUser ?? null
+  );
+  const isOwner = Boolean(activeUser?.isOwner);
   const [snapshot, setSnapshot] = useState<LibrarySnapshot>(initialSnapshot);
   const [viewMode, setViewMode] = useState<"shelf" | "index">("shelf");
   const [shelfScope, setShelfScope] = useState<ShelfScope>({ kind: "all" });
@@ -926,11 +929,16 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
         />
       )}
 
-      {currentUser && (
+      {activeUser && (
         <AccountModal
           open={showAccountModal}
           onClose={() => setShowAccountModal(false)}
-          user={currentUser}
+          user={activeUser}
+          onPasswordSet={() =>
+            setActiveUser((prev) =>
+              prev ? { ...prev, hasPassword: true } : prev
+            )
+          }
         />
       )}
 
