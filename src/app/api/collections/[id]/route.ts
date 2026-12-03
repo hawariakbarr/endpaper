@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isAuthenticated } from "@/lib/auth";
+import { requireSessionUser } from "@/lib/auth";
 import {
   deleteCollection,
   DuplicateCollectionNameError,
@@ -21,9 +21,8 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   const { id } = await context.params;
   try {
     const raw = await request.json();
@@ -35,7 +34,7 @@ export async function PATCH(
       );
     }
 
-    const result = await updateCollection(id, parsed.data);
+    const result = await updateCollection(id, parsed.data, auth.user.id);
     if (!result) {
       return NextResponse.json(
         { error: "Collection not found." },
@@ -59,15 +58,14 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   const { id } = await context.params;
   try {
-    const deleted = await deleteCollection(id);
+    const deleted = await deleteCollection(id, auth.user.id);
     if (!deleted) {
       return NextResponse.json(
         { error: "Collection not found." },

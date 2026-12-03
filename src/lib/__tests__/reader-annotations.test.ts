@@ -65,7 +65,17 @@ describe("reader annotations API routes", () => {
     const deleteMock = vi.fn().mockResolvedValue(true);
 
     vi.doMock("@/lib/auth", () => ({
-      isAuthenticated: vi.fn().mockResolvedValue(true)
+      requireSessionUser: vi.fn().mockResolvedValue({
+        user: {
+          id: "user-owner-mila",
+          email: "mila@endpaper.local",
+          username: "mila",
+          displayName: "Mila",
+          isOwner: true,
+          hasPassword: true,
+          googleConnected: false
+        }
+      })
     }));
     vi.doMock("@/lib/storage", () => ({
       upsertReaderAnnotation: upsertMock,
@@ -123,11 +133,16 @@ describe("reader annotations API routes", () => {
     );
     expect(patchRes.status).toBe(200);
     expect((await patchRes.json()).annotation.color).toBe("rose");
-    expect(updateMock).toHaveBeenCalledWith("book-1", "ann-1", {
-      color: "rose",
-      style: "underline",
-      addNoteText: "Second thought"
-    });
+    expect(updateMock).toHaveBeenCalledWith(
+      "book-1",
+      "ann-1",
+      {
+        color: "rose",
+        style: "underline",
+        addNoteText: "Second thought"
+      },
+      "user-owner-mila"
+    );
 
     const editNoteRes = await PATCH(
       new Request("http://localhost/api/books/book-1/annotations/ann-1", {
@@ -140,9 +155,14 @@ describe("reader annotations API routes", () => {
       { params: Promise.resolve({ id: "book-1", annotationId: "ann-1" }) }
     );
     expect(editNoteRes.status).toBe(200);
-    expect(updateMock).toHaveBeenCalledWith("book-1", "ann-1", {
-      updateNote: { id: "note-1", text: "Edited thought" }
-    });
+    expect(updateMock).toHaveBeenCalledWith(
+      "book-1",
+      "ann-1",
+      {
+        updateNote: { id: "note-1", text: "Edited thought" }
+      },
+      "user-owner-mila"
+    );
 
     const delNoteRes = await PATCH(
       new Request("http://localhost/api/books/book-1/annotations/ann-1", {
@@ -153,9 +173,14 @@ describe("reader annotations API routes", () => {
       { params: Promise.resolve({ id: "book-1", annotationId: "ann-1" }) }
     );
     expect(delNoteRes.status).toBe(200);
-    expect(updateMock).toHaveBeenCalledWith("book-1", "ann-1", {
-      deleteNoteId: "note-1"
-    });
+    expect(updateMock).toHaveBeenCalledWith(
+      "book-1",
+      "ann-1",
+      {
+        deleteNoteId: "note-1"
+      },
+      "user-owner-mila"
+    );
 
     const delRes = await DELETE(
       new Request("http://localhost/api/books/book-1/annotations/ann-1", {

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isAuthenticated } from "@/lib/auth";
+import { requireSessionUser } from "@/lib/auth";
 import { getBookCollectionIds } from "@/lib/categorization";
 import { deleteEbookFile } from "@/lib/ebook-storage";
 import { deleteBook, getLibrarySnapshot, updateBook } from "@/lib/storage";
@@ -24,9 +24,8 @@ const bulkActionSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
 
   let parsedBody: z.infer<typeof bulkActionSchema>;
   try {
@@ -44,7 +43,7 @@ export async function POST(request: Request) {
   }
 
   const uniqueIds = Array.from(new Set(parsedBody.bookIds));
-  const snapshot = await getLibrarySnapshot();
+  const snapshot = await getLibrarySnapshot(auth.user.id);
   const byId = new Map(snapshot.books.map((b) => [b.id, b]));
 
   const updatedBooks: Book[] = [];
@@ -59,7 +58,7 @@ export async function POST(request: Request) {
         skippedProtected++;
         continue;
       }
-      const removed = await deleteBook(id);
+      const removed = await deleteBook(id, auth.user.id);
       if (removed) {
         await deleteEbookFile(id).catch(() => {});
         deletedIds.push(id);
@@ -82,16 +81,20 @@ export async function POST(request: Request) {
         skippedProtected++;
         continue;
       }
-      const updated = await updateBook(id, {
-        status: nextStatus,
-        ...(nextStatus === "finished" && !book.finishedAt
-          ? {
-              finishedAt: today,
-              percentComplete: 100,
-              currentPage: book.pageCount || book.currentPage
-            }
-          : {})
-      });
+      const updated = await updateBook(
+        id,
+        {
+          status: nextStatus,
+          ...(nextStatus === "finished" && !book.finishedAt
+            ? {
+                finishedAt: today,
+                percentComplete: 100,
+                currentPage: book.pageCount || book.currentPage
+              }
+            : {})
+        },
+        auth.user.id
+      );
       if (updated) updatedBooks.push(updated);
     }
     return NextResponse.json({
@@ -118,9 +121,13 @@ export async function POST(request: Request) {
       updatedBooks.push(book);
       continue;
     }
-    const updated = await updateBook(id, {
-      collectionIds: [...current, collectionId]
-    });
+    const updated = await updateBook(
+      id,
+      {
+        collectionIds: [...current, collectionId]
+      },
+      auth.user.id
+    );
     if (updated) updatedBooks.push(updated);
   }
 

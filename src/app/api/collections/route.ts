@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isAuthenticated } from "@/lib/auth";
+import { requireSessionUser } from "@/lib/auth";
 import {
   createCollection,
   DuplicateCollectionNameError,
@@ -16,18 +16,16 @@ const createCollectionSchema = z.object({
   description: z.string().trim().max(160).optional()
 });
 
-export async function GET() {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  const snapshot = await getLibrarySnapshot();
+export async function GET(request?: Request) {
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
+  const snapshot = await getLibrarySnapshot(auth.user.id);
   return NextResponse.json({ collections: snapshot.collections });
 }
 
 export async function POST(request: Request) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   try {
     const raw = await request.json();
     const parsed = createCollectionSchema.safeParse(raw);
@@ -38,7 +36,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const collection = await createCollection(parsed.data);
+    const collection = await createCollection(parsed.data, auth.user.id);
     return NextResponse.json({ collection }, { status: 201 });
   } catch (err) {
     if (err instanceof DuplicateCollectionNameError) {

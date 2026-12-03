@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isAuthenticated } from "@/lib/auth";
+import { requireSessionUser } from "@/lib/auth";
 import { searchBooksHybrid } from "@/lib/book-lookup";
 import { getLibrarySnapshot } from "@/lib/storage";
 
@@ -9,9 +9,8 @@ const searchSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   try {
     const raw = await request.json();
     const parsed = searchSchema.safeParse(raw);
@@ -22,7 +21,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const snapshot = await getLibrarySnapshot();
+    const snapshot = await getLibrarySnapshot(auth.user.id);
     const result = await searchBooksHybrid(
       parsed.data.query,
       snapshot.settings.opdsUrl

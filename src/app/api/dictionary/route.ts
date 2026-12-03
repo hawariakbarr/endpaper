@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
+import { requireSessionUser } from "@/lib/auth";
 import {
   DictionaryQueryError,
   lookupDictionaryWord
 } from "@/lib/dictionary";
 
 export async function GET(request: Request) {
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   const { searchParams } = new URL(request.url);
   const rawWord = searchParams.get("word") ?? searchParams.get("q");
   const translateParam = searchParams.get("translate");

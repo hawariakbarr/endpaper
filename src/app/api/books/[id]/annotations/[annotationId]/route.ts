@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isAuthenticated } from "@/lib/auth";
+import { requireSessionUser } from "@/lib/auth";
 import { deleteReaderAnnotation, updateReaderAnnotation } from "@/lib/storage";
 
 const patchAnnotationSchema = z
@@ -32,9 +32,8 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string; annotationId: string }> }
 ) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   const { id, annotationId } = await context.params;
   try {
     const raw = await request.json();
@@ -45,7 +44,12 @@ export async function PATCH(
         { status: 400 }
       );
     }
-    const annotation = await updateReaderAnnotation(id, annotationId, parsed.data);
+    const annotation = await updateReaderAnnotation(
+      id,
+      annotationId,
+      parsed.data,
+      auth.user.id
+    );
     if (!annotation) {
       return NextResponse.json(
         { error: "Annotation not found" },
@@ -65,14 +69,13 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string; annotationId: string }> }
 ) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   const { id, annotationId } = await context.params;
-  const ok = await deleteReaderAnnotation(id, annotationId);
+  const ok = await deleteReaderAnnotation(id, annotationId, auth.user.id);
   if (!ok) {
     return NextResponse.json(
       { error: "Annotation not found" },

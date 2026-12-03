@@ -88,20 +88,26 @@ export function attachRuntimeGuards(
   };
 }
 
-export async function unlockLibrary(page: Page, passcode = readPasscodeFromEnv()) {
+export async function unlockLibrary(
+  page: Page,
+  password = readPasscodeFromEnv(),
+  identifier = process.env.OWNER_USERNAME?.trim() || "mila"
+) {
   await page.goto("/", { waitUntil: "load" });
-  const passcodeInput = page.locator("#mila-passcode");
+  const identifierInput = page.locator("#auth-identifier");
+  const passwordInput = page.locator("#auth-password");
   const enterBtn = page.getByRole("button", { name: /enter your library/i });
   const shelf = page.getByTestId("bookshelf-3d");
-  await expect(passcodeInput.or(enterBtn).or(shelf).first()).toBeVisible({
+  await expect(identifierInput.or(enterBtn).or(shelf).first()).toBeVisible({
     timeout: 15_000
   });
-  if (await passcodeInput.isVisible().catch(() => false)) {
-    await passcodeInput.fill(passcode);
+  if (await identifierInput.isVisible().catch(() => false)) {
+    await identifierInput.fill(identifier);
+    await passwordInput.fill(password);
     const authRes = page.waitForResponse(
       (r) => r.url().includes("/api/auth") && r.request().method() === "POST"
     );
-    await page.getByRole("button", { name: /open library/i }).click();
+    await page.getByRole("button", { name: /sign in/i }).click();
     expect((await authRes).status()).toBe(200);
   }
   await expect(enterBtn.or(shelf).first()).toBeVisible({ timeout: 15_000 });
