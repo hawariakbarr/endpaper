@@ -24,8 +24,10 @@ import {
   normalizeReaderAnnotation
 } from "@/lib/reader-annotations";
 import { deterministicSpineColor, pickContrastTextColor } from "@/lib/spine";
+import { findUserById, getOwnerUserId } from "@/lib/auth-db";
 import {
   ensureMigratedFromJsonOrSeed,
+  getTakenIdsForOtherUsers,
   openLibraryDb,
   readStoreFromSqlite,
   writeStoreToSqlite
@@ -162,16 +164,23 @@ function normalizeBookRecord(
   };
 }
 
-async function readLocalStoreRaw(): Promise<
-  LocalStoreShape & {
-    collections: Collection[];
-    readerAnnotations: ReaderAnnotation[];
-  }
-> {
+type ResolvedLocalStore = LocalStoreShape & {
+  collections: Collection[];
+  readerAnnotations: ReaderAnnotation[];
+  userId: string;
+  isOwner: boolean;
+};
+
+async function readLocalStoreRaw(userId?: string): Promise<ResolvedLocalStore> {
   const db = openLibraryDb();
   try {
-    ensureMigratedFromJsonOrSeed(() => initialSeedStore(), db);
-    const parsed = readStoreFromSqlite(db);
+    const ownerId = getOwnerUserId(db);
+    const targetUserId = userId ?? ownerId;
+    const user = findUserById(db, targetUserId);
+    const isOwner = Boolean(user?.isOwner);
+
+    ensureMigratedFromJsonOrSeed(() => initialSeedStore(), db, targetUserId);
+    const parsed = readStoreFromSqlite(db, targetUserId);
     // Existing live libraries without a collections array default to [] (zero forced collections)
     const collections = Array.isArray(parsed.collections)
       ? parsed.collections
@@ -185,21 +194,20 @@ async function readLocalStoreRaw(): Promise<
       ...parsed,
       collections,
       readerAnnotations,
-      books
+      books,
+      userId: targetUserId,
+      isOwner
     };
   } finally {
     db.close();
   }
 }
 
-async function ensureBirthdayEditionBackfillLocked(): Promise<
-  LocalStoreShape & {
-    collections: Collection[];
-    readerAnnotations: ReaderAnnotation[];
-  }
-> {
-  const store = await readLocalStoreRaw();
-  if (store.settings?.birthdayBookSeeded) {
+async function ensureBirthdayEditionBackfillLocked(
+  userId?: string
+): Promise<ResolvedLocalStore> {
+  const store = await readLocalStoreRaw(userId);
+  if (!store.isOwner || store.settings?.birthdayBookSeeded) {
     return store;
   }
   const alreadyHasBirthday = store.books.some(
@@ -210,7 +218,7 @@ async function ensureBirthdayEditionBackfillLocked(): Promise<
     const insertAt = nextBooks[0]?.isPersonalJournal ? 1 : 0;
     nextBooks.splice(insertAt, 0, buildBirthdayEditionBook());
   }
-  const migrated = {
+  const migrated: ResolvedLocalStore = {
     ...store,
     books: nextBooks,
     settings: {
@@ -219,30 +227,107 @@ async function ensureBirthdayEditionBackfillLocked(): Promise<
       birthdayBookSeeded: true
     }
   };
-  await writeLocalStore(migrated);
+  await writeLocalStore(migrated, store.userId);
   return migrated;
 }
 
-async function readLocalStore(): Promise<
-  LocalStoreShape & {
-    collections: Collection[];
-    readerAnnotations: ReaderAnnotation[];
-  }
-> {
-  const store = await readLocalStoreRaw();
-  if (!store.settings?.birthdayBookSeeded) {
-    return ensureBirthdayEditionBackfillLocked();
+async function readLocalStore(userId?: string): Promise<ResolvedLocalStore> {
+  const store = await readLocalStoreRaw(userId);
+  if (store.isOwner && !store.settings?.birthdayBookSeeded) {
+    return ensureBirthdayEditionBackfillLocked(store.userId);
   }
   return store;
 }
 
-async function writeLocalStore(store: LocalStoreShape): Promise<void> {
+async function writeLocalStore(
+  store: LocalStoreShape,
+  userId?: string
+): Promise<void> {
   const db = openLibraryDb();
   try {
-    writeStoreToSqlite(db, store);
+    writeStoreToSqlite(db, store, userId);
   } finally {
     db.close();
   }
+}
+
+/**
+ * Provisions a newly activated non-owner user with default library settings
+ * and a single blank, un-deletable Personal Journal, without seeding sample
+ * books or "For Mila". Idempotent if the user already has a library.
+ */
+export async function provisionUserLibrary(
+  userId: string,
+  options?: { displayName?: string | null }
+): Promise<void> {
+  return withLocalStoreLock(async () => {
+    const db = openLibraryDb();
+    try {
+      const existingSettings = db
+        .prepare("SELECT 1 AS ok FROM settings WHERE user_id = ? LIMIT 1")
+        .get(userId) as { ok: number } | undefined;
+      const existingJournal = db
+        .prepare(
+          "SELECT 1 AS ok FROM books WHERE user_id = ? AND is_personal_journal = 1 LIMIT 1"
+        )
+        .get(userId) as { ok: number } | undefined;
+      if (existingSettings?.ok && existingJournal?.ok) {
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const trimmedName = options?.displayName?.trim();
+      const journalTitle = trimmedName ? `${trimmedName}'s Journal` : "My Journal";
+      const journalBook: Book = {
+        id: `journal-${crypto.randomBytes(6).toString("hex")}`,
+        title: journalTitle,
+        subtitle: "RANDOM NOTES & EVERYDAY PAGES",
+        authors: [trimmedName || "Me"],
+        synopsis:
+          "A permanent linen-bound notebook pinned to the front of your shelf. Open any page to write random thoughts, paste lines that stayed with you, or sketch margin notes with your pen.",
+        publishedYear: new Date().getFullYear(),
+        pageCount: 240,
+        language: "en",
+        categories: ["Personal Journal"],
+        collectionIds: [],
+        spineColor: "#263B59",
+        spineTextColor: "#F4F2ED",
+        status: "reading",
+        format: "physical",
+        isFavorite: false,
+        isPersonalJournal: true,
+        isBirthdayEdition: false,
+        progressMode: "pages",
+        currentPage: 0,
+        percentComplete: 0,
+        source: "starter",
+        createdAt: now,
+        updatedAt: now
+      };
+
+      writeStoreToSqlite(
+        db,
+        {
+          books: [journalBook],
+          collections: [],
+          journalPages: [],
+          readingSessions: [],
+          readerAnnotations: [],
+          settings: {
+            id: userId,
+            yearlyGoal: 24,
+            birthdayLetterSeen: true,
+            birthdayBookSeeded: true,
+            theme: "paper",
+            updatedAt: now
+          }
+        },
+        userId
+      );
+    } finally {
+      db.close();
+    }
+  });
 }
 
 // ============================================================================
@@ -477,7 +562,9 @@ async function ensureSupabaseSeeded(supabase: SupabaseClient): Promise<void> {
 // Public Repository API
 // ============================================================================
 
-export async function getLibrarySnapshot(): Promise<LibrarySnapshot> {
+export async function getLibrarySnapshot(
+  userId?: string
+): Promise<LibrarySnapshot> {
   const supabase = getSupabaseAdmin();
   if (supabase) {
     await ensureSupabaseSeeded(supabase);
@@ -550,9 +637,11 @@ export async function getLibrarySnapshot(): Promise<LibrarySnapshot> {
     };
   }
 
-  let store = await readLocalStoreRaw();
-  if (!store.settings?.birthdayBookSeeded) {
-    store = await withLocalStoreLock(() => ensureBirthdayEditionBackfillLocked());
+  let store = await readLocalStoreRaw(userId);
+  if (store.isOwner && !store.settings?.birthdayBookSeeded) {
+    store = await withLocalStoreLock(() =>
+      ensureBirthdayEditionBackfillLocked(store.userId)
+    );
   }
   const pinRank = (b: Book) =>
     b.isPersonalJournal ? 2 : b.isBirthdayEdition ? 1 : 0;
@@ -617,7 +706,10 @@ function buildBookRecord(
   );
 }
 
-export async function createBook(input: CreateBookInput): Promise<Book> {
+export async function createBook(
+  input: CreateBookInput,
+  userId?: string
+): Promise<Book> {
   const now = new Date().toISOString();
 
   const supabase = getSupabaseAdmin();
@@ -641,18 +733,19 @@ export async function createBook(input: CreateBookInput): Promise<Book> {
   }
 
   return withLocalStoreLock(async () => {
-    const store = await readLocalStore();
+    const store = await readLocalStore(userId);
     const validColIds = new Set(store.collections.map((c) => c.id));
     const book = buildBookRecord(input, now, validColIds);
     store.books.push(book);
-    await writeLocalStore(store);
+    await writeLocalStore(store, store.userId);
     return book;
   });
 }
 
 export async function updateBook(
   id: string,
-  patch: Partial<Book>
+  patch: Partial<Book>,
+  userId?: string
 ): Promise<Book | null> {
   const now = new Date().toISOString();
   const computedPatch: Partial<Book> = { ...patch, updatedAt: now };
@@ -714,7 +807,7 @@ export async function updateBook(
   }
 
   return withLocalStoreLock(async () => {
-    const store = await readLocalStore();
+    const store = await readLocalStore(userId);
     const idx = store.books.findIndex((b) => b.id === id);
     if (idx === -1) return null;
     const validColIds = new Set(store.collections.map((c) => c.id));
@@ -727,7 +820,7 @@ export async function updateBook(
       { ...existing, ...computedPatch, id, collectionIds: nextColIds },
       validColIds
     );
-    await writeLocalStore(store);
+    await writeLocalStore(store, store.userId);
     return store.books[idx];
   });
 }
@@ -745,11 +838,14 @@ function buildCollectionSlug(name: string): string {
   return `col-${base || "shelf"}-${crypto.randomBytes(3).toString("hex")}`;
 }
 
-export async function createCollection(input: {
-  name: string;
-  color?: string;
-  description?: string;
-}): Promise<Collection> {
+export async function createCollection(
+  input: {
+    name: string;
+    color?: string;
+    description?: string;
+  },
+  userId?: string
+): Promise<Collection> {
   const name = input.name.trim();
   const description = input.description?.trim() || undefined;
   const color = input.color || deterministicCollectionColor(name);
@@ -785,7 +881,7 @@ export async function createCollection(input: {
   }
 
   return withLocalStoreLock(async () => {
-    const store = await readLocalStore();
+    const store = await readLocalStore(userId);
     const dup = store.collections.some(
       (c) => c.name.trim().toLowerCase() === name.toLowerCase()
     );
@@ -800,7 +896,7 @@ export async function createCollection(input: {
       updatedAt: now
     };
     store.collections.push(col);
-    await writeLocalStore(store);
+    await writeLocalStore(store, store.userId);
     return col;
   });
 }
@@ -812,7 +908,8 @@ export async function updateCollection(
     color?: string;
     description?: string | null;
     bookIds?: string[];
-  }
+  },
+  userId?: string
 ): Promise<{ collection: Collection; updatedBookIds: string[] } | null> {
   const now = new Date().toISOString();
   const nextName = patch.name?.trim();
@@ -913,7 +1010,7 @@ export async function updateCollection(
   }
 
   return withLocalStoreLock(async () => {
-    const store = await readLocalStore();
+    const store = await readLocalStore(userId);
     const idx = store.collections.findIndex((c) => c.id === id);
     if (idx === -1) return null;
 
@@ -960,12 +1057,15 @@ export async function updateCollection(
         .map((b) => b.id);
     }
 
-    await writeLocalStore(store);
+    await writeLocalStore(store, store.userId);
     return { collection: updated, updatedBookIds };
   });
 }
 
-export async function deleteCollection(id: string): Promise<boolean> {
+export async function deleteCollection(
+  id: string,
+  userId?: string
+): Promise<boolean> {
   const supabase = getSupabaseAdmin();
   if (supabase) {
     const { data: existing } = await supabase
@@ -980,7 +1080,7 @@ export async function deleteCollection(id: string): Promise<boolean> {
   }
 
   return withLocalStoreLock(async () => {
-    const store = await readLocalStore();
+    const store = await readLocalStore(userId);
     const before = store.collections.length;
     store.collections = store.collections.filter((c) => c.id !== id);
     if (store.collections.length === before) return false;
@@ -993,12 +1093,15 @@ export async function deleteCollection(id: string): Promise<boolean> {
         collectionIds: cur.filter((cid) => cid !== id)
       };
     });
-    await writeLocalStore(store);
+    await writeLocalStore(store, store.userId);
     return true;
   });
 }
 
-export async function deleteBook(id: string): Promise<boolean> {
+export async function deleteBook(
+  id: string,
+  userId?: string
+): Promise<boolean> {
   const supabase = getSupabaseAdmin();
   if (supabase) {
     const { data } = await supabase
@@ -1015,7 +1118,7 @@ export async function deleteBook(id: string): Promise<boolean> {
 
   let coverToClean: string | undefined;
   const deleted = await withLocalStoreLock(async () => {
-    const store = await readLocalStore();
+    const store = await readLocalStore(userId);
     const target = store.books.find((b) => b.id === id);
     if (!target || target.isPersonalJournal) return false;
     coverToClean = target.coverUrl;
@@ -1025,7 +1128,7 @@ export async function deleteBook(id: string): Promise<boolean> {
     store.readerAnnotations = store.readerAnnotations.filter(
       (a) => a.bookId !== id
     );
-    await writeLocalStore(store);
+    await writeLocalStore(store, store.userId);
     return true;
   });
 
@@ -1046,7 +1149,8 @@ export async function deleteBook(id: string): Promise<boolean> {
 }
 
 export async function upsertJournalPage(
-  input: Partial<JournalPage> & { bookId: string }
+  input: Partial<JournalPage> & { bookId: string },
+  userId?: string
 ): Promise<JournalPage> {
   const now = new Date().toISOString();
   const id = input.id || `page-${crypto.randomBytes(6).toString("hex")}`;
@@ -1090,7 +1194,10 @@ export async function upsertJournalPage(
   }
 
   return withLocalStoreLock(async () => {
-    const store = await readLocalStore();
+    const store = await readLocalStore(userId);
+    if (!store.books.some((b) => b.id === input.bookId)) {
+      throw new Error("Book not found");
+    }
     const idx = store.journalPages.findIndex((p) => p.id === id);
     if (idx >= 0) {
       store.journalPages[idx] = {
@@ -1099,7 +1206,7 @@ export async function upsertJournalPage(
         id,
         updatedAt: now
       };
-      await writeLocalStore(store);
+      await writeLocalStore(store, store.userId);
       return store.journalPages[idx];
     }
 
@@ -1127,12 +1234,15 @@ export async function upsertJournalPage(
     };
 
     store.journalPages.push(page);
-    await writeLocalStore(store);
+    await writeLocalStore(store, store.userId);
     return page;
   });
 }
 
-export async function deleteJournalPage(id: string): Promise<boolean> {
+export async function deleteJournalPage(
+  id: string,
+  userId?: string
+): Promise<boolean> {
   const supabase = getSupabaseAdmin();
   if (supabase) {
     const { error } = await supabase.from("journal_pages").delete().eq("id", id);
@@ -1141,11 +1251,11 @@ export async function deleteJournalPage(id: string): Promise<boolean> {
   }
 
   return withLocalStoreLock(async () => {
-    const store = await readLocalStore();
+    const store = await readLocalStore(userId);
     const before = store.journalPages.length;
     store.journalPages = store.journalPages.filter((p) => p.id !== id);
     if (store.journalPages.length !== before) {
-      await writeLocalStore(store);
+      await writeLocalStore(store, store.userId);
       return true;
     }
     return false;
@@ -1166,19 +1276,22 @@ function annotationDedupKey(a: {
   return `${a.bookId}::pdf::${a.pageNumber || 1}::${normText}`;
 }
 
-export async function upsertReaderAnnotation(input: {
-  bookId: string;
-  format: "epub" | "pdf";
-  color: AnnotationColor;
-  style?: AnnotationStyle;
-  text: string;
-  note?: string;
-  notes?: ReaderAnnotationNote[];
-  location?: string;
-  cfiRange?: string;
-  pageNumber?: number;
-  rects?: PdfNormalizedRect[];
-}): Promise<ReaderAnnotation | null> {
+export async function upsertReaderAnnotation(
+  input: {
+    bookId: string;
+    format: "epub" | "pdf";
+    color: AnnotationColor;
+    style?: AnnotationStyle;
+    text: string;
+    note?: string;
+    notes?: ReaderAnnotationNote[];
+    location?: string;
+    cfiRange?: string;
+    pageNumber?: number;
+    rects?: PdfNormalizedRect[];
+  },
+  userId?: string
+): Promise<ReaderAnnotation | null> {
   const now = new Date().toISOString();
   const cleanText = input.text.trim();
   const cleanNote = input.note?.trim() || undefined;
@@ -1213,7 +1326,7 @@ export async function upsertReaderAnnotation(input: {
   };
 
   return withLocalStoreLock(async () => {
-    const store = await readLocalStore();
+    const store = await readLocalStore(userId);
     if (!store.books.some((b) => b.id === input.bookId)) return null;
 
     const incomingKey = annotationDedupKey({
@@ -1247,7 +1360,7 @@ export async function upsertReaderAnnotation(input: {
         updatedAt: now
       });
       store.readerAnnotations[existingIdx] = updated;
-      await writeLocalStore(store);
+      await writeLocalStore(store, store.userId);
       return updated;
     }
 
@@ -1271,7 +1384,7 @@ export async function upsertReaderAnnotation(input: {
       updatedAt: now
     });
     store.readerAnnotations.push(created);
-    await writeLocalStore(store);
+    await writeLocalStore(store, store.userId);
     return created;
   });
 }
@@ -1286,11 +1399,12 @@ export async function updateReaderAnnotation(
     addNoteText?: string;
     updateNote?: { id: string; text: string };
     deleteNoteId?: string;
-  }
+  },
+  userId?: string
 ): Promise<ReaderAnnotation | null> {
   const now = new Date().toISOString();
   return withLocalStoreLock(async () => {
-    const store = await readLocalStore();
+    const store = await readLocalStore(userId);
     const idx = store.readerAnnotations.findIndex(
       (a) => a.id === annotationId && a.bookId === bookId
     );
@@ -1356,37 +1470,41 @@ export async function updateReaderAnnotation(
       updatedAt: now
     });
     store.readerAnnotations[idx] = updated;
-    await writeLocalStore(store);
+    await writeLocalStore(store, store.userId);
     return updated;
   });
 }
 
 export async function deleteReaderAnnotation(
   bookId: string,
-  annotationId: string
+  annotationId: string,
+  userId?: string
 ): Promise<boolean> {
   return withLocalStoreLock(async () => {
-    const store = await readLocalStore();
+    const store = await readLocalStore(userId);
     const before = store.readerAnnotations.length;
     store.readerAnnotations = store.readerAnnotations.filter(
       (a) => !(a.id === annotationId && a.bookId === bookId)
     );
     if (store.readerAnnotations.length === before) return false;
-    await writeLocalStore(store);
+    await writeLocalStore(store, store.userId);
     return true;
   });
 }
 
-export async function recordReadingSession(input: {
-  id?: string;
-  bookId: string;
-  sessionDate?: string;
-  pagesDelta?: number;
-  percentDelta?: number;
-  durationSeconds?: number;
-  note?: string;
-  createdAt?: string;
-}): Promise<ReadingSession> {
+export async function recordReadingSession(
+  input: {
+    id?: string;
+    bookId: string;
+    sessionDate?: string;
+    pagesDelta?: number;
+    percentDelta?: number;
+    durationSeconds?: number;
+    note?: string;
+    createdAt?: string;
+  },
+  userId?: string
+): Promise<ReadingSession> {
   const now = new Date().toISOString();
   const session: ReadingSession = {
     id: input.id || `sess-${crypto.randomBytes(5).toString("hex")}`,
@@ -1416,16 +1534,20 @@ export async function recordReadingSession(input: {
   }
 
   return withLocalStoreLock(async () => {
-    const store = await readLocalStore();
+    const store = await readLocalStore(userId);
+    if (!store.books.some((b) => b.id === session.bookId)) {
+      throw new Error("Book not found");
+    }
     store.readingSessions.unshift(session);
     store.readingSessions = sortSessionsDesc(store.readingSessions);
-    await writeLocalStore(store);
+    await writeLocalStore(store, store.userId);
     return session;
   });
 }
 
 export async function updateSettings(
-  patch: Partial<Pick<LibrarySettings, "yearlyGoal" | "birthdayLetterSeen" | "theme" | "opdsUrl">>
+  patch: Partial<Pick<LibrarySettings, "yearlyGoal" | "birthdayLetterSeen" | "theme" | "opdsUrl">>,
+  userId?: string
 ): Promise<LibrarySettings> {
   const now = new Date().toISOString();
   const supabase = getSupabaseAdmin();
@@ -1450,17 +1572,18 @@ export async function updateSettings(
   }
 
   return withLocalStoreLock(async () => {
-    const store = await readLocalStore();
+    const store = await readLocalStore(userId);
     store.settings = { ...store.settings, ...patch, updatedAt: now };
-    await writeLocalStore(store);
+    await writeLocalStore(store, store.userId);
     return store.settings;
   });
 }
 
 export async function importKindleBooks(
-  items: KindleImportBook[]
+  items: KindleImportBook[],
+  userId?: string
 ): Promise<{ importedBooks: Book[]; addedQuotes: number }> {
-  const snapshot = await getLibrarySnapshot();
+  const snapshot = await getLibrarySnapshot(userId);
   const importedBooks: Book[] = [];
   let addedQuotes = 0;
 
@@ -1471,19 +1594,22 @@ export async function importKindleBooks(
 
     const book =
       match ||
-      (await createBook({
-        title: item.title,
-        authors: [item.author || "Unknown Author"],
-        synopsis: "Imported from Kindle My Clippings.txt.",
-        categories: ["Kindle"],
-        status: "reading",
-        format: "kindle",
-        isFavorite: false,
-        progressMode: "percent",
-        currentPage: 0,
-        percentComplete: 0,
-        source: "kindle_clippings"
-      }));
+      (await createBook(
+        {
+          title: item.title,
+          authors: [item.author || "Unknown Author"],
+          synopsis: "Imported from Kindle My Clippings.txt.",
+          categories: ["Kindle"],
+          status: "reading",
+          format: "kindle",
+          isFavorite: false,
+          progressMode: "percent",
+          currentPage: 0,
+          percentComplete: 0,
+          source: "kindle_clippings"
+        },
+        userId
+      ));
 
     if (!match) {
       importedBooks.push(book);
@@ -1508,18 +1634,21 @@ export async function importKindleBooks(
     );
     addedQuotes += dedupedQuotes.length;
 
-    await upsertJournalPage({
-      id: firstPage?.id,
-      bookId: book.id,
-      pageNumber: firstPage?.pageNumber || 1,
-      entryDate: firstPage?.entryDate || now.slice(0, 10),
-      title: firstPage?.title || "Kindle Highlights",
-      paperStyle: firstPage?.paperStyle || "ruled",
-      bodyText: firstPage?.bodyText || "",
-      inkStrokes: firstPage?.inkStrokes || [],
-      spatialNotes: firstPage?.spatialNotes || [],
-      quotes: [...(firstPage?.quotes || []), ...dedupedQuotes]
-    });
+    await upsertJournalPage(
+      {
+        id: firstPage?.id,
+        bookId: book.id,
+        pageNumber: firstPage?.pageNumber || 1,
+        entryDate: firstPage?.entryDate || now.slice(0, 10),
+        title: firstPage?.title || "Kindle Highlights",
+        paperStyle: firstPage?.paperStyle || "ruled",
+        bodyText: firstPage?.bodyText || "",
+        inkStrokes: firstPage?.inkStrokes || [],
+        spatialNotes: firstPage?.spatialNotes || [],
+        quotes: [...(firstPage?.quotes || []), ...dedupedQuotes]
+      },
+      userId
+    );
   }
 
   return { importedBooks, addedQuotes };
@@ -1530,7 +1659,10 @@ export async function importKindleBooks(
  * skipping books already on the shelf (by ISBN or title+author) and carrying
  * existing reviews into journal Page 1 in one atomic batch write.
  */
-export async function importCsvBooks(items: CsvImportedBook[]): Promise<{
+export async function importCsvBooks(
+  items: CsvImportedBook[],
+  userId?: string
+): Promise<{
   importedBooks: Book[];
   skippedCount: number;
   createdCollections: Collection[];
@@ -1691,7 +1823,7 @@ export async function importCsvBooks(items: CsvImportedBook[]): Promise<{
   }
 
   return withLocalStoreLock(async () => {
-    const store = await readLocalStore();
+    const store = await readLocalStore(userId);
     const { importedBooks, importedPages, createdCollections, skippedCount } =
       prepareBatch(store.books, store.collections);
     if (
@@ -1702,7 +1834,7 @@ export async function importCsvBooks(items: CsvImportedBook[]): Promise<{
       store.collections.push(...createdCollections);
       store.books.push(...importedBooks);
       store.journalPages.push(...importedPages);
-      await writeLocalStore(store);
+      await writeLocalStore(store, store.userId);
     }
     return { importedBooks, skippedCount, createdCollections };
   });
@@ -1714,7 +1846,8 @@ export async function importCsvBooks(items: CsvImportedBook[]): Promise<{
  * without duplicating existing books, collections, journal pages, or sessions.
  */
 export async function restoreLibraryBackup(
-  payload: LibraryBackupPayload
+  payload: LibraryBackupPayload,
+  userId?: string
 ): Promise<{
   restoredBooks: number;
   restoredCollections: number;
@@ -1728,7 +1861,15 @@ export async function restoreLibraryBackup(
     existingCollections: Collection[],
     existingPages: JournalPage[],
     existingSessions: ReadingSession[],
-    existingAnnotations: ReaderAnnotation[] = []
+    existingAnnotations: ReaderAnnotation[] = [],
+    takenIds?: {
+      bookIds: Set<string>;
+      collectionIds: Set<string>;
+      pageIds: Set<string>;
+      sessionIds: Set<string>;
+      annotationIds: Set<string>;
+    },
+    allowBirthdayEdition = true
   ) => {
     const existingBookIds = new Set(existingBooks.map((b) => b.id));
     const bookByKey = new Map(
@@ -1762,8 +1903,12 @@ export async function restoreLibraryBackup(
         collectionIdMap.set(c.id, byName.id);
         continue;
       }
+      const colId =
+        c.id && !takenIds?.collectionIds.has(c.id)
+          ? c.id
+          : buildCollectionSlug(cleanName);
       const restoredCol: Collection = {
-        id: c.id || buildCollectionSlug(cleanName),
+        id: colId,
         name: cleanName,
         color: c.color || deterministicCollectionColor(cleanName),
         ...(c.description?.trim()
@@ -1817,11 +1962,16 @@ export async function restoreLibraryBackup(
         }
         continue;
       }
+      const targetBookId =
+        b.id && !takenIds?.bookIds.has(b.id)
+          ? b.id
+          : `book-${crypto.randomBytes(6).toString("hex")}`;
       const restored = buildBookRecord(
         {
           ...b,
-          id: b.id,
+          id: targetBookId,
           isPersonalJournal: false,
+          isBirthdayEdition: allowBirthdayEdition ? b.isBirthdayEdition : false,
           collectionIds: mappedColIds,
           // JSON backups do not embed binary EPUB/PDF files, so clear dangling binary refs on newly restored books
           ebookFormat: undefined,
@@ -1847,13 +1997,18 @@ export async function restoreLibraryBackup(
         bookIdMap.get(p.bookId) ||
         (existingBookIds.has(p.bookId) ? p.bookId : null);
       if (!mappedBookId) continue;
+      const pageId =
+        p.id && !takenIds?.pageIds.has(p.id)
+          ? p.id
+          : `page-${crypto.randomBytes(6).toString("hex")}`;
       newPages.push({
         ...p,
+        id: pageId,
         bookId: mappedBookId,
         createdAt: p.createdAt || now,
         updatedAt: p.updatedAt || now
       });
-      existingPageIds.add(p.id);
+      existingPageIds.add(pageId);
     }
 
     for (const s of payload.readingSessions) {
@@ -1862,8 +2017,12 @@ export async function restoreLibraryBackup(
         bookIdMap.get(s.bookId) ||
         (existingBookIds.has(s.bookId) ? s.bookId : null);
       if (!mappedBookId) continue;
+      const sessionId =
+        s.id && !takenIds?.sessionIds.has(s.id)
+          ? s.id
+          : `sess-${crypto.randomBytes(5).toString("hex")}`;
       newSessions.push({
-        id: s.id,
+        id: sessionId,
         bookId: mappedBookId,
         sessionDate: s.sessionDate.slice(0, 10),
         pagesDelta: s.pagesDelta || 0,
@@ -1872,7 +2031,7 @@ export async function restoreLibraryBackup(
         note: s.note,
         createdAt: s.createdAt || now
       });
-      existingSessionIds.add(s.id);
+      existingSessionIds.add(sessionId);
     }
 
     const newAnnotations: ReaderAnnotation[] = [];
@@ -1882,8 +2041,13 @@ export async function restoreLibraryBackup(
         bookIdMap.get(ann.bookId) ||
         (existingBookIds.has(ann.bookId) ? ann.bookId : null);
       if (!mappedBookId) continue;
+      const annId =
+        ann.id && !takenIds?.annotationIds.has(ann.id)
+          ? ann.id
+          : `ann-${crypto.randomBytes(6).toString("hex")}`;
       const mapped: ReaderAnnotation = normalizeReaderAnnotation({
         ...ann,
+        id: annId,
         bookId: mappedBookId,
         createdAt: ann.createdAt || now,
         updatedAt: ann.updatedAt || now
@@ -1992,7 +2156,14 @@ export async function restoreLibraryBackup(
   }
 
   return withLocalStoreLock(async () => {
-    const store = await readLocalStore();
+    const store = await readLocalStore(userId);
+    const db = openLibraryDb();
+    let takenIds;
+    try {
+      takenIds = getTakenIdsForOtherUsers(db, store.userId);
+    } finally {
+      db.close();
+    }
     const {
       newCollections,
       newBooks,
@@ -2005,7 +2176,9 @@ export async function restoreLibraryBackup(
       store.collections,
       store.journalPages,
       store.readingSessions,
-      store.readerAnnotations
+      store.readerAnnotations,
+      takenIds,
+      store.isOwner
     );
     let dirty = false;
     if (newCollections.length > 0) {
@@ -2028,9 +2201,11 @@ export async function restoreLibraryBackup(
       dirty = true;
     }
     // Preserve backed-up Birthday Edition customizations if fresh seed pre-created milas-birthday-edition
-    const incomingBirthday = payload.books.find(
-      (b) => b.isBirthdayEdition || b.id === BIRTHDAY_EDITION_BOOK_ID
-    );
+    const incomingBirthday = store.isOwner
+      ? payload.books.find(
+          (b) => b.isBirthdayEdition || b.id === BIRTHDAY_EDITION_BOOK_ID
+        )
+      : undefined;
     if (incomingBirthday && incomingBirthday.birthdayStoryMeta) {
       const idx = store.books.findIndex(
         (b) => b.id === incomingBirthday.id || b.isBirthdayEdition
@@ -2086,7 +2261,7 @@ export async function restoreLibraryBackup(
       dirty = true;
     }
     if (dirty) {
-      await writeLocalStore(store);
+      await writeLocalStore(store, store.userId);
     }
     return {
       restoredBooks: newBooks.length,

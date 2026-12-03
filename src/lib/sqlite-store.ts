@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { ensureOwnerUser, getOwnerUserId } from "@/lib/auth-db";
 import type {
   Book,
   Collection,
@@ -35,10 +36,70 @@ function getJsonBakPath(): string {
   return path.join(getDataDir(), "library.json.bak");
 }
 
-function initSchema(db: DatabaseSync): void {
+function initAuthSchema(db: DatabaseSync): void {
   db.exec(`
-    CREATE TABLE IF NOT EXISTS books (
+    CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,
+      username TEXT UNIQUE,
+      display_name TEXT,
+      password_hash TEXT,
+      is_owner INTEGER NOT NULL DEFAULT 0,
+      email_verified_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS oauth_accounts (
+      id TEXT PRIMARY KEY,
+      provider TEXT NOT NULL,
+      provider_account_id TEXT NOT NULL,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      provider_email TEXT,
+      created_at TEXT NOT NULL,
+      UNIQUE(provider, provider_account_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL,
+      user_agent TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS email_verification_tokens (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_oauth_accounts_user_id ON oauth_accounts(user_id);
+    CREATE INDEX IF NOT EXISTS idx_auth_sessions_user_id ON auth_sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_email_verification_tokens_user_id ON email_verification_tokens(user_id);
+    CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user_id ON password_reset_tokens(user_id);
+  `);
+}
+
+function createMultiTenantDomainTablesSql(suffix = ""): string {
+  return `
+    CREATE TABLE IF NOT EXISTS books${suffix} (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       title TEXT NOT NULL,
       subtitle TEXT,
       authors TEXT NOT NULL,
@@ -75,8 +136,9 @@ function initSchema(db: DatabaseSync): void {
       updated_at TEXT NOT NULL
     );
 
-    CREATE TABLE IF NOT EXISTS collections (
+    CREATE TABLE IF NOT EXISTS collections${suffix} (
       id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       name TEXT NOT NULL,
       color TEXT,
       description TEXT,
@@ -84,9 +146,10 @@ function initSchema(db: DatabaseSync): void {
       updated_at TEXT NOT NULL
     );
 
-    CREATE TABLE IF NOT EXISTS journal_pages (
+    CREATE TABLE IF NOT EXISTS journal_pages${suffix} (
       id TEXT PRIMARY KEY,
-      book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      book_id TEXT NOT NULL REFERENCES books${suffix}(id) ON DELETE CASCADE,
       page_number INTEGER NOT NULL,
       entry_date TEXT NOT NULL,
       title TEXT NOT NULL,
@@ -100,9 +163,10 @@ function initSchema(db: DatabaseSync): void {
       updated_at TEXT NOT NULL
     );
 
-    CREATE TABLE IF NOT EXISTS reading_sessions (
+    CREATE TABLE IF NOT EXISTS reading_sessions${suffix} (
       id TEXT PRIMARY KEY,
-      book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      book_id TEXT NOT NULL REFERENCES books${suffix}(id) ON DELETE CASCADE,
       session_date TEXT NOT NULL,
       pages_delta INTEGER NOT NULL,
       percent_delta REAL NOT NULL,
@@ -111,9 +175,10 @@ function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL
     );
 
-    CREATE TABLE IF NOT EXISTS reader_annotations (
+    CREATE TABLE IF NOT EXISTS reader_annotations${suffix} (
       id TEXT PRIMARY KEY,
-      book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      book_id TEXT NOT NULL REFERENCES books${suffix}(id) ON DELETE CASCADE,
       format TEXT NOT NULL,
       color TEXT NOT NULL,
       style TEXT,
@@ -128,8 +193,8 @@ function initSchema(db: DatabaseSync): void {
       updated_at TEXT NOT NULL
     );
 
-    CREATE TABLE IF NOT EXISTS settings (
-      id INTEGER PRIMARY KEY CHECK (id = 1),
+    CREATE TABLE IF NOT EXISTS settings${suffix} (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
       settings_id TEXT NOT NULL,
       yearly_goal INTEGER NOT NULL,
       birthday_letter_seen INTEGER NOT NULL DEFAULT 0,
@@ -138,25 +203,189 @@ function initSchema(db: DatabaseSync): void {
       opds_url TEXT,
       updated_at TEXT NOT NULL
     );
+  `;
+}
 
+function createDomainIndexes(db: DatabaseSync): void {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_books_user_id ON books(user_id);
+    CREATE INDEX IF NOT EXISTS idx_collections_user_id ON collections(user_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_collections_user_name ON collections(user_id, LOWER(TRIM(name)));
+    CREATE INDEX IF NOT EXISTS idx_journal_pages_user_id ON journal_pages(user_id);
+    CREATE INDEX IF NOT EXISTS idx_reading_sessions_user_id ON reading_sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_reader_annotations_user_id ON reader_annotations(user_id);
     CREATE INDEX IF NOT EXISTS idx_journal_pages_book_id ON journal_pages(book_id);
     CREATE INDEX IF NOT EXISTS idx_reading_sessions_book_id ON reading_sessions(book_id);
     CREATE INDEX IF NOT EXISTS idx_reader_annotations_book_id ON reader_annotations(book_id);
   `);
 }
 
-export function writeStoreToSqlite(db: DatabaseSync, data: LocalStoreData): void {
+function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{
+    name: string;
+  }>;
+  return cols.some((c) => c.name === column);
+}
+
+function tableExists(db: DatabaseSync, table: string): boolean {
+  const row = db
+    .prepare(
+      "SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1"
+    )
+    .get(table) as { ok: number } | undefined;
+  return Boolean(row?.ok);
+}
+
+/**
+ * Migrates a legacy single-tenant SQLite database (where domain tables lack `user_id`
+ * and `settings` is keyed by `id = 1`) into the multi-tenant schema, assigning all
+ * pre-existing rows to the seeded owner user in a single transaction.
+ */
+function migrateLegacySingleTenantIfNeeded(db: DatabaseSync): void {
+  const booksExists = tableExists(db, "books");
+  if (!booksExists) return;
+
+  const booksHasUserId = hasColumn(db, "books", "user_id");
+  const settingsHasUserId = tableExists(db, "settings")
+    ? hasColumn(db, "settings", "user_id")
+    : false;
+  if (booksHasUserId && settingsHasUserId) return;
+
+  db.exec("PRAGMA foreign_keys = OFF;");
   db.exec("BEGIN IMMEDIATE;");
   try {
+    const owner = ensureOwnerUser(db);
+    db.exec(createMultiTenantDomainTablesSql("_v2"));
+
+    db.prepare(
+      `INSERT INTO books_v2 (
+        id, user_id, title, subtitle, authors, synopsis, published_year, page_count, isbn,
+        language, categories, genre, collection_ids, cover_url, spine_color,
+        spine_text_color, status, format, is_favorite, is_personal_journal,
+        is_birthday_edition, birthday_story_meta, progress_mode, current_page,
+        percent_complete, rating, started_at, finished_at, source, ebook_format,
+        ebook_file_name, ebook_size_bytes, ebook_bookmark, ebook_source_label,
+        created_at, updated_at
+      )
+      SELECT
+        id, ?, title, subtitle, authors, synopsis, published_year, page_count, isbn,
+        language, categories, genre, collection_ids, cover_url, spine_color,
+        spine_text_color, status, format, is_favorite, is_personal_journal,
+        is_birthday_edition, birthday_story_meta, progress_mode, current_page,
+        percent_complete, rating, started_at, finished_at, source, ebook_format,
+        ebook_file_name, ebook_size_bytes, ebook_bookmark, ebook_source_label,
+        created_at, updated_at
+      FROM books`
+    ).run(owner.id);
+
+    if (tableExists(db, "collections")) {
+      db.prepare(
+        `INSERT INTO collections_v2 (id, user_id, name, color, description, created_at, updated_at)
+         SELECT id, ?, name, color, description, created_at, updated_at FROM collections`
+      ).run(owner.id);
+    }
+
+    if (tableExists(db, "journal_pages")) {
+      db.prepare(
+        `INSERT INTO journal_pages_v2 (
+          id, user_id, book_id, page_number, entry_date, title, paper_style, body_text,
+          ink_strokes, spatial_notes, quotes, mood, created_at, updated_at
+        )
+        SELECT
+          id, ?, book_id, page_number, entry_date, title, paper_style, body_text,
+          ink_strokes, spatial_notes, quotes, mood, created_at, updated_at
+        FROM journal_pages`
+      ).run(owner.id);
+    }
+
+    if (tableExists(db, "reading_sessions")) {
+      db.prepare(
+        `INSERT INTO reading_sessions_v2 (
+          id, user_id, book_id, session_date, pages_delta, percent_delta,
+          duration_seconds, note, created_at
+        )
+        SELECT
+          id, ?, book_id, session_date, pages_delta, percent_delta,
+          duration_seconds, note, created_at
+        FROM reading_sessions`
+      ).run(owner.id);
+    }
+
+    if (tableExists(db, "reader_annotations")) {
+      db.prepare(
+        `INSERT INTO reader_annotations_v2 (
+          id, user_id, book_id, format, color, style, text, note, notes,
+          location, cfi_range, page_number, rects, created_at, updated_at
+        )
+        SELECT
+          id, ?, book_id, format, color, style, text, note, notes,
+          location, cfi_range, page_number, rects, created_at, updated_at
+        FROM reader_annotations`
+      ).run(owner.id);
+    }
+
+    if (tableExists(db, "settings")) {
+      db.prepare(
+        `INSERT INTO settings_v2 (
+          user_id, settings_id, yearly_goal, birthday_letter_seen,
+          birthday_book_seeded, theme, opds_url, updated_at
+        )
+        SELECT
+          ?, settings_id, yearly_goal, birthday_letter_seen,
+          birthday_book_seeded, theme, opds_url, updated_at
+        FROM settings
+        LIMIT 1`
+      ).run(owner.id);
+    }
+
     db.exec(`
-      DELETE FROM reader_annotations;
-      DELETE FROM reading_sessions;
-      DELETE FROM journal_pages;
-      DELETE FROM collections;
-      DELETE FROM books;
-      DELETE FROM settings;
+      DROP TABLE IF EXISTS reader_annotations;
+      DROP TABLE IF EXISTS reading_sessions;
+      DROP TABLE IF EXISTS journal_pages;
+      DROP TABLE IF EXISTS collections;
+      DROP TABLE IF EXISTS books;
+      DROP TABLE IF EXISTS settings;
+
+      ALTER TABLE books_v2 RENAME TO books;
+      ALTER TABLE collections_v2 RENAME TO collections;
+      ALTER TABLE journal_pages_v2 RENAME TO journal_pages;
+      ALTER TABLE reading_sessions_v2 RENAME TO reading_sessions;
+      ALTER TABLE reader_annotations_v2 RENAME TO reader_annotations;
+      ALTER TABLE settings_v2 RENAME TO settings;
     `);
-    insertStoreData(db, data);
+
+    db.exec("COMMIT;");
+  } catch (err) {
+    db.exec("ROLLBACK;");
+    throw err;
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON;");
+  }
+}
+
+function initSchema(db: DatabaseSync): void {
+  initAuthSchema(db);
+  migrateLegacySingleTenantIfNeeded(db);
+  db.exec(createMultiTenantDomainTablesSql(""));
+  createDomainIndexes(db);
+  ensureOwnerUser(db);
+}
+
+export function writeStoreToSqlite(
+  db: DatabaseSync,
+  data: LocalStoreData,
+  userId?: string
+): void {
+  const targetUserId = userId ?? getOwnerUserId(db);
+  db.exec("BEGIN IMMEDIATE;");
+  try {
+    db.prepare("DELETE FROM reader_annotations WHERE user_id = ?").run(targetUserId);
+    db.prepare("DELETE FROM reading_sessions WHERE user_id = ?").run(targetUserId);
+    db.prepare("DELETE FROM journal_pages WHERE user_id = ?").run(targetUserId);
+    db.prepare("DELETE FROM collections WHERE user_id = ?").run(targetUserId);
+    db.prepare("DELETE FROM books WHERE user_id = ?").run(targetUserId);
+    db.prepare("DELETE FROM settings WHERE user_id = ?").run(targetUserId);
+    insertStoreData(db, data, targetUserId);
     db.exec("COMMIT;");
   } catch (err) {
     db.exec("ROLLBACK;");
@@ -164,8 +393,14 @@ export function writeStoreToSqlite(db: DatabaseSync, data: LocalStoreData): void
   }
 }
 
-export function readStoreFromSqlite(db: DatabaseSync): LocalStoreData {
-  const bookRows = db.prepare("SELECT * FROM books ORDER BY rowid ASC").all() as Record<string, unknown>[];
+export function readStoreFromSqlite(
+  db: DatabaseSync,
+  userId?: string
+): LocalStoreData {
+  const targetUserId = userId ?? getOwnerUserId(db);
+  const bookRows = db
+    .prepare("SELECT * FROM books WHERE user_id = ? ORDER BY rowid ASC")
+    .all(targetUserId) as Record<string, unknown>[];
   const books: Book[] = bookRows.map((r) => ({
     id: String(r.id),
     title: String(r.title),
@@ -178,7 +413,10 @@ export function readStoreFromSqlite(db: DatabaseSync): LocalStoreData {
     language: r.language != null ? String(r.language) : undefined,
     categories: JSON.parse(String(r.categories || "[]")) as string[],
     genre: r.genre != null ? (String(r.genre) as Book["genre"]) : undefined,
-    collectionIds: r.collection_ids != null ? (JSON.parse(String(r.collection_ids)) as string[]) : undefined,
+    collectionIds:
+      r.collection_ids != null
+        ? (JSON.parse(String(r.collection_ids)) as string[])
+        : undefined,
     coverUrl: r.cover_url != null ? String(r.cover_url) : undefined,
     spineColor: String(r.spine_color),
     spineTextColor: String(r.spine_text_color),
@@ -198,16 +436,23 @@ export function readStoreFromSqlite(db: DatabaseSync): LocalStoreData {
     startedAt: r.started_at != null ? String(r.started_at) : undefined,
     finishedAt: r.finished_at != null ? String(r.finished_at) : undefined,
     source: String(r.source) as Book["source"],
-    ebookFormat: r.ebook_format != null ? (String(r.ebook_format) as Book["ebookFormat"]) : undefined,
+    ebookFormat:
+      r.ebook_format != null
+        ? (String(r.ebook_format) as Book["ebookFormat"])
+        : undefined,
     ebookFileName: r.ebook_file_name != null ? String(r.ebook_file_name) : undefined,
-    ebookSizeBytes: r.ebook_size_bytes != null ? Number(r.ebook_size_bytes) : undefined,
+    ebookSizeBytes:
+      r.ebook_size_bytes != null ? Number(r.ebook_size_bytes) : undefined,
     ebookBookmark: r.ebook_bookmark != null ? String(r.ebook_bookmark) : undefined,
-    ebookSourceLabel: r.ebook_source_label != null ? String(r.ebook_source_label) : undefined,
+    ebookSourceLabel:
+      r.ebook_source_label != null ? String(r.ebook_source_label) : undefined,
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at)
   }));
 
-  const colRows = db.prepare("SELECT * FROM collections ORDER BY rowid ASC").all() as Record<string, unknown>[];
+  const colRows = db
+    .prepare("SELECT * FROM collections WHERE user_id = ? ORDER BY rowid ASC")
+    .all(targetUserId) as Record<string, unknown>[];
   const collections: Collection[] = colRows.map((r) => ({
     id: String(r.id),
     name: String(r.name),
@@ -217,7 +462,9 @@ export function readStoreFromSqlite(db: DatabaseSync): LocalStoreData {
     updatedAt: String(r.updated_at)
   }));
 
-  const jpRows = db.prepare("SELECT * FROM journal_pages ORDER BY rowid ASC").all() as Record<string, unknown>[];
+  const jpRows = db
+    .prepare("SELECT * FROM journal_pages WHERE user_id = ? ORDER BY rowid ASC")
+    .all(targetUserId) as Record<string, unknown>[];
   const journalPages: JournalPage[] = jpRows.map((r) => ({
     id: String(r.id),
     bookId: String(r.book_id),
@@ -227,44 +474,60 @@ export function readStoreFromSqlite(db: DatabaseSync): LocalStoreData {
     paperStyle: String(r.paper_style) as JournalPage["paperStyle"],
     bodyText: String(r.body_text ?? ""),
     inkStrokes: JSON.parse(String(r.ink_strokes || "[]")) as JournalPage["inkStrokes"],
-    spatialNotes: JSON.parse(String(r.spatial_notes || "[]")) as JournalPage["spatialNotes"],
+    spatialNotes: JSON.parse(
+      String(r.spatial_notes || "[]")
+    ) as JournalPage["spatialNotes"],
     quotes: JSON.parse(String(r.quotes || "[]")) as JournalPage["quotes"],
     mood: r.mood != null ? String(r.mood) : undefined,
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at)
   }));
 
-  const rsRows = db.prepare("SELECT * FROM reading_sessions ORDER BY rowid ASC").all() as Record<string, unknown>[];
+  const rsRows = db
+    .prepare("SELECT * FROM reading_sessions WHERE user_id = ? ORDER BY rowid ASC")
+    .all(targetUserId) as Record<string, unknown>[];
   const readingSessions: ReadingSession[] = rsRows.map((r) => ({
     id: String(r.id),
     bookId: String(r.book_id),
     sessionDate: String(r.session_date),
     pagesDelta: Number(r.pages_delta),
     percentDelta: Number(r.percent_delta),
-    durationSeconds: r.duration_seconds != null ? Number(r.duration_seconds) : undefined,
+    durationSeconds:
+      r.duration_seconds != null ? Number(r.duration_seconds) : undefined,
     note: r.note != null ? String(r.note) : undefined,
     createdAt: String(r.created_at)
   }));
 
-  const raRows = db.prepare("SELECT * FROM reader_annotations ORDER BY rowid ASC").all() as Record<string, unknown>[];
+  const raRows = db
+    .prepare("SELECT * FROM reader_annotations WHERE user_id = ? ORDER BY rowid ASC")
+    .all(targetUserId) as Record<string, unknown>[];
   const readerAnnotations: ReaderAnnotation[] = raRows.map((r) => ({
     id: String(r.id),
     bookId: String(r.book_id),
     format: String(r.format) as ReaderAnnotation["format"],
     color: String(r.color) as ReaderAnnotation["color"],
-    style: r.style != null ? (String(r.style) as ReaderAnnotation["style"]) : undefined,
+    style:
+      r.style != null ? (String(r.style) as ReaderAnnotation["style"]) : undefined,
     text: String(r.text ?? ""),
     note: r.note != null ? String(r.note) : undefined,
-    notes: r.notes != null ? (JSON.parse(String(r.notes)) as ReaderAnnotation["notes"]) : undefined,
+    notes:
+      r.notes != null
+        ? (JSON.parse(String(r.notes)) as ReaderAnnotation["notes"])
+        : undefined,
     location: r.location != null ? String(r.location) : undefined,
     cfiRange: r.cfi_range != null ? String(r.cfi_range) : undefined,
     pageNumber: r.page_number != null ? Number(r.page_number) : undefined,
-    rects: r.rects != null ? (JSON.parse(String(r.rects)) as ReaderAnnotation["rects"]) : undefined,
+    rects:
+      r.rects != null
+        ? (JSON.parse(String(r.rects)) as ReaderAnnotation["rects"])
+        : undefined,
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at)
   }));
 
-  const sRow = db.prepare("SELECT * FROM settings WHERE id = 1").get() as Record<string, unknown> | undefined;
+  const sRow = db
+    .prepare("SELECT * FROM settings WHERE user_id = ?")
+    .get(targetUserId) as Record<string, unknown> | undefined;
   const settings: LibrarySettings = sRow
     ? {
         id: String(sRow.settings_id),
@@ -294,6 +557,31 @@ export function readStoreFromSqlite(db: DatabaseSync): LocalStoreData {
   };
 }
 
+export function getTakenIdsForOtherUsers(
+  db: DatabaseSync,
+  userId: string
+): {
+  bookIds: Set<string>;
+  collectionIds: Set<string>;
+  pageIds: Set<string>;
+  sessionIds: Set<string>;
+  annotationIds: Set<string>;
+} {
+  const selectIds = (table: string): Set<string> => {
+    const rows = db
+      .prepare(`SELECT id FROM ${table} WHERE user_id != ?`)
+      .all(userId) as Array<{ id: string }>;
+    return new Set(rows.map((r) => r.id));
+  };
+  return {
+    bookIds: selectIds("books"),
+    collectionIds: selectIds("collections"),
+    pageIds: selectIds("journal_pages"),
+    sessionIds: selectIds("reading_sessions"),
+    annotationIds: selectIds("reader_annotations")
+  };
+}
+
 export function openLibraryDb(): DatabaseSync {
   fs.mkdirSync(getDataDir(), { recursive: true });
   const db = new DatabaseSync(getDbPath());
@@ -304,10 +592,14 @@ export function openLibraryDb(): DatabaseSync {
   return db;
 }
 
-function insertStoreData(db: DatabaseSync, data: LocalStoreData): void {
+function insertStoreData(
+  db: DatabaseSync,
+  data: LocalStoreData,
+  userId: string
+): void {
   const insertBook = db.prepare(`
     INSERT INTO books (
-      id, title, subtitle, authors, synopsis, published_year, page_count, isbn,
+      id, user_id, title, subtitle, authors, synopsis, published_year, page_count, isbn,
       language, categories, genre, collection_ids, cover_url, spine_color,
       spine_text_color, status, format, is_favorite, is_personal_journal,
       is_birthday_edition, birthday_story_meta, progress_mode, current_page,
@@ -315,13 +607,14 @@ function insertStoreData(db: DatabaseSync, data: LocalStoreData): void {
       ebook_file_name, ebook_size_bytes, ebook_bookmark, ebook_source_label,
       created_at, updated_at
     ) VALUES (
-      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     )
   `);
 
   for (const book of data.books) {
     insertBook.run(
       book.id,
+      userId,
       book.title,
       book.subtitle ?? null,
       JSON.stringify(book.authors ?? []),
@@ -360,13 +653,14 @@ function insertStoreData(db: DatabaseSync, data: LocalStoreData): void {
   }
 
   const insertCollection = db.prepare(`
-    INSERT INTO collections (id, name, color, description, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO collections (id, user_id, name, color, description, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
 
   for (const col of data.collections ?? []) {
     insertCollection.run(
       col.id,
+      userId,
       col.name,
       col.color ?? null,
       col.description ?? null,
@@ -377,14 +671,15 @@ function insertStoreData(db: DatabaseSync, data: LocalStoreData): void {
 
   const insertJournalPage = db.prepare(`
     INSERT INTO journal_pages (
-      id, book_id, page_number, entry_date, title, paper_style, body_text,
+      id, user_id, book_id, page_number, entry_date, title, paper_style, body_text,
       ink_strokes, spatial_notes, quotes, mood, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   for (const page of data.journalPages ?? []) {
     insertJournalPage.run(
       page.id,
+      userId,
       page.bookId,
       page.pageNumber,
       page.entryDate,
@@ -402,13 +697,14 @@ function insertStoreData(db: DatabaseSync, data: LocalStoreData): void {
 
   const insertSession = db.prepare(`
     INSERT INTO reading_sessions (
-      id, book_id, session_date, pages_delta, percent_delta, duration_seconds, note, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      id, user_id, book_id, session_date, pages_delta, percent_delta, duration_seconds, note, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   for (const session of data.readingSessions ?? []) {
     insertSession.run(
       session.id,
+      userId,
       session.bookId,
       session.sessionDate,
       session.pagesDelta,
@@ -421,14 +717,15 @@ function insertStoreData(db: DatabaseSync, data: LocalStoreData): void {
 
   const insertAnnotation = db.prepare(`
     INSERT INTO reader_annotations (
-      id, book_id, format, color, style, text, note, notes, location,
+      id, user_id, book_id, format, color, style, text, note, notes, location,
       cfi_range, page_number, rects, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   for (const ann of data.readerAnnotations ?? []) {
     insertAnnotation.run(
       ann.id,
+      userId,
       ann.bookId,
       ann.format,
       ann.color,
@@ -447,13 +744,14 @@ function insertStoreData(db: DatabaseSync, data: LocalStoreData): void {
 
   const insertSettings = db.prepare(`
     INSERT INTO settings (
-      id, settings_id, yearly_goal, birthday_letter_seen, birthday_book_seeded,
+      user_id, settings_id, yearly_goal, birthday_letter_seen, birthday_book_seeded,
       theme, opds_url, updated_at
-    ) VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const s = data.settings;
   insertSettings.run(
+    userId,
     s.id,
     s.yearlyGoal,
     s.birthdayLetterSeen ? 1 : 0,
@@ -466,15 +764,23 @@ function insertStoreData(db: DatabaseSync, data: LocalStoreData): void {
 
 export function ensureMigratedFromJsonOrSeed(
   seedFn: () => LocalStoreData,
-  existingDb?: DatabaseSync
+  existingDb?: DatabaseSync,
+  userId?: string
 ): DatabaseSync {
   const db = existingDb ?? openLibraryDb();
+  const ownerId = getOwnerUserId(db);
+  const targetUserId = userId ?? ownerId;
 
   const row = db
-    .prepare("SELECT COUNT(*) AS count FROM settings WHERE id = 1")
-    .get() as { count: number } | undefined;
+    .prepare("SELECT COUNT(*) AS count FROM settings WHERE user_id = ?")
+    .get(targetUserId) as { count: number } | undefined;
 
   if ((row?.count ?? 0) > 0) {
+    return db;
+  }
+
+  // Only migrate .data/library.json or run owner starter seed for the owner account
+  if (targetUserId !== ownerId) {
     return db;
   }
 
@@ -486,7 +792,7 @@ export function ensureMigratedFromJsonOrSeed(
 
   db.exec("BEGIN IMMEDIATE");
   try {
-    insertStoreData(db, data);
+    insertStoreData(db, data, ownerId);
     db.exec("COMMIT");
   } catch (err) {
     db.exec("ROLLBACK");
