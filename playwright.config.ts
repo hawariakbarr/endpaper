@@ -1,4 +1,11 @@
+import path from "node:path";
 import { defineConfig } from "@playwright/test";
+
+export const E2E_EMAIL_CAPTURE_FILE = path.join(
+  process.cwd(),
+  ".data",
+  "e2e-email-capture.jsonl"
+);
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -34,7 +41,7 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true
       },
-      testMatch: /(cross-device|categorization-and-discovery|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
+      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
     },
     {
       name: "iphone-webkit",
@@ -45,7 +52,7 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true
       },
-      testMatch: /(cross-device|categorization-and-discovery|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
+      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
     },
     {
       name: "ipad-portrait-webkit",
@@ -56,7 +63,7 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true
       },
-      testMatch: /(cross-device|categorization-and-discovery|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
+      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
     },
     {
       name: "ipad-landscape-webkit",
@@ -67,13 +74,20 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true
       },
-      testMatch: /(cross-device|categorization-and-discovery|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
+      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
     }
   ],
   webServer: {
     command: "npm run start -- -p 3015",
     url: "http://127.0.0.1:3015/api/auth",
     reuseExistingServer: false,
-    timeout: 60_000
+    timeout: 60_000,
+    env: {
+      APP_URL: "http://127.0.0.1:3015",
+      EMAIL_CAPTURE_FILE: E2E_EMAIL_CAPTURE_FILE,
+      RESEND_API_KEY: "",
+      EMAIL_FROM: "",
+      SMTP_HOST: ""
+    }
   }
 });

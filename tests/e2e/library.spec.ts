@@ -1,35 +1,17 @@
 import fs from "node:fs";
-import path from "node:path";
 import JSZip from "jszip";
 import { PDFDocument } from "pdf-lib";
 import { expect, test, type Page } from "@playwright/test";
+import {
+  createDataSnapshotLifecycle,
+  readOwnerUsernameFromEnv,
+  readPasscodeFromEnv,
+  unlockLibrary
+} from "./helpers";
 
-const DATA_FILE = path.join(process.cwd(), ".data", "library.json");
-const BACKUP_FILE = path.join(process.cwd(), ".data", "library.e2e-backup.json");
-
-const COVERS_DIR = path.join(process.cwd(), ".data", "covers");
-const EBOOKS_DIR = path.join(process.cwd(), ".data", "ebooks");
-const existingCoverFiles = new Set<string>();
-const existingEbookFiles = new Set<string>();
-
-function readPasscodeFromEnv(): string {
-  if (process.env.MILA_PASSCODE?.trim()) {
-    return process.env.MILA_PASSCODE.trim().replace(/^['"]|['"]$/g, "");
-  }
-  const envPath = path.join(process.cwd(), ".env.local");
-  if (fs.existsSync(envPath)) {
-    const lines = fs.readFileSync(envPath, "utf8").split(/\r?\n/);
-    for (const line of lines) {
-      const m = line.match(/^\s*MILA_PASSCODE\s*=(.*)$/);
-      if (m && m[1].trim().length > 0) {
-        return m[1].trim().replace(/^['"]|['"]$/g, "");
-      }
-    }
-  }
-  return "mila";
-}
-
-const PASSCODE = readPasscodeFromEnv();
+const OWNER_USERNAME = readOwnerUsernameFromEnv();
+const OWNER_PASSWORD = readPasscodeFromEnv();
+const lifecycle = createDataSnapshotLifecycle();
 
 // 1x1 solid cobalt PNG (68 bytes)
 const TINY_PNG_BUFFER = Buffer.from(
@@ -133,64 +115,11 @@ function attachRuntimeGuards(
   };
 }
 
-async function unlockLibrary(page: Page) {
-  await page.goto("/", { waitUntil: "domcontentloaded" });
-  const passcodeInput = page.locator("#mila-passcode");
-  if (await passcodeInput.isVisible({ timeout: 3000 }).catch(() => false)) {
-    await passcodeInput.fill(PASSCODE);
-    await page.getByRole("button", { name: "OPEN LIBRARY" }).click();
-  }
-  const enterBtn = page.getByRole("button", { name: "ENTER YOUR LIBRARY" });
-  const shelf = page.getByTestId("bookshelf-3d");
-  await expect(enterBtn.or(shelf)).toBeVisible({ timeout: 15_000 });
-  if (await enterBtn.isVisible().catch(() => false)) {
-    await enterBtn.click();
-    await expect(enterBtn).toBeHidden();
-  }
-  await expect(shelf).toBeVisible();
-}
-
 test.describe.serial("Ex Libris, Mila Full E2E Suite", () => {
-  test.beforeAll(() => {
-    if (fs.existsSync(COVERS_DIR)) {
-      for (const f of fs.readdirSync(COVERS_DIR)) existingCoverFiles.add(f);
-    }
-    if (fs.existsSync(EBOOKS_DIR)) {
-      for (const f of fs.readdirSync(EBOOKS_DIR)) existingEbookFiles.add(f);
-    }
-    // Crash-safe: never overwrite an unrecovered backup file from an aborted run
-    if (fs.existsSync(DATA_FILE) && !fs.existsSync(BACKUP_FILE)) {
-      fs.copyFileSync(DATA_FILE, BACKUP_FILE);
-    }
-    if (fs.existsSync(DATA_FILE)) {
-      fs.unlinkSync(DATA_FILE);
-    }
-  });
+  test.beforeAll(() => lifecycle.beforeAll());
+  test.afterAll(() => lifecycle.afterAll());
 
-  test.afterAll(() => {
-    if (fs.existsSync(DATA_FILE)) {
-      fs.unlinkSync(DATA_FILE);
-    }
-    if (fs.existsSync(BACKUP_FILE)) {
-      fs.renameSync(BACKUP_FILE, DATA_FILE);
-    }
-    if (fs.existsSync(COVERS_DIR)) {
-      for (const f of fs.readdirSync(COVERS_DIR)) {
-        if (!existingCoverFiles.has(f)) {
-          fs.unlinkSync(path.join(COVERS_DIR, f));
-        }
-      }
-    }
-    if (fs.existsSync(EBOOKS_DIR)) {
-      for (const f of fs.readdirSync(EBOOKS_DIR)) {
-        if (!existingEbookFiles.has(f)) {
-          fs.unlinkSync(path.join(EBOOKS_DIR, f));
-        }
-      }
-    }
-  });
-
-  test("1. Passcode gate blocks unauthenticated access, rejects wrong passcode, and persists valid unlock", async ({
+  test("1. Auth gate blocks unauthenticated access, rejects wrong credentials, and persists valid sign-in", async ({
     page,
     request
   }) => {
@@ -201,26 +130,29 @@ test.describe.serial("Ex Libris, Mila Full E2E Suite", () => {
     expect(unauthRes.status()).toBe(401);
 
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: "Ex Libris, Mila" })).toBeVisible();
-    await expect(page.locator("#mila-passcode")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Endpaper" })).toBeVisible();
+    await expect(page.locator("#auth-identifier")).toBeVisible();
+    await expect(page.locator("#auth-password")).toBeVisible();
 
-    // Wrong passcode shows error
-    await page.locator("#mila-passcode").fill("wrong-code-999");
-    await page.getByRole("button", { name: "OPEN LIBRARY" }).click();
+    // Wrong credentials show generic error
+    await page.locator("#auth-identifier").fill(OWNER_USERNAME);
+    await page.locator("#auth-password").fill("wrong-code-999");
+    await page.getByRole("button", { name: /^sign in$/i }).click();
     await expect(page.locator("form [role='alert']")).toContainText(
-      "did not match"
+      "Invalid email/username or password"
     );
 
-    // Valid passcode unlocks into birthday letter reveal
-    await page.locator("#mila-passcode").fill(PASSCODE);
-    await page.getByRole("button", { name: "OPEN LIBRARY" }).click();
+    // Valid owner credentials sign in into birthday letter reveal
+    await page.locator("#auth-identifier").fill(OWNER_USERNAME);
+    await page.locator("#auth-password").fill(OWNER_PASSWORD);
+    await page.getByRole("button", { name: /^sign in$/i }).click();
     await expect(
       page.getByRole("heading", { name: "Selamat ulang tahun, Mila." })
     ).toBeVisible();
 
     // Reload keeps session authenticated
     await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(page.locator("#mila-passcode")).toHaveCount(0);
+    await expect(page.locator("#auth-identifier")).toHaveCount(0);
     await expect(
       page.getByRole("heading", { name: "Selamat ulang tahun, Mila." })
     ).toBeVisible();
@@ -233,8 +165,9 @@ test.describe.serial("Ex Libris, Mila Full E2E Suite", () => {
   }) => {
     const guard = attachRuntimeGuards(page);
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await page.locator("#mila-passcode").fill(PASSCODE);
-    await page.getByRole("button", { name: "OPEN LIBRARY" }).click();
+    await page.locator("#auth-identifier").fill(OWNER_USERNAME);
+    await page.locator("#auth-password").fill(OWNER_PASSWORD);
+    await page.getByRole("button", { name: /^sign in$/i }).click();
 
     await expect(
       page.getByRole("heading", { name: "Selamat ulang tahun, Mila." })
@@ -275,7 +208,18 @@ test.describe.serial("Ex Libris, Mila Full E2E Suite", () => {
     await unlockLibrary(page);
 
     await expect(page.getByTestId("bookshelf-3d")).toBeVisible();
-    await expect(page.locator("[data-book-id]")).toHaveCount(6);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            new Set(
+              Array.from(document.querySelectorAll("[data-book-id]")).map((el) =>
+                el.getAttribute("data-book-id")
+              )
+            ).size
+        )
+      )
+      .toBe(7);
 
     const overflowX = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth
@@ -306,8 +250,19 @@ test.describe.serial("Ex Libris, Mila Full E2E Suite", () => {
 
     // Filter Finished tab (3 starter books)
     await page.getByRole("button", { name: /Finished/i }).click();
-    await expect(page.locator("[data-book-id]")).toHaveCount(3);
-    await page.getByRole("button", { name: /^All/i }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            new Set(
+              Array.from(document.querySelectorAll("[data-book-id]")).map((el) =>
+                el.getAttribute("data-book-id")
+              )
+            ).size
+        )
+      )
+      .toBe(3);
+    await page.locator(".tabs-nav button.tab-btn", { hasText: /^All/i }).click();
 
     guard.assertClean();
   });
