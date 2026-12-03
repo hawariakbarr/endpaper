@@ -96,7 +96,7 @@ $remoteScript = @"
 set -euo pipefail
 APP_DIR="$AppDir"
 REL_ARCHIVE="$remoteArchive"
-BACKUP_DIR="/opt/ex-libris-mila-releases"
+BACKUP_DIR="`$HOME/ex-libris-mila-releases"
 PREV_TAR="`$BACKUP_DIR/prev-code.tar.gz"
 SHA="$shortSha"
 
