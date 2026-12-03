@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isAuthenticated } from "@/lib/auth";
+import { requireSessionUser } from "@/lib/auth";
 import { BOOK_GENRES } from "@/lib/categorization";
 import { isValidIsoDate } from "@/lib/reading-metrics";
 import { restoreLibraryBackup } from "@/lib/storage";
@@ -191,9 +191,8 @@ const backupSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   try {
     const raw = await request.json();
     const parsed = backupSchema.safeParse(raw);
@@ -208,7 +207,8 @@ export async function POST(request: Request) {
     }
 
     const result = await restoreLibraryBackup(
-      parsed.data as unknown as LibraryBackupPayload
+      parsed.data as unknown as LibraryBackupPayload,
+      auth.user.id
     );
     return NextResponse.json(result);
   } catch (err) {

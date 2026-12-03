@@ -18,22 +18,40 @@ export const DB_BACKUP_FILE = path.join(
 );
 export const COVERS_DIR = path.join(process.cwd(), ".data", "covers");
 export const EBOOKS_DIR = path.join(process.cwd(), ".data", "ebooks");
+export const E2E_EMAIL_CAPTURE_FILE = path.join(
+  process.cwd(),
+  ".data",
+  "e2e-email-capture.jsonl"
+);
 
-export function readPasscodeFromEnv(): string {
-  if (process.env.MILA_PASSCODE?.trim()) {
-    return process.env.MILA_PASSCODE.trim().replace(/^['"]|['"]$/g, "");
+function readEnvValue(key: string): string | undefined {
+  if (process.env[key]?.trim()) {
+    return process.env[key]!.trim().replace(/^['"]|['"]$/g, "");
   }
   const envPath = path.join(process.cwd(), ".env.local");
   if (fs.existsSync(envPath)) {
     const lines = fs.readFileSync(envPath, "utf8").split(/\r?\n/);
+    const pattern = new RegExp(`^\\s*${key}\\s*=(.*)$`);
     for (const line of lines) {
-      const m = line.match(/^\s*MILA_PASSCODE\s*=(.*)$/);
+      const m = line.match(pattern);
       if (m && m[1].trim().length > 0) {
         return m[1].trim().replace(/^['"]|['"]$/g, "");
       }
     }
   }
-  return "mila";
+  return undefined;
+}
+
+export function readOwnerUsernameFromEnv(): string {
+  return readEnvValue("OWNER_USERNAME") || "mila";
+}
+
+export function readPasscodeFromEnv(): string {
+  return (
+    readEnvValue("OWNER_PASSWORD") ||
+    readEnvValue("MILA_PASSCODE") ||
+    "mila"
+  );
 }
 
 export function attachRuntimeGuards(
@@ -88,20 +106,26 @@ export function attachRuntimeGuards(
   };
 }
 
-export async function unlockLibrary(page: Page, passcode = readPasscodeFromEnv()) {
+export async function unlockLibrary(
+  page: Page,
+  password = readPasscodeFromEnv(),
+  identifier = readOwnerUsernameFromEnv()
+) {
   await page.goto("/", { waitUntil: "load" });
-  const passcodeInput = page.locator("#mila-passcode");
+  const identifierInput = page.locator("#auth-identifier");
+  const passwordInput = page.locator("#auth-password");
   const enterBtn = page.getByRole("button", { name: /enter your library/i });
   const shelf = page.getByTestId("bookshelf-3d");
-  await expect(passcodeInput.or(enterBtn).or(shelf).first()).toBeVisible({
+  await expect(identifierInput.or(enterBtn).or(shelf).first()).toBeVisible({
     timeout: 15_000
   });
-  if (await passcodeInput.isVisible().catch(() => false)) {
-    await passcodeInput.fill(passcode);
+  if (await identifierInput.isVisible().catch(() => false)) {
+    await identifierInput.fill(identifier);
+    await passwordInput.fill(password);
     const authRes = page.waitForResponse(
       (r) => r.url().includes("/api/auth") && r.request().method() === "POST"
     );
-    await page.getByRole("button", { name: /open library/i }).click();
+    await page.getByRole("button", { name: /sign in/i }).click();
     expect((await authRes).status()).toBe(200);
   }
   await expect(enterBtn.or(shelf).first()).toBeVisible({ timeout: 15_000 });
@@ -302,7 +326,12 @@ export function createDataSnapshotLifecycle() {
       }
       for (const suffix of ["", "-wal", "-shm"]) {
         const p = `${DB_FILE}${suffix}`;
-        if (fs.existsSync(p)) fs.rmSync(p, { force: true });
+        if (fs.existsSync(p)) {
+          fs.rmSync(p, { force: true, maxRetries: 5, retryDelay: 150 });
+        }
+      }
+      if (fs.existsSync(E2E_EMAIL_CAPTURE_FILE)) {
+        fs.rmSync(E2E_EMAIL_CAPTURE_FILE, { force: true });
       }
     },
     afterAll() {
@@ -315,11 +344,16 @@ export function createDataSnapshotLifecycle() {
       }
       for (const suffix of ["", "-wal", "-shm"]) {
         const p = `${DB_FILE}${suffix}`;
-        if (fs.existsSync(p)) fs.rmSync(p, { force: true });
+        if (fs.existsSync(p)) {
+          fs.rmSync(p, { force: true, maxRetries: 5, retryDelay: 150 });
+        }
       }
       if (fs.existsSync(DB_BACKUP_FILE)) {
         fs.copyFileSync(DB_BACKUP_FILE, DB_FILE);
         fs.unlinkSync(DB_BACKUP_FILE);
+      }
+      if (fs.existsSync(E2E_EMAIL_CAPTURE_FILE)) {
+        fs.rmSync(E2E_EMAIL_CAPTURE_FILE, { force: true });
       }
       if (fs.existsSync(COVERS_DIR)) {
         for (const f of fs.readdirSync(COVERS_DIR)) {

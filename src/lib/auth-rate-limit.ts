@@ -1,3 +1,5 @@
+import { NextResponse } from "next/server";
+
 export interface AuthRateLimitResult {
   allowed: boolean;
   remaining: number;
@@ -169,4 +171,87 @@ export function getAuthRateLimiterSize(): number {
 
 export function resetAuthRateLimiter(): void {
   buckets.clear();
+}
+
+export function buildIdentifierBucketKey(identifier: string): string {
+  const normalized = identifier.trim().toLowerCase().slice(0, 128);
+  return `id:${normalized}`;
+}
+
+export function checkAuthRateLimits(
+  keys: string[],
+  nowMs = Date.now()
+): AuthRateLimitResult {
+  let worstBlocked: AuthRateLimitResult | null = null;
+  let minRemaining = AUTH_MAX_FAILED_ATTEMPTS;
+
+  for (const key of keys) {
+    if (!key) continue;
+    const res = checkAuthRateLimit(key, nowMs);
+    if (!res.allowed) {
+      if (!worstBlocked || res.retryAfterSeconds > worstBlocked.retryAfterSeconds) {
+        worstBlocked = res;
+      }
+    } else if (res.remaining < minRemaining) {
+      minRemaining = res.remaining;
+    }
+  }
+
+  return (
+    worstBlocked ?? {
+      allowed: true,
+      remaining: minRemaining,
+      retryAfterSeconds: 0
+    }
+  );
+}
+
+export function recordAuthFailures(
+  keys: string[],
+  nowMs = Date.now()
+): AuthRateLimitResult {
+  let worstBlocked: AuthRateLimitResult | null = null;
+  let minRemaining = AUTH_MAX_FAILED_ATTEMPTS;
+
+  for (const key of keys) {
+    if (!key) continue;
+    const res = recordAuthFailure(key, nowMs);
+    if (!res.allowed) {
+      if (!worstBlocked || res.retryAfterSeconds > worstBlocked.retryAfterSeconds) {
+        worstBlocked = res;
+      }
+    } else if (res.remaining < minRemaining) {
+      minRemaining = res.remaining;
+    }
+  }
+
+  return (
+    worstBlocked ?? {
+      allowed: true,
+      remaining: minRemaining,
+      retryAfterSeconds: 0
+    }
+  );
+}
+
+export function clearAuthFailuresForKeys(keys: string[]): void {
+  for (const key of keys) {
+    if (key) clearAuthFailures(key);
+  }
+}
+
+export function tooManyRequestsResponse(
+  retryAfterSeconds: number,
+  messagePrefix = "Too many requests"
+) {
+  const mins = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+  return NextResponse.json(
+    {
+      error: `${messagePrefix}. Try again in ${mins} minute${mins === 1 ? "" : "s"}.`
+    },
+    {
+      status: 429,
+      headers: { "Retry-After": String(retryAfterSeconds) }
+    }
+  );
 }

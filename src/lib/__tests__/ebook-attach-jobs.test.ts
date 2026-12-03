@@ -22,7 +22,17 @@ import {
 import type { Book } from "@/types/library";
 
 vi.mock("@/lib/auth", () => ({
-  isAuthenticated: vi.fn(async () => true)
+  requireSessionUser: vi.fn(async () => ({
+    user: {
+      id: "user-owner-mila",
+      email: "mila@endpaper.local",
+      username: "mila",
+      displayName: "Mila",
+      isOwner: true,
+      hasPassword: true,
+      googleConnected: false
+    }
+  }))
 }));
 
 vi.mock("@/lib/storage", () => ({
@@ -47,7 +57,8 @@ vi.mock("@/lib/storage", () => ({
   }))
 }));
 
-import { isAuthenticated } from "@/lib/auth";
+import { NextResponse } from "next/server";
+import { requireSessionUser } from "@/lib/auth";
 import { GET as ebookRouteGET, POST as ebookRoutePOST } from "@/app/api/books/[id]/ebook/route";
 
 function makeBook(id: string): Book {
@@ -331,8 +342,18 @@ describe("Async Ebook Attach Jobs Seam", () => {
   });
 
   it("route POST returns 202 for connectors, 403 for unapproved legacy URLs, and GET ?jobId enforces auth & bookId scope", async () => {
-    const authMock = vi.mocked(isAuthenticated);
-    authMock.mockResolvedValue(true);
+    const authMock = vi.mocked(requireSessionUser);
+    authMock.mockResolvedValue({
+      user: {
+        id: "user-owner-mila",
+        email: "mila@endpaper.local",
+        username: "mila",
+        displayName: "Mila",
+        isOwner: true,
+        hasPassword: true,
+        googleConnected: false
+      }
+    });
 
     // 1. Legacy unapproved remoteUrl still rejected with 403
     const legacyReq = new Request("http://localhost:3000/api/books/book-route-1/ebook", {
@@ -383,7 +404,9 @@ describe("Async Ebook Attach Jobs Seam", () => {
       expect(wrongBookRes.status).toBe(404);
 
       // 5. GET ?jobId unauthenticated returns 401
-      authMock.mockResolvedValueOnce(false);
+      authMock.mockResolvedValueOnce({
+        response: NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+      });
       const unauthRes = await ebookRouteGET(
         new Request(`http://localhost:3000/api/books/book-route-1/ebook?jobId=${job.id}`),
         { params: Promise.resolve({ id: "book-route-1" }) }
@@ -539,7 +562,8 @@ describe("Async Ebook Attach Jobs Seam", () => {
     expect(doneWithLang.status).toBe("completed");
     expect(updateBook).toHaveBeenCalledWith(
       "book-lang-de",
-      expect.objectContaining({ language: "de" })
+      expect.objectContaining({ language: "de" }),
+      undefined
     );
 
     updateBook.mockClear();

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isAuthenticated } from "@/lib/auth";
+import { requireSessionUser } from "@/lib/auth";
 import {
   deleteEbookFile,
   fetchApprovedRemoteBuffer,
@@ -79,10 +79,14 @@ export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   const { id } = await context.params;
+  const snapshot = await getLibrarySnapshot(auth.user.id);
+  const book = snapshot.books.find((b) => b.id === id);
+  if (!book) {
+    return NextResponse.json({ error: "Book not found." }, { status: 404 });
+  }
   const jobId = new URL(request.url).searchParams.get("jobId");
   if (jobId) {
     const job = getRemoteAttachJob(jobId, id);
@@ -97,9 +101,7 @@ export async function GET(
       { status: 200, headers: { "Cache-Control": "no-store" } }
     );
   }
-  const snapshot = await getLibrarySnapshot();
-  const book = snapshot.books.find((b) => b.id === id);
-  if (!book || !book.ebookFormat) {
+  if (!book.ebookFormat) {
     return NextResponse.json(
       { error: "No EPUB or PDF file attached to this book." },
       { status: 404 }
@@ -172,11 +174,10 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   const { id } = await context.params;
-  const snapshot = await getLibrarySnapshot();
+  const snapshot = await getLibrarySnapshot(auth.user.id);
   const book = snapshot.books.find((b) => b.id === id);
   if (!book) {
     return NextResponse.json({ error: "Book not found." }, { status: 404 });
@@ -235,6 +236,7 @@ export async function POST(
       ) {
         const job = startRemoteAttachJob({
           bookId: id,
+          userId: auth.user.id,
           bookTitle: book.title,
           bookFormat: book.format,
           source: parsed.data.source,
@@ -277,15 +279,19 @@ export async function POST(
     }
 
     const { sizeBytes } = await saveEbookFile(id, format, buffer);
-    const updated = await updateBook(id, {
-      ebookFormat: format,
-      ebookFileName: fileName,
-      ebookSizeBytes: sizeBytes,
-      ebookBookmark: undefined,
-      ebookSourceLabel: sourceLabel,
-      format: book.format === "physical" ? "both" : book.format,
-      ...(attachedLanguage ? { language: attachedLanguage } : {})
-    });
+    const updated = await updateBook(
+      id,
+      {
+        ebookFormat: format,
+        ebookFileName: fileName,
+        ebookSizeBytes: sizeBytes,
+        ebookBookmark: undefined,
+        ebookSourceLabel: sourceLabel,
+        format: book.format === "physical" ? "both" : book.format,
+        ...(attachedLanguage ? { language: attachedLanguage } : {})
+      },
+      auth.user.id
+    );
 
     return NextResponse.json({ book: updated }, { status: 201 });
   } catch (err) {
@@ -295,21 +301,29 @@ export async function POST(
 }
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   const { id } = await context.params;
+  const snapshot = await getLibrarySnapshot(auth.user.id);
+  const existing = snapshot.books.find((b) => b.id === id);
+  if (!existing) {
+    return NextResponse.json({ error: "Book not found." }, { status: 404 });
+  }
   await deleteEbookFile(id);
-  const updated = await updateBook(id, {
-    ebookFormat: undefined,
-    ebookFileName: undefined,
-    ebookSizeBytes: undefined,
-    ebookBookmark: undefined,
-    ebookSourceLabel: undefined
-  });
+  const updated = await updateBook(
+    id,
+    {
+      ebookFormat: undefined,
+      ebookFileName: undefined,
+      ebookSizeBytes: undefined,
+      ebookBookmark: undefined,
+      ebookSourceLabel: undefined
+    },
+    auth.user.id
+  );
   if (!updated) {
     return NextResponse.json({ error: "Book not found." }, { status: 404 });
   }

@@ -37,12 +37,14 @@ test.describe.serial("Cross-Device UI/UX & Reader Verification", () => {
     expect(viewportContent).not.toContain("user-scalable=no");
     expect(viewportContent).not.toContain("maximum-scale=1");
 
-    const passcodeInput = page.locator("#mila-passcode");
-    if (await passcodeInput.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await assertNoHorizontalOverflow(page, "Passcode Gate");
-      await assertWithinViewport(page, passcodeInput, "Passcode input");
-      const openBtn = page.getByRole("button", { name: /open library/i });
-      await assertWithinViewport(page, openBtn, "Open Library button");
+    const identifierInput = page.locator("#auth-identifier");
+    if (await identifierInput.isVisible({ timeout: 3000 }).catch(() => false)) {
+      await assertNoHorizontalOverflow(page, "Auth Gate");
+      await assertWithinViewport(page, identifierInput, "Auth identifier input");
+      const passwordInput = page.locator("#auth-password");
+      await assertWithinViewport(page, passwordInput, "Auth password input");
+      const signInBtn = page.getByRole("button", { name: /^sign in$/i });
+      await assertWithinViewport(page, signInBtn, "Sign In button");
       await expect(page.getByText(/iPad reader/i)).toHaveCount(0);
     }
 

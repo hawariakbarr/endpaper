@@ -1,10 +1,10 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isAuthenticated } from "@/lib/auth";
+import { requireSessionUser } from "@/lib/auth";
 import { cacheCoverAsset } from "@/lib/book-lookup";
 import { BOOK_GENRES } from "@/lib/categorization";
-import { createBook } from "@/lib/storage";
+import { createBook, getLibrarySnapshot } from "@/lib/storage";
 import type { BookGenre } from "@/types/library";
 
 const bookGenreEnum = z.enum(
@@ -52,9 +52,8 @@ const createBookSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
   try {
     const raw = await request.json();
     const parsed = createBookSchema.safeParse(raw);
@@ -66,13 +65,33 @@ export async function POST(request: Request) {
     }
 
     const id = `book-${crypto.randomBytes(6).toString("hex")}`;
-    const cachedCover = await cacheCoverAsset(parsed.data.coverUrl, id);
+    const trimmedCover = parsed.data.coverUrl?.trim();
+    if (trimmedCover?.startsWith("/api/covers/")) {
+      const snapshot = await getLibrarySnapshot(auth.user.id);
+      const ownsCover = snapshot.books.some((b) => b.coverUrl === trimmedCover);
+      if (!ownsCover) {
+        return NextResponse.json(
+          { error: "Invalid cover URL." },
+          { status: 400 }
+        );
+      }
+    }
 
-    const book = await createBook({
-      ...parsed.data,
-      id,
-      coverUrl: cachedCover
-    });
+    const cachedCover = await cacheCoverAsset(parsed.data.coverUrl, id);
+    const allowCachedCover = Boolean(
+      cachedCover?.startsWith("/api/covers/") &&
+        !trimmedCover?.startsWith("/api/covers/")
+    );
+
+    const book = await createBook(
+      {
+        ...parsed.data,
+        id,
+        coverUrl: cachedCover
+      },
+      auth.user.id,
+      { allowCachedCover }
+    );
 
     return NextResponse.json({ book }, { status: 201 });
   } catch (err) {

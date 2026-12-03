@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isAuthenticated } from "@/lib/auth";
+import { requireSessionUser } from "@/lib/auth";
 import { cacheCoverAsset, searchGoogleBooks, searchOpenLibrary } from "@/lib/book-lookup";
 import { importKindleBooks, updateBook } from "@/lib/storage";
 
@@ -23,9 +23,8 @@ const kindleSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
 
   try {
     const raw = await request.json();
@@ -37,7 +36,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const result = await importKindleBooks(parsed.data.books);
+    const result = await importKindleBooks(parsed.data.books, auth.user.id);
 
     // Enrich newly created Kindle books with verified catalog covers & metadata
     await Promise.all(
@@ -48,14 +47,19 @@ export async function POST(request: Request) {
         const match = gb[0] || ol[0];
         if (!match) return;
         const cachedCover = await cacheCoverAsset(match.coverUrl, book.id);
-        await updateBook(book.id, {
-          coverUrl: cachedCover,
-          synopsis: match.synopsis || book.synopsis,
-          publishedYear: match.publishedYear,
-          pageCount: match.pageCount,
+        await updateBook(
+          book.id,
+          {
+            coverUrl: cachedCover,
+            synopsis: match.synopsis || book.synopsis,
+            publishedYear: match.publishedYear,
+            pageCount: match.pageCount,
           isbn: match.isbn,
           categories: match.categories.length ? match.categories : book.categories
-        });
+          },
+          auth.user.id,
+          { allowCachedCover: Boolean(cachedCover?.startsWith("/api/covers/")) }
+        );
       })
     );
 

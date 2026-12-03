@@ -1,36 +1,48 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  SESSION_COOKIE_NAME,
-  getSessionCookieOptions,
-  isAuthenticated,
-  isPasscodeCustomConfigured,
-  verifyPasscodeInput
+  clearSessionCookieOptions,
+  createUserSession,
+  getSessionUser,
+  isGoogleOAuthConfigured,
+  isHttpsOriginOrRequest,
+  revokeAllUserSessions,
+  revokeCurrentSession,
+  toAuthenticatedUser
 } from "@/lib/auth";
+import { findUserByIdentifier, verifyPassword } from "@/lib/auth-db";
 import {
+  buildIdentifierBucketKey,
   checkAuthRateLimit,
-  clearAuthFailures,
+  checkAuthRateLimits,
+  clearAuthFailuresForKeys,
   extractClientIp,
-  recordAuthFailure
+  recordAuthFailures
 } from "@/lib/auth-rate-limit";
+import { openLibraryDb } from "@/lib/sqlite-store";
 
 const loginSchema = z.object({
-  passcode: z.string().min(1).max(128)
+  identifier: z.string().trim().min(1).max(254),
+  password: z.string().min(1).max(256)
 });
 
-export async function GET() {
-  const authed = await isAuthenticated();
-  return NextResponse.json({
-    authenticated: authed,
-    defaultDevPasscodeHint: !isPasscodeCustomConfigured()
-  });
+export async function GET(request?: Request) {
+  const user = await getSessionUser(request);
+  return NextResponse.json(
+    {
+      authenticated: Boolean(user),
+      user,
+      googleEnabled: isGoogleOAuthConfigured()
+    },
+    { status: 200 }
+  );
 }
 
 function tooManyAttemptsResponse(retryAfterSeconds: number) {
   const mins = Math.max(1, Math.ceil(retryAfterSeconds / 60));
   return NextResponse.json(
     {
-      error: `Too many passcode attempts. Try again in ${mins} minute${mins === 1 ? "" : "s"}.`
+      error: `Too many sign-in attempts. Try again in ${mins} minute${mins === 1 ? "" : "s"}.`
     },
     {
       status: 429,
@@ -51,33 +63,61 @@ export async function POST(request: Request) {
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: "Please enter a passcode." },
+        { error: "Please enter your email or username and password." },
         { status: 400 }
       );
     }
 
+    const identKey = buildIdentifierBucketKey(parsed.data.identifier);
+    const rateKeys = [clientIp, identKey];
+
     // Re-check synchronously after async body parse to prevent parallel HTTP/2 TOCTOU bypass
-    const syncLimit = checkAuthRateLimit(clientIp);
+    const syncLimit = checkAuthRateLimits(rateKeys);
     if (!syncLimit.allowed) {
       return tooManyAttemptsResponse(syncLimit.retryAfterSeconds);
     }
 
-    if (!verifyPasscodeInput(parsed.data.passcode)) {
-      recordAuthFailure(clientIp);
-      return NextResponse.json(
-        { error: "That passcode did not match. Try again." },
-        { status: 401 }
-      );
+    const db = openLibraryDb();
+    try {
+      const user = findUserByIdentifier(db, parsed.data.identifier);
+      if (
+        !user ||
+        !user.passwordHash ||
+        !verifyPassword(parsed.data.password, user.passwordHash)
+      ) {
+        recordAuthFailures(rateKeys);
+        return NextResponse.json(
+          { error: "Invalid email/username or password." },
+          { status: 401 }
+        );
+      }
+
+      if (!user.emailVerifiedAt) {
+        return NextResponse.json(
+          {
+            error: "Please verify your email address before signing in.",
+            code: "EMAIL_NOT_VERIFIED",
+            email: user.email
+          },
+          { status: 403 }
+        );
+      }
+
+      clearAuthFailuresForKeys(rateKeys);
+      const session = createUserSession(db, user.id, {
+        isHttps: isHttpsOriginOrRequest(request),
+        userAgent: request.headers.get("user-agent")
+      });
+
+      const res = NextResponse.json({
+        authenticated: true,
+        user: toAuthenticatedUser(db, user)
+      });
+      res.cookies.set(session.cookieOptions);
+      return res;
+    } finally {
+      db.close();
     }
-
-    clearAuthFailures(clientIp);
-    const forwardedProto = request.headers.get("x-forwarded-proto");
-    const isHttps =
-      forwardedProto === "https" || request.url.startsWith("https://");
-
-    const res = NextResponse.json({ authenticated: true });
-    res.cookies.set(getSessionCookieOptions(isHttps));
-    return res;
   } catch {
     return NextResponse.json(
       { error: "Invalid request payload." },
@@ -86,13 +126,45 @@ export async function POST(request: Request) {
   }
 }
 
-export async function DELETE() {
+export async function DELETE(request?: Request) {
+  let revokeAll = false;
+  if (request) {
+    try {
+      const url = new URL(request.url);
+      if (url.searchParams.get("all") === "true") {
+        revokeAll = true;
+      }
+    } catch {
+      // ignore invalid URL
+    }
+
+    if (!revokeAll) {
+      const contentType = request.headers.get("content-type") || "";
+      if (contentType.includes("application/json")) {
+        try {
+          const body = (await request.json()) as { all?: boolean };
+          if (body?.all === true) revokeAll = true;
+        } catch {
+          // ignore empty/invalid body
+        }
+      }
+    }
+  }
+
+  if (revokeAll) {
+    const user = await getSessionUser(request);
+    if (user) {
+      revokeAllUserSessions(user.id);
+    } else {
+      await revokeCurrentSession(request);
+    }
+  } else {
+    await revokeCurrentSession(request);
+  }
+
   const res = NextResponse.json({ authenticated: false });
-  res.cookies.set({
-    name: SESSION_COOKIE_NAME,
-    value: "",
-    path: "/",
-    maxAge: 0
-  });
+  res.cookies.set(
+    clearSessionCookieOptions(request ? isHttpsOriginOrRequest(request) : false)
+  );
   return res;
 }

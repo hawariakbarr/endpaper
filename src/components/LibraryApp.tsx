@@ -10,8 +10,10 @@ import {
   Notebook,
   Plus,
   Sparkle,
-  Sun
+  Sun,
+  UserCircle
 } from "@phosphor-icons/react";
+import type { AuthenticatedUser } from "@/lib/auth";
 import { BIRTHDAY_CONFIG } from "@/config/birthday";
 import type {
   AnnotationColor,
@@ -39,6 +41,7 @@ import { AddBookModal } from "@/components/AddBookModal";
 import { QuickJumpModal } from "@/components/QuickJumpModal";
 import { BirthdayLetterModal } from "@/components/BirthdayLetterModal";
 import { ReadingWrapUpModal } from "@/components/ReadingWrapUpModal";
+import { AccountModal } from "@/components/AccountModal";
 import {
   formatAttachJobStatus,
   startAttachJobPoll
@@ -47,9 +50,14 @@ import { deleteCachedEbook } from "@/lib/ebook-cache";
 
 interface LibraryAppProps {
   initialSnapshot: LibrarySnapshot;
+  currentUser?: AuthenticatedUser | null;
 }
 
-export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
+export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
+  const [activeUser, setActiveUser] = useState<AuthenticatedUser | null>(
+    currentUser ?? null
+  );
+  const isOwner = Boolean(activeUser?.isOwner);
   const [snapshot, setSnapshot] = useState<LibrarySnapshot>(initialSnapshot);
   const [viewMode, setViewMode] = useState<"shelf" | "index">("shelf");
   const [shelfScope, setShelfScope] = useState<ShelfScope>({ kind: "all" });
@@ -65,8 +73,9 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showQuickJump, setShowQuickJump] = useState(false);
   const [showReadingWrapUp, setShowReadingWrapUp] = useState(false);
+  const [showAccountModal, setShowAccountModal] = useState(false);
   const [showBirthdayLetter, setShowBirthdayLetter] = useState(
-    !initialSnapshot.settings.birthdayLetterSeen
+    isOwner && !initialSnapshot.settings.birthdayLetterSeen
   );
   const [backgroundAttachJobs, setBackgroundAttachJobs] = useState<
     Array<{ job: EbookAttachJobSnapshot; bookTitle: string }>
@@ -578,6 +587,7 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
     showAddModal ||
     showQuickJump ||
     showReadingWrapUp ||
+    showAccountModal ||
     showBirthdayLetter ||
     switcherOpen;
 
@@ -634,7 +644,11 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
                 setOpenBookState({ bookId: personalJournalBook.id })
               }
               className="lbl box-btn hidden md:inline-flex"
-              title="Open Mila's permanent random journal"
+              title={
+                currentUser?.isOwner
+                  ? "Open Mila's permanent Personal Journal"
+                  : "Open your Personal Journal"
+              }
             >
               <Notebook size={14} />
               Journal
@@ -715,6 +729,22 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
               <Sun size={15} />
             )}
           </button>
+
+          {currentUser && (
+            <button
+              type="button"
+              onClick={() => setShowAccountModal(true)}
+              className="lbl box-btn hidden h-9 px-2.5 md:inline-flex"
+              aria-label="Account"
+              data-testid="desktop-account-btn"
+              title={currentUser.displayName || currentUser.email}
+            >
+              <UserCircle size={16} />
+              <span className="hidden lg:inline">
+                {currentUser.displayName || currentUser.username || "Account"}
+              </span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -774,14 +804,16 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
             >
               Wrap-Up
             </button>
-            <button
-              type="button"
-              onClick={() => setShowBirthdayLetter(true)}
-              className="lbl inline-flex items-center gap-1.5 rounded-full bg-[var(--sheet)]/90 px-3 py-1.5 text-[11px] text-[var(--ink)] shadow-xs hover:text-[var(--cobalt)]"
-            >
-              <EnvelopeSimple size={13} />
-              Birthday Note
-            </button>
+            {isOwner && (
+              <button
+                type="button"
+                onClick={() => setShowBirthdayLetter(true)}
+                className="lbl inline-flex items-center gap-1.5 rounded-full bg-[var(--sheet)]/90 px-3 py-1.5 text-[11px] text-[var(--ink)] shadow-xs hover:text-[var(--cobalt)]"
+              >
+                <EnvelopeSimple size={13} />
+                Birthday Note
+              </button>
+            )}
             <span className="mono hidden rounded-full bg-[var(--sheet)]/80 px-2.5 py-1 text-[10px] text-[var(--muted)] sm:inline">
               {snapshot.storageMode === "supabase" ? "Cloud Sync" : "Local"}
             </span>
@@ -816,7 +848,11 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
             type="button"
             onClick={() => setOpenBookState({ bookId: personalJournalBook.id })}
             className="mobile-dock-btn"
-            aria-label="Open Mila's journal"
+            aria-label={
+              currentUser?.isOwner
+                ? "Open Mila's journal"
+                : "Open Personal Journal"
+            }
           >
             <Notebook size={17} />
             <span>Journal</span>
@@ -853,36 +889,66 @@ export function LibraryApp({ initialSnapshot }: LibraryAppProps) {
           <span>Wrap-Up</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setShowBirthdayLetter(true)}
-          className="mobile-dock-btn"
-          aria-label="Open birthday note"
-        >
-          <EnvelopeSimple size={17} />
-          <span>Note</span>
-        </button>
+        {isOwner && (
+          <button
+            type="button"
+            onClick={() => setShowBirthdayLetter(true)}
+            className="mobile-dock-btn"
+            aria-label="Open birthday note"
+          >
+            <EnvelopeSimple size={17} />
+            <span>Note</span>
+          </button>
+        )}
+
+        {currentUser && (
+          <button
+            type="button"
+            onClick={() => setShowAccountModal(true)}
+            className="mobile-dock-btn"
+            aria-label="Account"
+            data-testid="mobile-account-btn"
+          >
+            <UserCircle size={17} />
+            <span>Account</span>
+          </button>
+        )}
       </nav>
 
       {/* Paper grain overlay */}
       <div className="grain" aria-hidden="true" />
 
       {/* Overlays & Modals */}
-      <BirthdayLetterModal
-        open={showBirthdayLetter}
-        onClose={() => void handleCloseBirthdayLetter()}
-        onOpenStoryStudio={
-          snapshot.books.some((b) => b.isBirthdayEdition)
-            ? () => {
-                const bday = snapshot.books.find((b) => b.isBirthdayEdition);
-                void handleCloseBirthdayLetter();
-                if (bday) {
-                  setOpenBookState({ bookId: bday.id });
+      {isOwner && (
+        <BirthdayLetterModal
+          open={showBirthdayLetter}
+          onClose={() => void handleCloseBirthdayLetter()}
+          onOpenStoryStudio={
+            snapshot.books.some((b) => b.isBirthdayEdition)
+              ? () => {
+                  const bday = snapshot.books.find((b) => b.isBirthdayEdition);
+                  void handleCloseBirthdayLetter();
+                  if (bday) {
+                    setOpenBookState({ bookId: bday.id });
+                  }
                 }
-              }
-            : undefined
-        }
-      />
+              : undefined
+          }
+        />
+      )}
+
+      {activeUser && (
+        <AccountModal
+          open={showAccountModal}
+          onClose={() => setShowAccountModal(false)}
+          user={activeUser}
+          onPasswordSet={() =>
+            setActiveUser((prev) =>
+              prev ? { ...prev, hasPassword: true } : prev
+            )
+          }
+        />
+      )}
 
       <AddBookModal
         open={showAddModal}

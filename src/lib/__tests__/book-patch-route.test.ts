@@ -38,7 +38,17 @@ const cacheCoverAssetMock = vi.fn(
 );
 
 vi.mock("@/lib/auth", () => ({
-  isAuthenticated: vi.fn(async () => true)
+  requireSessionUser: vi.fn(async () => ({
+    user: {
+      id: "user-owner-mila",
+      email: "mila@endpaper.local",
+      username: "mila",
+      displayName: "Mila",
+      isOwner: true,
+      hasPassword: true,
+      googleConnected: false
+    }
+  }))
 }));
 
 vi.mock("@/lib/book-lookup", () => ({
