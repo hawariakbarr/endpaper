@@ -947,6 +947,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
               prev ? { ...prev, hasPassword: true } : prev
             )
           }
+          onProfileUpdated={(updated) => setActiveUser(updated)}
         />
       )}
 

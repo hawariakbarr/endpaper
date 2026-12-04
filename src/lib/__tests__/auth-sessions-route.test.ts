@@ -2,7 +2,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DELETE as authDelete, GET as authGet, POST as authPost } from "@/app/api/auth/route";
+import {
+  DELETE as authDelete,
+  GET as authGet,
+  PATCH as authPatch,
+  POST as authPost
+} from "@/app/api/auth/route";
 import { createUser, hashPassword, hashToken } from "@/lib/auth-db";
 import { resetAuthRateLimiter } from "@/lib/auth-rate-limit";
 import { openLibraryDb } from "@/lib/sqlite-store";
@@ -269,5 +274,104 @@ describe("auth route: password sign-in, DB-backed sessions, rate limiting, and s
     );
     expect((await check2After.json()).authenticated).toBe(false);
     expect((await check3After.json()).authenticated).toBe(false);
+  });
+
+  it("PATCH /api/auth updates displayName and username with uniqueness and format validation", async () => {
+    const unauthed = await authPatch(
+      new Request("http://localhost:3000/api/auth", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ displayName: "Nope", username: "nope" })
+      })
+    );
+    expect(unauthed.status).toBe(401);
+
+    const db = openLibraryDb();
+    try {
+      createUser(db, {
+        email: "alice@example.com",
+        username: "alice_reads",
+        displayName: "Alice",
+        passwordHash: hashPassword("alice-password-9"),
+        emailVerifiedAt: new Date().toISOString()
+      });
+      createUser(db, {
+        email: "bob@example.com",
+        username: "bob_books",
+        displayName: "Bob",
+        passwordHash: hashPassword("bob-password-9"),
+        emailVerifiedAt: new Date().toISOString()
+      });
+    } finally {
+      db.close();
+    }
+
+    const loginRes = await authPost(
+      new Request("http://localhost:3000/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-client-ip": "203.0.113.40" },
+        body: JSON.stringify({ identifier: "alice@example.com", password: "alice-password-9" })
+      })
+    );
+    const cookie = extractCookieValue(loginRes.headers.get("set-cookie"), "ex_libris_mila_session")!;
+
+    const badUsername = await authPatch(
+      new Request("http://localhost:3000/api/auth", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `ex_libris_mila_session=${cookie}`
+        },
+        body: JSON.stringify({ displayName: "Alice W", username: "ab" })
+      })
+    );
+    expect(badUsername.status).toBe(400);
+
+    const dupUsername = await authPatch(
+      new Request("http://localhost:3000/api/auth", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `ex_libris_mila_session=${cookie}`
+        },
+        body: JSON.stringify({ displayName: "Alice W", username: "BOB_BOOKS" })
+      })
+    );
+    expect(dupUsername.status).toBe(409);
+
+    const updatedRes = await authPatch(
+      new Request("http://localhost:3000/api/auth", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `ex_libris_mila_session=${cookie}`
+        },
+        body: JSON.stringify({ displayName: "Alice Wonder", username: "alice.w" })
+      })
+    );
+    expect(updatedRes.status).toBe(200);
+    const updatedJson = (await updatedRes.json()) as {
+      user: { displayName: string | null; username: string | null; email: string };
+    };
+    expect(updatedJson.user.displayName).toBe("Alice Wonder");
+    expect(updatedJson.user.username).toBe("alice.w");
+    expect(updatedJson.user.email).toBe("alice@example.com");
+
+    const clearedUsername = await authPatch(
+      new Request("http://localhost:3000/api/auth", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `ex_libris_mila_session=${cookie}`
+        },
+        body: JSON.stringify({ displayName: "Alice W", username: "" })
+      })
+    );
+    expect(clearedUsername.status).toBe(200);
+    const clearedJson = (await clearedUsername.json()) as {
+      user: { displayName: string | null; username: string | null };
+    };
+    expect(clearedJson.user.displayName).toBe("Alice W");
+    expect(clearedJson.user.username).toBeNull();
   });
 });

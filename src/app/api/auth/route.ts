@@ -6,11 +6,18 @@ import {
   getSessionUser,
   isGoogleOAuthConfigured,
   isHttpsOriginOrRequest,
+  requireSessionUser,
   revokeAllUserSessions,
   revokeCurrentSession,
   toAuthenticatedUser
 } from "@/lib/auth";
-import { findUserByIdentifier, verifyPassword } from "@/lib/auth-db";
+import {
+  findUserByIdentifier,
+  findUserByUsername,
+  normalizeUsername,
+  updateUser,
+  verifyPassword
+} from "@/lib/auth-db";
 import {
   buildIdentifierBucketKey,
   checkAuthRateLimit,
@@ -24,6 +31,21 @@ import { openLibraryDb } from "@/lib/sqlite-store";
 const loginSchema = z.object({
   identifier: z.string().trim().min(1).max(254),
   password: z.string().min(1).max(256)
+});
+
+const updateProfileSchema = z.object({
+  displayName: z
+    .string()
+    .trim()
+    .max(80, "Display name must be 80 characters or fewer.")
+    .optional()
+    .or(z.literal("")),
+  username: z
+    .string()
+    .trim()
+    .max(32, "Username must be 32 characters or fewer.")
+    .optional()
+    .or(z.literal(""))
 });
 
 export async function GET(request?: Request) {
@@ -167,4 +189,72 @@ export async function DELETE(request?: Request) {
     clearSessionCookieOptions(request ? isHttpsOriginOrRequest(request) : false)
   );
   return res;
+}
+
+export async function PATCH(request: Request) {
+  const auth = await requireSessionUser(request);
+  if (auth.response) return auth.response;
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json(
+      { error: "Invalid request payload." },
+      { status: 400 }
+    );
+  }
+
+  const parsed = updateProfileSchema.safeParse(body);
+  if (!parsed.success) {
+    const firstIssue = parsed.error.issues[0];
+    return NextResponse.json(
+      { error: firstIssue?.message || "Invalid profile details." },
+      { status: 400 }
+    );
+  }
+
+  const rawUsername = parsed.data.username?.trim() || "";
+  const username = rawUsername ? normalizeUsername(rawUsername) : null;
+  if (username && (username.length < 3 || !/^[a-z0-9_.-]+$/.test(username))) {
+    return NextResponse.json(
+      {
+        error:
+          "Username must be at least 3 characters and use only letters, numbers, dots, underscores, or hyphens."
+      },
+      { status: 400 }
+    );
+  }
+
+  const displayName = parsed.data.displayName?.trim() || null;
+
+  const db = openLibraryDb();
+  try {
+    if (username) {
+      const conflict = findUserByUsername(db, username);
+      if (conflict && conflict.id !== auth.user.id) {
+        return NextResponse.json(
+          { error: "This username is already taken." },
+          { status: 409 }
+        );
+      }
+    }
+
+    const updated = updateUser(db, auth.user.id, {
+      displayName,
+      username
+    });
+    if (!updated) {
+      return NextResponse.json(
+        { error: "Account not found." },
+        { status: 404 }
+      );
+    }
+
+    return NextResponse.json({
+      user: toAuthenticatedUser(db, updated)
+    });
+  } finally {
+    db.close();
+  }
 }

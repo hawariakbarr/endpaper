@@ -9,16 +9,25 @@ interface AccountModalProps {
   onClose: () => void;
   user: AuthenticatedUser;
   onPasswordSet?: () => void;
+  onProfileUpdated?: (user: AuthenticatedUser) => void;
 }
 
 export function AccountModal({
   open,
   onClose,
   user,
-  onPasswordSet
+  onPasswordSet,
+  onProfileUpdated
 }: AccountModalProps) {
   const [signingOut, setSigningOut] = useState<"current" | "all" | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [displayNameInput, setDisplayNameInput] = useState(user.displayName ?? "");
+  const [usernameInput, setUsernameInput] = useState(user.username ?? "");
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileSuccess, setProfileSuccess] = useState<string | null>(null);
 
   const [hasPassword, setHasPassword] = useState(user.hasPassword);
   const [currentPassword, setCurrentPassword] = useState("");
@@ -33,6 +42,13 @@ export function AccountModal({
   }, [user.hasPassword]);
 
   useEffect(() => {
+    if (!editingProfile) {
+      setDisplayNameInput(user.displayName ?? "");
+      setUsernameInput(user.username ?? "");
+    }
+  }, [user.displayName, user.username, editingProfile]);
+
+  useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -42,6 +58,49 @@ export function AccountModal({
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const handleProfileSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProfileError(null);
+    setProfileSuccess(null);
+
+    const trimmedUsername = usernameInput.trim();
+    if (
+      trimmedUsername &&
+      (trimmedUsername.length < 3 || !/^[a-zA-Z0-9_.-]+$/.test(trimmedUsername))
+    ) {
+      setProfileError(
+        "Username must be at least 3 characters (letters, numbers, dots, underscores, or hyphens)."
+      );
+      return;
+    }
+
+    setSavingProfile(true);
+    try {
+      const res = await fetch("/api/auth", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          displayName: displayNameInput.trim(),
+          username: trimmedUsername
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setProfileError(data.error || "Failed to update profile.");
+        return;
+      }
+      if (data.user) {
+        onProfileUpdated?.(data.user as AuthenticatedUser);
+      }
+      setEditingProfile(false);
+      setProfileSuccess("Profile updated.");
+    } catch {
+      setProfileError("Network error while updating profile.");
+    } finally {
+      setSavingProfile(false);
+    }
+  };
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -143,46 +202,140 @@ export function AccountModal({
           </button>
         </div>
 
-        <dl className="mt-4 space-y-3 text-sm">
-          <div className="flex items-baseline justify-between gap-4 border-b border-[var(--hairline)] pb-2.5">
-            <dt className="lbl text-[var(--muted)]">Display Name</dt>
-            <dd className="font-medium text-[var(--ink)]">
-              {user.displayName || user.username || "Reader"}
-            </dd>
-          </div>
-          <div className="flex items-baseline justify-between gap-4 border-b border-[var(--hairline)] pb-2.5">
-            <dt className="lbl text-[var(--muted)]">Username</dt>
-            <dd className="mono text-xs text-[var(--ink)]">
-              {user.username ? `@${user.username}` : "Not set"}
-            </dd>
-          </div>
-          <div className="flex items-baseline justify-between gap-4 border-b border-[var(--hairline)] pb-2.5">
-            <dt className="lbl text-[var(--muted)]">Email</dt>
-            <dd className="truncate text-xs text-[var(--ink)]">{user.email}</dd>
-          </div>
-          <div className="flex items-baseline justify-between gap-4 border-b border-[var(--hairline)] pb-2.5">
-            <dt className="lbl text-[var(--muted)]">Sign-In Method</dt>
-            <dd className="mono rounded-full bg-[var(--surface)] px-2.5 py-0.5 text-[11px] text-[var(--ink)]">
-              {user.googleConnected
-                ? hasPassword
-                  ? "Google + Password"
-                  : "Google"
-                : "Password"}
-            </dd>
-          </div>
-          <div className="flex items-baseline justify-between gap-4 pb-1">
-            <dt className="lbl text-[var(--muted)]">Google Sign-In</dt>
-            <dd
-              className={
-                user.googleConnected
-                  ? "mono rounded-full bg-[var(--cobalt)]/10 px-2.5 py-0.5 text-[11px] text-[var(--cobalt)]"
-                  : "mono rounded-full bg-[var(--surface)] px-2.5 py-0.5 text-[11px] text-[var(--muted)]"
-              }
+        {editingProfile ? (
+          <form onSubmit={handleProfileSubmit} className="mt-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="lbl text-[var(--cobalt)]">Edit Profile</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingProfile(false);
+                  setProfileError(null);
+                  setDisplayNameInput(user.displayName ?? "");
+                  setUsernameInput(user.username ?? "");
+                }}
+                className="lbl text-[11px] text-[var(--muted)] hover:text-[var(--ink)]"
+              >
+                Cancel
+              </button>
+            </div>
+            <div>
+              <label
+                htmlFor="account-display-name"
+                className="lbl block text-[var(--muted)]"
+              >
+                Display Name
+              </label>
+              <input
+                id="account-display-name"
+                type="text"
+                maxLength={80}
+                value={displayNameInput}
+                onChange={(e) => setDisplayNameInput(e.target.value)}
+                placeholder="Your name"
+                className="stationery-input mt-1 h-10 w-full px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="account-username"
+                className="lbl block text-[var(--muted)]"
+              >
+                Username (optional)
+              </label>
+              <input
+                id="account-username"
+                type="text"
+                maxLength={32}
+                value={usernameInput}
+                onChange={(e) => setUsernameInput(e.target.value)}
+                placeholder="e.g. mila_reads"
+                className="stationery-input mt-1 h-10 w-full px-3 text-sm"
+              />
+            </div>
+            <div>
+              <span className="lbl block text-[var(--muted)]">Email (read-only)</span>
+              <p className="mt-1 truncate text-xs text-[var(--muted)]">{user.email}</p>
+            </div>
+            {profileError && (
+              <p role="alert" className="text-xs text-[var(--danger)]">
+                {profileError}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={savingProfile}
+              className="lbl box-btn box-btn-solid h-10 w-full"
             >
-              {user.googleConnected ? "Connected" : "Not connected"}
-            </dd>
+              {savingProfile ? "Saving..." : "Save Profile"}
+            </button>
+          </form>
+        ) : (
+          <div className="mt-4">
+            <div className="mb-2 flex items-center justify-between">
+              <h3 className="lbl text-[var(--cobalt)]">Profile</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileSuccess(null);
+                  setProfileError(null);
+                  setEditingProfile(true);
+                }}
+                className="lbl box-btn h-7 px-2.5 text-[11px]"
+              >
+                Edit
+              </button>
+            </div>
+            {profileSuccess && (
+              <p
+                role="status"
+                className="mb-2 rounded-lg bg-[var(--surface)] px-3 py-2 text-xs text-[var(--cobalt)]"
+              >
+                {profileSuccess}
+              </p>
+            )}
+            <dl className="space-y-3 text-sm">
+              <div className="flex items-baseline justify-between gap-4 border-b border-[var(--hairline)] pb-2.5">
+                <dt className="lbl text-[var(--muted)]">Display Name</dt>
+                <dd className="font-medium text-[var(--ink)]">
+                  {user.displayName || user.username || "Reader"}
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-4 border-b border-[var(--hairline)] pb-2.5">
+                <dt className="lbl text-[var(--muted)]">Username</dt>
+                <dd className="mono text-xs text-[var(--ink)]">
+                  {user.username ? `@${user.username}` : "Not set"}
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-4 border-b border-[var(--hairline)] pb-2.5">
+                <dt className="lbl text-[var(--muted)]">Email</dt>
+                <dd className="truncate text-xs text-[var(--ink)]">{user.email}</dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-4 border-b border-[var(--hairline)] pb-2.5">
+                <dt className="lbl text-[var(--muted)]">Sign-In Method</dt>
+                <dd className="mono rounded-full bg-[var(--surface)] px-2.5 py-0.5 text-[11px] text-[var(--ink)]">
+                  {user.googleConnected
+                    ? hasPassword
+                      ? "Google + Password"
+                      : "Google"
+                    : "Password"}
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-4 pb-1">
+                <dt className="lbl text-[var(--muted)]">Google Sign-In</dt>
+                <dd
+                  className={
+                    user.googleConnected
+                      ? "mono rounded-full bg-[var(--cobalt)]/10 px-2.5 py-0.5 text-[11px] text-[var(--cobalt)]"
+                      : "mono rounded-full bg-[var(--surface)] px-2.5 py-0.5 text-[11px] text-[var(--muted)]"
+                  }
+                >
+                  {user.googleConnected ? "Connected" : "Not connected"}
+                </dd>
+              </div>
+            </dl>
           </div>
-        </dl>
+        )}
 
         <form
           onSubmit={handlePasswordSubmit}
