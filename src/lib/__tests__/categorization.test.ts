@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -311,17 +312,14 @@ describe("CSV Custom Shelf Extraction (Ticket 04)", () => {
 });
 
 describe("Local Storage Collections, Auto-Backfill, CSV Import & v1/v2 Backup Restore", () => {
-  const dataFile = path.join(process.cwd(), ".data", "library.json");
-  let originalRaw: string | null = null;
+  let prevCwd: string;
+  let tempDir: string;
 
   beforeAll(() => {
-    for (const suffix of [".db", ".db-wal", ".db-shm", ".json.bak"]) {
-      const p = path.join(path.dirname(dataFile), `library${suffix}`);
-      if (fs.existsSync(p)) fs.unlinkSync(p);
-    }
-    if (fs.existsSync(dataFile)) {
-      originalRaw = fs.readFileSync(dataFile, "utf8");
-    }
+    prevCwd = process.cwd();
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "endpaper-cat-"));
+    process.chdir(tempDir);
+    const dataFile = path.join(tempDir, ".data", "library.json");
     fs.mkdirSync(path.dirname(dataFile), { recursive: true });
     // Simulate an existing pre-upgrade library WITHOUT collections or genre fields
     const legacyStore = {
@@ -351,15 +349,8 @@ describe("Local Storage Collections, Auto-Backfill, CSV Import & v1/v2 Backup Re
   });
 
   afterAll(() => {
-    for (const suffix of [".db", ".db-wal", ".db-shm", ".json.bak"]) {
-      const p = path.join(path.dirname(dataFile), `library${suffix}`);
-      if (fs.existsSync(p)) fs.unlinkSync(p);
-    }
-    if (originalRaw !== null) {
-      fs.writeFileSync(dataFile, originalRaw, "utf8");
-    } else if (fs.existsSync(dataFile)) {
-      fs.unlinkSync(dataFile);
-    }
+    process.chdir(prevCwd);
+    fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
   it("loads existing pre-upgrade libraries with zero forced collections and auto-backfilled Genres", async () => {
