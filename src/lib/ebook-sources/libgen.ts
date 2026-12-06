@@ -5,6 +5,8 @@ import type { EbookFormat, EbookMatch } from "@/types/library";
 import {
   MAX_EBOOK_BYTES,
   REMOTE_EBOOK_SIZE_ERROR,
+  createAbortError,
+  isAbortError,
   isBlockedMetadataHost,
   parseSizeStringToBytes
 } from "@/lib/ebook-storage";
@@ -51,6 +53,7 @@ export interface ResolveLibgenOptions {
   minThrottleProbeMs?: number;
   progressIntervalMs?: number;
   onProgress?: (event: LibgenProgressEvent) => void;
+  signal?: AbortSignal;
 }
 
 export interface ResolvedLibgenBuffer {
@@ -228,16 +231,22 @@ async function fetchWithTimeout(
   url: string,
   init: RequestInit & { timeoutMs: number }
 ): Promise<Response> {
-  const { timeoutMs, ...rest } = init;
+  const { timeoutMs, signal: outerSignal, ...rest } = init;
+  if (outerSignal?.aborted) {
+    throw createAbortError(outerSignal);
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const combinedSignal = outerSignal
+    ? AbortSignal.any([controller.signal, outerSignal])
+    : controller.signal;
   const proxyUrl = getLibgenProxyUrl();
   try {
     if (proxyUrl) {
       const proxyFn = customProxyFetcherForTests ?? fetchViaSocksProxy;
-      return await proxyFn(url, { ...rest, signal: controller.signal }, proxyUrl);
+      return await proxyFn(url, { ...rest, signal: combinedSignal }, proxyUrl);
     }
-    return await fetch(url, { ...rest, signal: controller.signal });
+    return await fetch(url, { ...rest, signal: combinedSignal });
   } finally {
     clearTimeout(timer);
   }
@@ -268,6 +277,7 @@ async function fetchWithSafeRedirects(
         redirect: "manual"
       });
     } catch (err) {
+      if (init.signal?.aborted || isAbortError(err)) throw err;
       if (err instanceof LibgenDownloadError) throw err;
       throw new LibgenDownloadError(
         `LibGen request failed: ${err instanceof Error ? err.message : String(err)}`
@@ -299,6 +309,9 @@ async function readResponseBytesBounded(
   maxBytes: number,
   options?: ResolveLibgenOptions
 ): Promise<Buffer> {
+  if (options?.signal?.aborted) {
+    throw createAbortError(options.signal);
+  }
   const rawLen = res.headers.get("content-length");
   const parsedLen = rawLen ? Number(rawLen) : NaN;
   const totalBytes =
@@ -314,6 +327,7 @@ async function readResponseBytesBounded(
   const progressIntervalMs =
     options?.progressIntervalMs ?? DEFAULT_PROGRESS_INTERVAL_MS;
   const onProgress = options?.onProgress;
+  const signal = options?.signal;
 
   const reader = res.body?.getReader();
   if (!reader) {
@@ -321,10 +335,14 @@ async function readResponseBytesBounded(
     try {
       ab = await res.arrayBuffer();
     } catch (err) {
+      if (signal?.aborted || isAbortError(err)) throw err;
       if (err instanceof LibgenDownloadError) throw err;
       throw new LibgenDownloadError(
         `LibGen CDN stream failed: ${err instanceof Error ? err.message : String(err)}`
       );
+    }
+    if (signal?.aborted) {
+      throw createAbortError(signal);
     }
     if (ab.byteLength > maxBytes) {
       throw new Error(SIZE_LIMIT_ERROR_MESSAGE);
@@ -368,14 +386,18 @@ async function readResponseBytesBounded(
   };
 
   const readChunkWithTimeout = async (timeoutMs: number) => {
+    if (signal?.aborted) {
+      throw createAbortError(signal);
+    }
     if (timeoutMs <= 0) {
       throw new LibgenDownloadError(
         `LibGen CDN download timed out after ${(total / (1024 * 1024)).toFixed(1)} MB.`
       );
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
     try {
-      return await Promise.race([
+      const racers: Promise<ReadableStreamReadResult<Uint8Array>>[] = [
         reader.read(),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
@@ -386,9 +408,22 @@ async function readResponseBytesBounded(
             );
           }, timeoutMs);
         })
-      ]);
+      ];
+      if (signal) {
+        racers.push(
+          new Promise<never>((_, reject) => {
+            onAbort = () => {
+              void reader.cancel().catch(() => {});
+              reject(createAbortError(signal));
+            };
+            signal.addEventListener("abort", onAbort, { once: true });
+          })
+        );
+      }
+      return await Promise.race(racers);
     } finally {
       if (timer !== undefined) clearTimeout(timer);
+      if (onAbort && signal) signal.removeEventListener("abort", onAbort);
     }
   };
 
@@ -428,6 +463,9 @@ async function readResponseBytesBounded(
     }
   } catch (err) {
     await reader.cancel().catch(() => {});
+    if (signal?.aborted || isAbortError(err)) {
+      throw signal?.aborted ? createAbortError(signal) : err;
+    }
     if (err instanceof Error && err.message === SIZE_LIMIT_ERROR_MESSAGE) {
       throw err;
     }
@@ -593,12 +631,16 @@ export async function resolveLibgenBuffer(
   sourceRef: string,
   options?: ResolveLibgenOptions
 ): Promise<ResolvedLibgenBuffer> {
+  if (options?.signal?.aborted) {
+    throw createAbortError(options.signal);
+  }
   const md5 = parseLibgenSourceRef(sourceRef);
   const domain = getLibgenDomain();
 
   const adsRes = await fetchWithSafeRedirects(`${domain}/ads.php?md5=${md5}`, {
     timeoutMs: ADS_TIMEOUT_MS,
-    headers: { "user-agent": BROWSER_UA }
+    headers: { "user-agent": BROWSER_UA },
+    signal: options?.signal
   });
   if (!adsRes.ok) {
     throw new LibgenDownloadError(
@@ -619,7 +661,8 @@ export async function resolveLibgenBuffer(
 
   const cdnRes = await fetchWithSafeRedirects(getUrl, {
     timeoutMs: CDN_TIMEOUT_MS,
-    headers: { "user-agent": BROWSER_UA }
+    headers: { "user-agent": BROWSER_UA },
+    signal: options?.signal
   });
   if (!cdnRes.ok) {
     throw new LibgenDownloadError(
