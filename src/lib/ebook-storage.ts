@@ -160,6 +160,187 @@ export function isApprovedRemoteEbookUrl(
   return false;
 }
 
+export interface StreamByteProgress {
+  receivedBytes: number;
+  totalBytes?: number;
+  speedBytesPerSec: number;
+}
+
+const DEFAULT_PROGRESS_INTERVAL_MS = 200;
+
+export function createAbortError(signal?: AbortSignal): Error {
+  const reason = signal?.reason;
+  if (reason instanceof Error && reason.name === "AbortError") {
+    return reason;
+  }
+  const message =
+    typeof reason === "string" && reason.trim()
+      ? reason
+      : reason instanceof Error && reason.message
+        ? reason.message
+        : "The operation was aborted.";
+  return new DOMException(message, "AbortError");
+}
+
+export function isAbortError(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    (err as { name?: string }).name === "AbortError"
+  );
+}
+
+/**
+ * Wraps `fetch` with a request timeout while still honoring an optional caller
+ * `AbortSignal` so either timeout or caller cancellation aborts promptly.
+ */
+export async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const outerSignal = init.signal;
+  if (outerSignal?.aborted) {
+    throw createAbortError(outerSignal);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const combinedSignal = outerSignal
+    ? AbortSignal.any([controller.signal, outerSignal])
+    : controller.signal;
+  try {
+    return await fetch(url, { ...init, signal: combinedSignal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Reads a fetch Response body up to `maxBytes` while emitting throttled
+ * byte-level progress callbacks (~200 ms by default, plus first chunk and final).
+ */
+export async function readResponseBytesWithProgress(
+  res: Response,
+  opts: {
+    maxBytes?: number;
+    progressIntervalMs?: number;
+    onProgress?: (event: StreamByteProgress) => void;
+    signal?: AbortSignal;
+  } = {}
+): Promise<Buffer> {
+  if (opts.signal?.aborted) {
+    throw createAbortError(opts.signal);
+  }
+  const maxBytes = opts.maxBytes ?? MAX_EBOOK_BYTES;
+  const progressIntervalMs =
+    opts.progressIntervalMs ?? DEFAULT_PROGRESS_INTERVAL_MS;
+  const onProgress = opts.onProgress;
+
+  const rawLen = res.headers.get("content-length");
+  const parsedLen = rawLen ? Number(rawLen) : NaN;
+  const totalBytes =
+    Number.isFinite(parsedLen) && parsedLen > 0 ? parsedLen : undefined;
+  if (totalBytes !== undefined && totalBytes > maxBytes) {
+    throw new Error(REMOTE_EBOOK_SIZE_ERROR);
+  }
+
+  if (!res.body) {
+    const ab = await res.arrayBuffer();
+    if (opts.signal?.aborted) {
+      throw createAbortError(opts.signal);
+    }
+    if (ab.byteLength > maxBytes) {
+      throw new Error(REMOTE_EBOOK_SIZE_ERROR);
+    }
+    if (onProgress) {
+      onProgress({
+        receivedBytes: ab.byteLength,
+        ...(totalBytes !== undefined ? { totalBytes } : {}),
+        speedBytesPerSec: ab.byteLength
+      });
+    }
+    return Buffer.from(ab);
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  const startedAt = Date.now();
+  let lastProgressAt = 0;
+  let lastEmittedBytes = -1;
+  let total = 0;
+
+  const emitProgress = (force = false) => {
+    if (!onProgress) return;
+    if (force && total === lastEmittedBytes) return;
+    const now = Date.now();
+    if (
+      !force &&
+      progressIntervalMs > 0 &&
+      lastProgressAt > 0 &&
+      now - lastProgressAt < progressIntervalMs
+    ) {
+      return;
+    }
+    lastProgressAt = now;
+    lastEmittedBytes = total;
+    const elapsedSec = Math.max((now - startedAt) / 1000, 0.001);
+    onProgress({
+      receivedBytes: total,
+      ...(totalBytes !== undefined ? { totalBytes } : {}),
+      speedBytesPerSec: total / elapsedSec
+    });
+  };
+
+  const readNextChunk = async () => {
+    if (!opts.signal) return reader.read();
+    if (opts.signal.aborted) {
+      await reader.cancel().catch(() => undefined);
+      throw createAbortError(opts.signal);
+    }
+    let onAbort: (() => void) | undefined;
+    try {
+      return await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => {
+          onAbort = () => {
+            void reader.cancel().catch(() => undefined);
+            reject(createAbortError(opts.signal));
+          };
+          opts.signal!.addEventListener("abort", onAbort, { once: true });
+        })
+      ]);
+    } finally {
+      if (onAbort) {
+        opts.signal.removeEventListener("abort", onAbort);
+      }
+    }
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await readNextChunk();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new Error(REMOTE_EBOOK_SIZE_ERROR);
+        }
+        chunks.push(value);
+        emitProgress(false);
+      }
+    }
+  } catch (err) {
+    await reader.cancel().catch(() => undefined);
+    if (opts.signal?.aborted) {
+      throw createAbortError(opts.signal);
+    }
+    throw err;
+  }
+  emitProgress(true);
+  return Buffer.concat(chunks, total);
+}
+
 /**
  * Performs an SSRF-safe bounded remote download with manual redirect validation
  * before every hop and streaming byte-limit enforcement (never buffers > maxBytes).
@@ -171,12 +352,22 @@ export async function fetchApprovedRemoteBuffer(
     maxBytes?: number;
     timeoutMs?: number;
     headers?: Record<string, string>;
+    progressIntervalMs?: number;
+    onProgress?: (event: StreamByteProgress) => void;
+    signal?: AbortSignal;
   } = {}
 ): Promise<Buffer> {
+  if (opts.signal?.aborted) {
+    throw createAbortError(opts.signal);
+  }
   const maxBytes = opts.maxBytes ?? MAX_EBOOK_BYTES;
   const timeoutMs = opts.timeoutMs ?? 25000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onOuterAbort = () => {
+    controller.abort(createAbortError(opts.signal));
+  };
+  opts.signal?.addEventListener("abort", onOuterAbort, { once: true });
 
   try {
     let currentUrl = initialUrl;
@@ -210,37 +401,15 @@ export async function fetchApprovedRemoteBuffer(
       throw new Error(`Could not download remote ebook (HTTP ${res.status}).`);
     }
 
-    const declaredLen = Number(res.headers.get("content-length") || 0);
-    if (declaredLen > maxBytes) {
-      throw new Error(REMOTE_EBOOK_SIZE_ERROR);
-    }
-
-    if (!res.body) {
-      const ab = await res.arrayBuffer();
-      if (ab.byteLength > maxBytes) {
-        throw new Error(REMOTE_EBOOK_SIZE_ERROR);
-      }
-      return Buffer.from(ab);
-    }
-
-    const reader = res.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        total += value.byteLength;
-        if (total > maxBytes) {
-          await reader.cancel().catch(() => undefined);
-          throw new Error(REMOTE_EBOOK_SIZE_ERROR);
-        }
-        chunks.push(value);
-      }
-    }
-    return Buffer.concat(chunks, total);
+    return await readResponseBytesWithProgress(res, {
+      maxBytes,
+      progressIntervalMs: opts.progressIntervalMs,
+      onProgress: opts.onProgress,
+      signal: controller.signal
+    });
   } finally {
     clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", onOuterAbort);
   }
 }
 

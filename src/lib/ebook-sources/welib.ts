@@ -2,9 +2,11 @@ import path from "node:path";
 import zlib from "node:zlib";
 import {
   MAX_EBOOK_BYTES,
-  REMOTE_EBOOK_SIZE_ERROR,
+  createAbortError,
+  fetchWithTimeout,
   isBlockedMetadataHost,
-  parseSizeStringToBytes
+  parseSizeStringToBytes,
+  readResponseBytesWithProgress
 } from "@/lib/ebook-storage";
 import type { EbookFormat, EbookMatch } from "@/types/library";
 import { languageLabelSuffix, normalizeToIsoLanguage } from "@/lib/language";
@@ -53,7 +55,12 @@ export type WelibSlowDownloadParseResult =
 export type WelibProgressEvent =
   | { stage: "fetching_token" }
   | { stage: "waiting_countdown"; waitSeconds: number }
-  | { stage: "downloading" };
+  | {
+      stage: "downloading";
+      receivedBytes?: number;
+      totalBytes?: number;
+      speedBytesPerSec?: number;
+    };
 
 export interface ResolvedWelibBuffer {
   buffer: Buffer;
@@ -117,55 +124,6 @@ function updateCookieJarFromResponse(
     const value = firstPair.slice(eq + 1).trim();
     if (name) jar.set(name, value);
   }
-}
-
-async function fetchWithTimeout(
-  url: string,
-  init: RequestInit,
-  timeoutMs: number
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function readResponseBytesBounded(
-  res: Response,
-  maxBytes = MAX_EBOOK_BYTES
-): Promise<Buffer> {
-  const declaredLen = Number(res.headers.get("content-length") || 0);
-  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
-    throw new Error(REMOTE_EBOOK_SIZE_ERROR);
-  }
-
-  if (!res.body) {
-    const ab = await res.arrayBuffer();
-    if (ab.byteLength > maxBytes) {
-      throw new Error(REMOTE_EBOOK_SIZE_ERROR);
-    }
-    return Buffer.from(ab);
-  }
-
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        throw new Error(REMOTE_EBOOK_SIZE_ERROR);
-      }
-      chunks.push(value);
-    }
-  }
-  return Buffer.concat(chunks, total);
 }
 
 function decodeHtmlEntities(raw: string): string {
@@ -467,8 +425,51 @@ export function parseWelibSlowDownloadPage(
   return { type: "redirected_to_md5" };
 }
 
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError(signal));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError(signal));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function sleepWithSignal(
+  sleepFn: (ms: number) => Promise<void>,
+  ms: number,
+  signal?: AbortSignal
+): Promise<void> {
+  if (!signal) {
+    await sleepFn(ms);
+    return;
+  }
+  if (signal.aborted) {
+    throw createAbortError(signal);
+  }
+  if (sleepFn === defaultSleep) {
+    await defaultSleep(ms, signal);
+    return;
+  }
+  let onAbort: (() => void) | undefined;
+  try {
+    await Promise.race([
+      sleepFn(ms),
+      new Promise<never>((_, reject) => {
+        onAbort = () => reject(createAbortError(signal));
+        signal.addEventListener("abort", onAbort, { once: true });
+      })
+    ]);
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
 }
 
 function normalizeMd5Input(md5OrRef: string): string {
@@ -523,7 +524,8 @@ function inferFilename(
 async function refreshWelibDownloadToken(
   md5: string,
   jar: Map<string, string>,
-  onProgress?: (event: WelibProgressEvent) => void
+  onProgress?: (event: WelibProgressEvent) => void,
+  signal?: AbortSignal
 ): Promise<void> {
   onProgress?.({ stage: "fetching_token" });
   const md5Url = `${WELIB_BASE}/md5/${md5}`;
@@ -532,6 +534,7 @@ async function refreshWelibDownloadToken(
     {
       method: "GET",
       redirect: "manual",
+      signal,
       headers: {
         Cookie: serializeCookieJar(jar),
         "User-Agent": BROWSER_UA,
@@ -578,9 +581,14 @@ export async function resolveWelibBuffer(
   md5OrRef: string,
   opts: {
     sleepFn?: (ms: number) => Promise<void>;
+    progressIntervalMs?: number;
     onProgress?: (event: WelibProgressEvent) => void;
+    signal?: AbortSignal;
   } = {}
 ): Promise<ResolvedWelibBuffer> {
+  if (opts.signal?.aborted) {
+    throw createAbortError(opts.signal);
+  }
   const md5 = normalizeMd5Input(md5OrRef);
   const sharedJar = getCookieJar();
   if (!sharedJar) {
@@ -597,7 +605,7 @@ export async function resolveWelibBuffer(
   let finalUrl = "";
 
   // Fetch /md5/<md5> first so inline JS download_token and Flask session are fresh
-  await refreshWelibDownloadToken(md5, jar, opts.onProgress);
+  await refreshWelibDownloadToken(md5, jar, opts.onProgress, opts.signal);
   const refreshedSession = jar.get("session");
   if (refreshedSession) sharedJar.set("session", refreshedSession);
 
@@ -608,6 +616,7 @@ export async function resolveWelibBuffer(
       {
         method: "GET",
         redirect: "manual",
+        signal: opts.signal,
         headers: {
           Cookie: serializeCookieJar(jar),
           "User-Agent": BROWSER_UA,
@@ -639,8 +648,8 @@ export async function resolveWelibBuffer(
           throw new WeLibDownloadError(`WeLib rejected download: ${flashes[0]}`);
         }
         if (attempt < 2) {
-          await sleep(MD5_RETRY_SLEEP_MS);
-          await refreshWelibDownloadToken(md5, jar, opts.onProgress);
+          await sleepWithSignal(sleep, MD5_RETRY_SLEEP_MS, opts.signal);
+          await refreshWelibDownloadToken(md5, jar, opts.onProgress, opts.signal);
           continue;
         }
         throw new WeLibDownloadError(
@@ -678,7 +687,7 @@ export async function resolveWelibBuffer(
           MAX_COUNTDOWN_SLEEP_SECONDS
         );
         opts.onProgress?.({ stage: "waiting_countdown", waitSeconds: waitSec });
-        await sleep(waitSec * 1000);
+        await sleepWithSignal(sleep, waitSec * 1000, opts.signal);
         continue;
       }
       throw new WeLibDownloadError(
@@ -688,8 +697,8 @@ export async function resolveWelibBuffer(
 
     // redirected_to_md5 body
     if (attempt < 2) {
-      await sleep(MD5_RETRY_SLEEP_MS);
-      await refreshWelibDownloadToken(md5, jar, opts.onProgress);
+      await sleepWithSignal(sleep, MD5_RETRY_SLEEP_MS, opts.signal);
+      await refreshWelibDownloadToken(md5, jar, opts.onProgress, opts.signal);
       continue;
     }
     throw new WeLibDownloadError(
@@ -720,7 +729,7 @@ export async function resolveWelibBuffer(
   opts.onProgress?.({ stage: "downloading" });
   const fileRes = await fetchWithTimeout(
     parsedFinal.toString(),
-    { method: "GET" },
+    { method: "GET", signal: opts.signal },
     CDN_TIMEOUT_MS
   );
   if (!fileRes.ok) {
@@ -729,7 +738,20 @@ export async function resolveWelibBuffer(
     );
   }
 
-  const buffer = await readResponseBytesBounded(fileRes, MAX_EBOOK_BYTES);
+  const buffer = await readResponseBytesWithProgress(fileRes, {
+    maxBytes: MAX_EBOOK_BYTES,
+    progressIntervalMs: opts.progressIntervalMs,
+    signal: opts.signal,
+    onProgress: opts.onProgress
+      ? (ev) =>
+          opts.onProgress?.({
+            stage: "downloading",
+            receivedBytes: ev.receivedBytes,
+            ...(ev.totalBytes !== undefined ? { totalBytes: ev.totalBytes } : {}),
+            speedBytesPerSec: ev.speedBytesPerSec
+          })
+      : undefined
+  });
   const format = inferFormat(finalUrl, buffer);
   const filename = inferFilename(finalUrl, md5, format);
 

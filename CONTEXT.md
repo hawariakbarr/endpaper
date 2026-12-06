@@ -39,3 +39,7 @@ _Avoid_: Scraper, mirror, provider
 **Personal OPDS**:
 Mila's own configured OPDS 1.2 or 2.0 feed (from Calibre-Web, Kavita, or Komga) used to discover and download personally owned ebooks into Ex Libris, Mila.
 _Avoid_: Custom server, private feed
+
+**Ebook Download**:
+An asynchronous transfer that fetches an EPUB or PDF from an Ebook Source (or uploads a local file) and attaches it to a Book on a user's shelf, tracking transfer stage and live byte progress in the foreground modal or background Download Tray.
+_Avoid_: Attach job, background sync, file task

@@ -14,6 +14,7 @@ import {
   GET as ebookGet,
   POST as ebookPost
 } from "@/app/api/books/[id]/ebook/route";
+import { GET as downloadsGet } from "@/app/api/books/downloads/route";
 import { POST as annotationsPost } from "@/app/api/books/[id]/annotations/route";
 import {
   DELETE as annotationDelete,
@@ -38,6 +39,7 @@ import { GET as exportGet } from "@/app/api/library/export/route";
 import { POST as restorePost } from "@/app/api/library/restore/route";
 import { createUser, hashPassword } from "@/lib/auth-db";
 import { resetAuthRateLimiter } from "@/lib/auth-rate-limit";
+import { resetAttachJobsForTests } from "@/lib/ebook-attach-jobs";
 import { openLibraryDb } from "@/lib/sqlite-store";
 import { provisionUserLibrary } from "@/lib/storage";
 
@@ -387,6 +389,131 @@ describe("API ownership & cross-user isolation", () => {
         )
       ).status
     ).toBe(200);
+
+    // Async Ebook Download job polling (?jobId=...), cancel (DELETE ?jobId=...), and retry (POST { retryJobId }) isolation -> 404 for User B
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(new Uint8Array(epubBuf), {
+        status: 200,
+        headers: { "content-length": String(epubBuf.length) }
+      })) as typeof fetch;
+    try {
+      // Create a book owned by User B to verify cross-user retryJobId/cancel fails even when User B owns the target book path
+      const createBookBRes = await booksPost(
+        new Request("http://localhost:3000/api/books", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", cookie: cookieB },
+          body: JSON.stringify({
+            title: "Blair Private Book",
+            authors: ["Author B"]
+          })
+        })
+      );
+      expect(createBookBRes.status).toBe(201);
+      const bookB = (await createBookBRes.json()).book;
+
+      const asyncPostRes = await ebookPost(
+        new Request(`http://localhost:3000/api/books/${bookA.id}/ebook`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", cookie: cookieA },
+          body: JSON.stringify({
+            remoteUrl: "https://www.gutenberg.org/ebooks/1342.epub.images",
+            format: "epub"
+          })
+        }),
+        { params: Promise.resolve({ id: bookA.id }) }
+      );
+      expect(asyncPostRes.status).toBe(202);
+      const { job: jobA } = (await asyncPostRes.json()) as { job: { id: string } };
+      // Batch downloads endpoint returns jobA for User A, never for User B, and 401 when unauthenticated
+      const downloadsUnauthRes = await downloadsGet(
+        new Request("http://localhost:3000/api/books/downloads")
+      );
+      expect(downloadsUnauthRes.status).toBe(401);
+      const downloadsARes = await downloadsGet(
+        new Request("http://localhost:3000/api/books/downloads", {
+          headers: { cookie: cookieA }
+        })
+      );
+      expect(downloadsARes.status).toBe(200);
+      const downloadsAData = (await downloadsARes.json()) as {
+        jobs: Array<{ id: string }>;
+      };
+      expect(downloadsAData.jobs.some((j) => j.id === jobA.id)).toBe(true);
+      const downloadsBRes = await downloadsGet(
+        new Request("http://localhost:3000/api/books/downloads", {
+          headers: { cookie: cookieB }
+        })
+      );
+      expect(downloadsBRes.status).toBe(200);
+      const downloadsBData = (await downloadsBRes.json()) as {
+        jobs: Array<{ id: string }>;
+      };
+      expect(downloadsBData.jobs).toEqual([]);
+      expect(
+        (
+          await ebookGet(
+            new Request(
+              `http://localhost:3000/api/books/${bookA.id}/ebook?jobId=${jobA.id}`,
+              { headers: { cookie: cookieB } }
+            ),
+            { params: Promise.resolve({ id: bookA.id }) }
+          )
+        ).status
+      ).toBe(404);
+      // User B cannot cancel or retry User A's job (on bookA or bookB)
+      expect(
+        (
+          await ebookDelete(
+            new Request(
+              `http://localhost:3000/api/books/${bookA.id}/ebook?jobId=${jobA.id}`,
+              { method: "DELETE", headers: { cookie: cookieB } }
+            ),
+            { params: Promise.resolve({ id: bookA.id }) }
+          )
+        ).status
+      ).toBe(404);
+      expect(
+        (
+          await ebookPost(
+            new Request(`http://localhost:3000/api/books/${bookA.id}/ebook`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", cookie: cookieB },
+              body: JSON.stringify({ retryJobId: jobA.id })
+            }),
+            { params: Promise.resolve({ id: bookA.id }) }
+          )
+        ).status
+      ).toBe(404);
+      expect(
+        (
+          await ebookPost(
+            new Request(`http://localhost:3000/api/books/${bookB.id}/ebook`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", cookie: cookieB },
+              body: JSON.stringify({ retryJobId: jobA.id })
+            }),
+            { params: Promise.resolve({ id: bookB.id }) }
+          )
+        ).status
+      ).toBe(404);
+
+      expect(
+        (
+          await ebookGet(
+            new Request(
+              `http://localhost:3000/api/books/${bookA.id}/ebook?jobId=${jobA.id}`,
+              { headers: { cookie: cookieA } }
+            ),
+            { params: Promise.resolve({ id: bookA.id }) }
+          )
+        ).status
+      ).toBe(200);
+      await new Promise((r) => setTimeout(r, 30));
+    } finally {
+      globalThis.fetch = origFetch;
+      resetAttachJobsForTests();
+    }
 
     // Cover GET -> 404 for User B
     expect(

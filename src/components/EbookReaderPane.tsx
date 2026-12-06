@@ -36,9 +36,11 @@ import type {
   AnnotationStyle,
   Book,
   BookQuote,
+  EbookAttachJobSnapshot,
   PdfNormalizedRect,
   ReaderAnnotation
 } from "@/types/library";
+import { DownloadProgressBar } from "@/components/DownloadProgressBar";
 import { deleteCachedEbook, loadEbookWithCache } from "@/lib/ebook-cache";
 import { sanitizeEpubBuffer } from "@/lib/epub-sanitize";
 import {
@@ -83,6 +85,20 @@ import {
   type InBookSearchHit
 } from "@/lib/in-book-search";
 import type { DictionaryLookupResult } from "@/lib/dictionary";
+import {
+  isUploadAbortError,
+  uploadFormDataWithProgress,
+  type UploadProgressSnapshot
+} from "@/lib/upload-xhr";
+import {
+  formatDownloadMetricsLine,
+  formatStageLabel
+} from "@/lib/download-format";
+import {
+  formatAttachJobStatus,
+  isTerminalAttachStatus
+} from "@/lib/ebook-attach-poll";
+import { UploadProgressCard } from "@/components/UploadProgressCard";
 
 type ReaderDrawerTab =
   | "chapters"
@@ -245,6 +261,10 @@ interface EbookReaderPaneProps {
     nonce: number;
   } | null;
   onJumpAnnotationHandled?: () => void;
+  activeDownloadJob?: EbookAttachJobSnapshot | null;
+  downloadClockNow?: number;
+  onCancelDownloadJob?: (job: EbookAttachJobSnapshot) => void;
+  cancellingDownloadJob?: boolean;
 }
 
 const READER_THEMES: Record<
@@ -369,7 +389,11 @@ export function EbookReaderPane({
   onUpdateAnnotation,
   onDeleteAnnotation,
   pendingJumpAnnotation,
-  onJumpAnnotationHandled
+  onJumpAnnotationHandled,
+  activeDownloadJob,
+  downloadClockNow,
+  onCancelDownloadJob,
+  cancellingDownloadJob
 }: EbookReaderPaneProps) {
   const [readerPrefs, setReaderPrefs] = useState<ReaderPrefs>(() =>
     loadReaderPrefs(book.id, defaultTheme)
@@ -443,6 +467,11 @@ export function EbookReaderPane({
   } | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{
+    fileName: string;
+    progress: UploadProgressSnapshot;
+  } | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fromCache, setFromCache] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
@@ -2125,30 +2154,60 @@ export function EbookReaderPane({
     };
   }, [book.ebookFormat, handlePrevPage, handleNextPage]);
 
+  useEffect(() => {
+    return () => {
+      uploadAbortRef.current?.abort();
+      uploadAbortRef.current = null;
+    };
+  }, [book.id]);
+
   const handleUploadEbook = async (file: File) => {
+    uploadAbortRef.current?.abort();
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+
     setError(null);
     setUploading(true);
+    setUploadProgress({
+      fileName: file.name,
+      progress: {
+        loadedBytes: 0,
+        totalBytes: file.size > 0 ? file.size : null,
+        percent: file.size > 0 ? 0 : null,
+        speedBytesPerSec: null
+      }
+    });
     cancelPendingProgress();
     try {
       const form = new FormData();
       form.append("file", file);
-      const res = await fetch(
-        `/api/books/${encodeURIComponent(book.id)}/ebook`,
-        {
-          method: "POST",
-          body: form
+      const data = await uploadFormDataWithProgress<{
+        book?: Book;
+        error?: string;
+      }>({
+        url: `/api/books/${encodeURIComponent(book.id)}/ebook`,
+        formData: form,
+        signal: controller.signal,
+        onProgress: (progress) => {
+          setUploadProgress((prev) => (prev ? { ...prev, progress } : prev));
         }
-      );
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not attach ebook.");
+      });
       await deleteCachedEbook(book.id);
       if (data.book) {
         onBookUpdated(data.book);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed.");
+      if (isUploadAbortError(err)) {
+        setError(null);
+      } else {
+        setError(err instanceof Error ? err.message : "Upload failed.");
+      }
     } finally {
+      if (uploadAbortRef.current === controller) {
+        uploadAbortRef.current = null;
+      }
       setUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -3079,40 +3138,168 @@ export function EbookReaderPane({
       />
 
       {!book.ebookFormat ? (
-        /* Warm Tactile Empty State: Attach EPUB or PDF for built-in reading */
+        /* Warm Tactile Empty State: Active Remote Download Progress OR Attach EPUB/PDF */
         <div className="flex h-full w-full flex-1 overflow-y-auto overscroll-contain px-4 py-8">
           <div className="stationery-card m-auto flex w-full max-w-2xl flex-col items-center p-6 text-center sm:p-10">
-            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--sage-soft)] text-[var(--sage)]">
-              <BookOpenText size={26} />
-            </div>
-            <h3 className="serif mt-5 text-2xl font-normal text-[var(--ink)]">
-              Read {book.title} in your built-in reader
-            </h3>
-            <p className="mt-2 max-w-md text-sm leading-relaxed text-[var(--muted)]">
-              Attach your own EPUB or PDF file (up to 150 MB). It stays private
-              in your library, caches offline in your browser, syncs your page
-              bookmark automatically, and saves highlights straight into
-              Mila&apos;s Quotes.
-            </p>
+            {(() => {
+              const isRemoteDownloading = Boolean(
+                activeDownloadJob &&
+                  !isTerminalAttachStatus(activeDownloadJob.status)
+              );
 
-            {error && (
-              <p
-                role="alert"
-                className="mt-4 rounded-xl bg-[var(--danger-soft)] px-4 py-2 text-xs text-[var(--danger)]"
-              >
-                {error}
-              </p>
-            )}
+              if (uploading && uploadProgress) {
+                return (
+                  <>
+                    <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--sage-soft)] text-[var(--sage)]">
+                      <BookOpenText size={26} />
+                    </div>
+                    <h3 className="serif mt-5 text-2xl font-normal text-[var(--ink)]">
+                      Read {book.title} in your built-in reader
+                    </h3>
+                    <p className="mt-2 max-w-md text-sm leading-relaxed text-[var(--muted)]">
+                      Attach your own EPUB or PDF file (up to 150 MB). It stays
+                      private in your library, caches offline in your browser,
+                      syncs your page bookmark automatically, and saves
+                      highlights straight into Mila&apos;s Quotes.
+                    </p>
+                    {error && (
+                      <p
+                        role="alert"
+                        className="mt-4 rounded-xl bg-[var(--danger-soft)] px-4 py-2 text-xs text-[var(--danger)]"
+                      >
+                        {error}
+                      </p>
+                    )}
+                    <div className="mt-5 w-full">
+                      <UploadProgressCard
+                        fileName={uploadProgress.fileName}
+                        progress={uploadProgress.progress}
+                        ariaLabel={`Ebook upload progress for ${book.title}`}
+                        statusMessage={
+                          uploadProgress.progress.percent === 100
+                            ? "Validating and saving ebook..."
+                            : "Uploading file to your private library..."
+                        }
+                        onCancel={() => uploadAbortRef.current?.abort()}
+                        testId="reader-upload-progress"
+                      />
+                    </div>
+                  </>
+                );
+              }
 
-            <button
-              type="button"
-              disabled={uploading}
-              onClick={() => fileInputRef.current?.click()}
-              className="lbl box-btn box-btn-solid mt-6 h-11 px-6"
-            >
-              <UploadSimple size={15} weight="bold" />
-              {uploading ? "Attaching ebook..." : "Attach EPUB or PDF"}
-            </button>
+              if (isRemoteDownloading && activeDownloadJob) {
+                const metricsLine = formatDownloadMetricsLine({
+                  receivedBytes: activeDownloadJob.receivedBytes,
+                  totalBytes: activeDownloadJob.totalBytes,
+                  percent: activeDownloadJob.percent,
+                  speedBytesPerSec: activeDownloadJob.speedBytesPerSec
+                });
+
+                return (
+                  <>
+                    <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--cobalt-soft,rgba(79,116,168,0.12))] text-[var(--cobalt)]">
+                      <BookOpenText size={26} />
+                    </div>
+                    <h3 className="serif mt-5 text-2xl font-normal text-[var(--ink)]">
+                      Downloading {book.title}
+                    </h3>
+                    <p className="mt-2 max-w-md text-sm leading-relaxed text-[var(--muted)]">
+                      Fetching your ebook to your private library. The reader
+                      will open automatically once the file finishes saving.
+                    </p>
+
+                    <div
+                      data-testid="reader-download-progress"
+                      className="mt-6 w-full max-w-md space-y-2.5 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-4 text-left"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span
+                          data-testid="reader-download-stage"
+                          className="lbl rounded-full border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 py-0.5 text-[10px] text-[var(--cobalt)]"
+                        >
+                          {formatStageLabel(activeDownloadJob.status)}
+                        </span>
+                        {metricsLine && (
+                          <span
+                            data-testid="reader-download-metrics"
+                            className="mono text-[11px] text-[var(--muted)]"
+                          >
+                            {metricsLine}
+                          </span>
+                        )}
+                      </div>
+
+                      <DownloadProgressBar
+                        ariaLabel={`Ebook download progress for ${book.title}`}
+                        totalBytes={activeDownloadJob.totalBytes}
+                        percent={activeDownloadJob.percent}
+                      />
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <p
+                          data-testid="reader-download-status"
+                          className="min-w-0 flex-1 text-xs text-[var(--muted)]"
+                        >
+                          {formatAttachJobStatus(
+                            activeDownloadJob,
+                            downloadClockNow
+                          )}
+                        </p>
+                        {onCancelDownloadJob && (
+                          <button
+                            type="button"
+                            disabled={cancellingDownloadJob}
+                            onClick={() => onCancelDownloadJob(activeDownloadJob)}
+                            data-testid="reader-download-cancel"
+                            className="lbl box-btn h-8 shrink-0 border-[var(--danger)]/40 px-3 text-[10.5px] text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-50"
+                          >
+                            <X size={12} weight="bold" />
+                            {cancellingDownloadJob ? "Cancelling..." : "Cancel"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                );
+              }
+
+              return (
+                <>
+                  <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--sage-soft)] text-[var(--sage)]">
+                    <BookOpenText size={26} />
+                  </div>
+                  <h3 className="serif mt-5 text-2xl font-normal text-[var(--ink)]">
+                    Read {book.title} in your built-in reader
+                  </h3>
+                  <p className="mt-2 max-w-md text-sm leading-relaxed text-[var(--muted)]">
+                    Attach your own EPUB or PDF file (up to 150 MB). It stays
+                    private in your library, caches offline in your browser,
+                    syncs your page bookmark automatically, and saves highlights
+                    straight into Mila&apos;s Quotes.
+                  </p>
+
+                  {error && (
+                    <p
+                      role="alert"
+                      className="mt-4 rounded-xl bg-[var(--danger-soft)] px-4 py-2 text-xs text-[var(--danger)]"
+                    >
+                      {error}
+                    </p>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="lbl box-btn box-btn-solid mt-6 h-11 px-6"
+                  >
+                    <UploadSimple size={15} weight="bold" />
+                    Attach EPUB or PDF
+                  </button>
+                </>
+              );
+            })()}
           </div>
         </div>
       ) : (
@@ -3461,6 +3648,7 @@ export function EbookReaderPane({
 
                   <button
                     type="button"
+                    disabled={uploading}
                     onClick={() => fileInputRef.current?.click()}
                     className="lbl box-btn hidden h-8 px-2.5 @min-[1200px]:inline-flex"
                     title="Replace attached EPUB or PDF"
@@ -3470,6 +3658,7 @@ export function EbookReaderPane({
                   </button>
                   <button
                     type="button"
+                    disabled={uploading}
                     onClick={() => void handleRemoveEbook()}
                     className="hidden h-8 w-8 items-center justify-center rounded-full border border-[var(--hairline)] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)] @min-[1200px]:flex"
                     title="Remove attached ebook file"
@@ -3709,6 +3898,7 @@ export function EbookReaderPane({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
+                      disabled={uploading}
                       onClick={() => {
                         setMobileSettingsOpen(false);
                         fileInputRef.current?.click();
@@ -3721,6 +3911,7 @@ export function EbookReaderPane({
                     </button>
                     <button
                       type="button"
+                      disabled={uploading}
                       onClick={() => {
                         setMobileSettingsOpen(false);
                         void handleRemoveEbook();
@@ -4618,6 +4809,31 @@ export function EbookReaderPane({
                   )}
                 </div>
               </aside>
+            )}
+
+            {uploading && uploadProgress && (
+              <div
+                data-testid="reader-replace-upload-overlay"
+                className="absolute inset-0 z-20 flex flex-col overflow-y-auto overscroll-contain bg-[var(--sheet)]/90 p-3 backdrop-blur-xs sm:p-6"
+              >
+                <div className="m-auto w-full max-w-md space-y-2.5 text-center">
+                  <span className="lbl text-[var(--cobalt)]">
+                    REPLACING ATTACHED EBOOK
+                  </span>
+                  <UploadProgressCard
+                    fileName={uploadProgress.fileName}
+                    progress={uploadProgress.progress}
+                    ariaLabel={`Ebook upload progress for ${book.title}`}
+                    statusMessage={
+                      uploadProgress.progress.percent === 100
+                        ? "Validating and saving replacement file..."
+                        : "Uploading replacement file..."
+                    }
+                    onCancel={() => uploadAbortRef.current?.abort()}
+                    testId="reader-upload-progress"
+                  />
+                </div>
+              </div>
             )}
 
             {loading && (

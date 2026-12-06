@@ -30,12 +30,23 @@ import {
   inferGenreFromRawSubjects
 } from "@/lib/categorization";
 import { CollectionChecklist } from "@/components/CollectionChecklist";
+import { DownloadProgressBar } from "@/components/DownloadProgressBar";
 import { ARCHIVAL_SPINE_SWATCHES, deterministicSpineColor } from "@/lib/spine";
 import { extractClosestArchivalSwatch } from "@/lib/color-extract";
+import {
+  formatDownloadMetricsLine,
+  formatStageLabel
+} from "@/lib/download-format";
 import {
   formatAttachJobStatus,
   startAttachJobPoll
 } from "@/lib/ebook-attach-poll";
+import {
+  isUploadAbortError,
+  uploadFormDataWithProgress,
+  type UploadProgressSnapshot
+} from "@/lib/upload-xhr";
+import { UploadProgressCard } from "@/components/UploadProgressCard";
 import { languageDisplayName } from "@/lib/language";
 
 interface AddBookModalProps {
@@ -55,6 +66,7 @@ interface AddBookModalProps {
     job: EbookAttachJobSnapshot,
     bookTitle: string
   ) => void;
+  onForegroundAttachStarted?: (jobId: string) => void;
   onKindleImported: () => Promise<void>;
 }
 
@@ -71,6 +83,7 @@ export function AddBookModal({
   onBookCreated,
   onBookUpdated,
   onContinueAttachInBackground,
+  onForegroundAttachStarted,
   onKindleImported
 }: AddBookModalProps) {
   const [tab, setTab] = useState<IntakeTab>("search");
@@ -176,14 +189,28 @@ export function AddBookModal({
 
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [cancellingAttach, setCancellingAttach] = useState(false);
+  const [parseUpload, setParseUpload] = useState<{
+    fileName: string;
+    progress: UploadProgressSnapshot;
+  } | null>(null);
+  const [localUpload, setLocalUpload] = useState<{
+    book: Book;
+    fileName: string;
+    progress: UploadProgressSnapshot;
+  } | null>(null);
   const [activeAttachJob, setActiveAttachJob] = useState<{
     job: EbookAttachJobSnapshot;
     book: Book;
+    sourceLabel?: string;
   } | null>(null);
   const [clockNow, setClockNow] = useState(() => Date.now());
   const [languageFilter, setLanguageFilter] = useState<string>("all");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const manualCoverRef = useRef<HTMLInputElement>(null);
+  const parseAbortRef = useRef<AbortController | null>(null);
+  const localUploadAbortRef = useRef<AbortController | null>(null);
+  const closedByUserRef = useRef(false);
   const resetAndCloseRef = useRef<() => void>(() => {});
   const closeCleanlyRef = useRef<() => void>(() => {});
   const onBookUpdatedRef = useRef(onBookUpdated);
@@ -217,9 +244,14 @@ export function AddBookModal({
     }
   }, [languageFilter, draft?.selectedRemoteEbook]);
 
-  // Poll active async attach job (202 Accepted) every 2 seconds while modal stays open
+  const activeAttachIsTerminal =
+    activeAttachJob?.job.status === "completed" ||
+    activeAttachJob?.job.status === "failed" ||
+    activeAttachJob?.job.status === "cancelled";
+
+  // Poll active async attach job (500ms downloading/saving, 1500ms queued/countdown)
   useEffect(() => {
-    if (!activeAttachJob) return;
+    if (!activeAttachJob || activeAttachIsTerminal) return;
     const { book, job: initialJob } = activeAttachJob;
 
     const tickTimer = window.setInterval(() => {
@@ -227,10 +259,20 @@ export function AddBookModal({
     }, 1000);
 
     const stopPoll = startAttachJobPoll(book.id, initialJob.id, {
-      onUpdate: (latest) => setActiveAttachJob({ book, job: latest }),
+      initialStatus: initialJob.status,
+      onUpdate: (latest) =>
+        setActiveAttachJob((prev) =>
+          prev && prev.job.id === latest.id ? { ...prev, job: latest } : prev
+        ),
       onCompleted: (latest) => {
         if (latest.book) onBookUpdatedRef.current?.(latest.book);
         closeCleanlyRef.current();
+      },
+      onCancelled: (latest) => {
+        setCancellingAttach(false);
+        setActiveAttachJob((prev) =>
+          prev && prev.job.id === latest.id ? { ...prev, job: latest } : prev
+        );
       },
       onFailed: (message) => {
         setActiveAttachJob(null);
@@ -247,10 +289,11 @@ export function AddBookModal({
       stopPoll();
       window.clearInterval(tickTimer);
     };
-  }, [activeAttachJob?.job.id, activeAttachJob?.book.id]);
+  }, [activeAttachJob?.job.id, activeAttachJob?.book.id, activeAttachIsTerminal]);
 
   useEffect(() => {
     if (!open) return;
+    closedByUserRef.current = false;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") resetAndCloseRef.current();
     };
@@ -258,9 +301,28 @@ export function AddBookModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
+  useEffect(() => {
+    return () => {
+      parseAbortRef.current?.abort();
+      parseAbortRef.current = null;
+      localUploadAbortRef.current?.abort();
+      localUploadAbortRef.current = null;
+    };
+  }, []);
+
   if (!open) return null;
 
   const closeCleanly = () => {
+    setCancellingAttach(false);
+    closedByUserRef.current = true;
+    parseAbortRef.current?.abort();
+    parseAbortRef.current = null;
+    localUploadAbortRef.current?.abort();
+    localUploadAbortRef.current = null;
+    setUploading(false);
+    setParseUpload(null);
+    setLocalUpload(null);
+    setSaving(false);
     setActiveAttachJob(null);
     setError(null);
     setSearchNote(null);
@@ -274,7 +336,12 @@ export function AddBookModal({
   closeCleanlyRef.current = closeCleanly;
 
   const resetAndClose = () => {
-    if (activeAttachJob) {
+    if (
+      activeAttachJob &&
+      activeAttachJob.job.status !== "completed" &&
+      activeAttachJob.job.status !== "failed" &&
+      activeAttachJob.job.status !== "cancelled"
+    ) {
       onContinueAttachInBackground?.(
         activeAttachJob.job,
         activeAttachJob.book.title
@@ -283,6 +350,37 @@ export function AddBookModal({
     closeCleanly();
   };
   resetAndCloseRef.current = resetAndClose;
+
+  const handleCancelAttachJob = async () => {
+    if (!activeAttachJob || cancellingAttach) return;
+    const { book, job } = activeAttachJob;
+    setCancellingAttach(true);
+    setError(null);
+    try {
+      const res = await fetch(
+        `/api/books/${encodeURIComponent(book.id)}/ebook?jobId=${encodeURIComponent(job.id)}`,
+        { method: "DELETE" }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        job?: EbookAttachJobSnapshot;
+        error?: string;
+      };
+      if (!res.ok || !data.job) {
+        throw new Error(data.error || "Could not cancel ebook download.");
+      }
+      setActiveAttachJob((prev) =>
+        prev && prev.job.id === data.job!.id
+          ? { ...prev, job: data.job! }
+          : prev
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not cancel ebook download."
+      );
+    } finally {
+      setCancellingAttach(false);
+    }
+  };
 
   const selectCandidateForReview = (
     c: BookSearchCandidate,
@@ -369,20 +467,44 @@ export function AddBookModal({
   };
 
   const handleFileUpload = async (file: File) => {
+    parseAbortRef.current?.abort();
+    const controller = new AbortController();
+    parseAbortRef.current = controller;
+    closedByUserRef.current = false;
+
     setError(null);
     setSearchNote(null);
     setKindleBooks([]);
     setCsvBooks([]);
     setUploading(true);
+    setParseUpload({
+      fileName: file.name,
+      progress: {
+        loadedBytes: 0,
+        totalBytes: file.size > 0 ? file.size : null,
+        percent: file.size > 0 ? 0 : null,
+        speedBytesPerSec: null
+      }
+    });
     try {
       const form = new FormData();
       form.append("file", file);
-      const res = await fetch("/api/books/parse-file", {
-        method: "POST",
-        body: form
+      const data = await uploadFormDataWithProgress<{
+        kind?: string;
+        platform?: string;
+        csvBooks?: CsvImportedBook[];
+        kindleBooks?: KindleImportBook[];
+        candidates?: BookSearchCandidate[];
+        note?: string;
+        error?: string;
+      }>({
+        url: "/api/books/parse-file",
+        formData: form,
+        signal: controller.signal,
+        onProgress: (progress) => {
+          setParseUpload((prev) => (prev ? { ...prev, progress } : prev));
+        }
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not parse file");
 
       if (data.kind === "library_csv") {
         const list = (data.csvBooks || []) as CsvImportedBook[];
@@ -418,8 +540,19 @@ export function AddBookModal({
         }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed");
+      if (isUploadAbortError(err)) {
+        if (!closedByUserRef.current) {
+          setError(null);
+          setSearchNote("Upload cancelled.");
+        }
+      } else if (!closedByUserRef.current) {
+        setError(err instanceof Error ? err.message : "Upload failed");
+      }
     } finally {
+      if (parseAbortRef.current === controller) {
+        parseAbortRef.current = null;
+      }
+      setParseUpload(null);
       setUploading(false);
     }
   };
@@ -494,24 +627,56 @@ export function AddBookModal({
       // Attach uploaded local EPUB/PDF or selected open-access/OPDS ebook to the built-in iPad reader
       let attachWarning: string | null = null;
       if (draft.attachLocalEbook && pendingLocalEbook) {
+        localUploadAbortRef.current?.abort();
+        const controller = new AbortController();
+        localUploadAbortRef.current = controller;
+        closedByUserRef.current = false;
+        setLocalUpload({
+          book: finalBook,
+          fileName: pendingLocalEbook.name,
+          progress: {
+            loadedBytes: 0,
+            totalBytes:
+              pendingLocalEbook.size > 0 ? pendingLocalEbook.size : null,
+            percent: pendingLocalEbook.size > 0 ? 0 : null,
+            speedBytesPerSec: null
+          }
+        });
         try {
           const ebForm = new FormData();
           ebForm.append("file", pendingLocalEbook);
-          const ebRes = await fetch(
-            `/api/books/${encodeURIComponent(finalBook.id)}/ebook`,
-            { method: "POST", body: ebForm }
-          );
-          const ebData = await ebRes.json().catch(() => ({}));
-          if (ebRes.ok && ebData.book) {
+          const ebData = await uploadFormDataWithProgress<{
+            book?: Book;
+            error?: string;
+          }>({
+            url: `/api/books/${encodeURIComponent(finalBook.id)}/ebook`,
+            formData: ebForm,
+            signal: controller.signal,
+            onProgress: (progress) => {
+              setLocalUpload((prev) => (prev ? { ...prev, progress } : prev));
+            }
+          });
+          if (ebData.book) {
             finalBook = ebData.book;
           } else {
             attachWarning =
-              (ebData as { error?: string }).error ||
+              ebData.error ||
               "Book saved to shelf, but attaching the ebook file failed. You can attach it from the Read tab.";
           }
-        } catch {
-          attachWarning =
-            "Book saved to shelf, but attaching the ebook file failed. You can attach it from the Read tab.";
+        } catch (err) {
+          if (isUploadAbortError(err)) {
+            attachWarning =
+              "Book saved to shelf, but the ebook upload was cancelled. You can attach a file from the Read tab.";
+          } else {
+            attachWarning =
+              (err instanceof Error && err.message) ||
+              "Book saved to shelf, but attaching the ebook file failed. You can attach it from the Read tab.";
+          }
+        } finally {
+          if (localUploadAbortRef.current === controller) {
+            localUploadAbortRef.current = null;
+          }
+          setLocalUpload(null);
         }
       } else if (draft.selectedRemoteEbook) {
         try {
@@ -548,8 +713,13 @@ export function AddBookModal({
             error?: string;
           };
           if (ebRes.status === 202 && ebData.job) {
+            onForegroundAttachStarted?.(ebData.job.id);
             onBookCreated(finalBook);
-            setActiveAttachJob({ job: ebData.job, book: finalBook });
+            setActiveAttachJob({
+              job: ebData.job,
+              book: finalBook,
+              sourceLabel: draft.selectedRemoteEbook.label
+            });
             setClockNow(Date.now());
             return;
           }
@@ -567,6 +737,9 @@ export function AddBookModal({
       }
 
       onBookCreated(finalBook);
+      if (closedByUserRef.current) {
+        return;
+      }
       if (attachWarning) {
         setDraft(null);
         setPendingLocalEbook(null);
@@ -635,19 +808,19 @@ export function AddBookModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-book-heading"
-      className="fixed inset-0 z-[75] flex items-center justify-center bg-black/25 p-3 backdrop-blur-xs sm:p-6"
+      className="fixed inset-0 z-[75] flex items-center justify-center bg-black/25 p-3 backdrop-blur-xs sm:p-6 [@media(max-height:500px)]:p-2"
       onClick={(e) => {
         if (e.target === e.currentTarget) resetAndClose();
       }}
     >
-      <div className="stationery-card flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden">
+      <div className="stationery-card flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden [@media(max-height:500px)]:max-h-[95dvh]">
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3.5 sm:px-6 sm:py-4">
+        <div className="flex items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3.5 sm:px-6 sm:py-4 [@media(max-height:500px)]:py-2">
           <div className="min-w-0">
             <span className="lbl text-[var(--cobalt)]">Catalog Intake</span>
             <h2
               id="add-book-heading"
-              className="serif mt-1 text-xl font-normal tracking-[-0.02em] sm:text-2xl"
+              className="serif mt-1 text-xl font-normal tracking-[-0.02em] sm:text-2xl [@media(max-height:500px)]:mt-0.5 [@media(max-height:500px)]:text-lg"
             >
               Add a book to Mila&apos;s shelf
             </h2>
@@ -664,7 +837,7 @@ export function AddBookModal({
         </div>
 
         {/* Mode selector tabs */}
-        {!draft && (
+        {!draft && !activeAttachJob && !localUpload && (
           <div className="tabs-scroll flex overflow-x-auto border-b border-[var(--hairline)] px-3 pt-2.5 sm:px-6 sm:pt-3">
             {(
               [
@@ -727,7 +900,7 @@ export function AddBookModal({
         )}
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 [@media(max-height:500px)]:p-3">
           {error && (
             <div
               role="alert"
@@ -738,35 +911,139 @@ export function AddBookModal({
           )}
 
           {/* Async Remote Ebook Attach Progress View */}
-          {activeAttachJob ? (
+          {activeAttachJob ? (() => {
+            const job = activeAttachJob.job;
+            const isCancelled = job.status === "cancelled";
+            const metricsLine = formatDownloadMetricsLine({
+              receivedBytes: job.receivedBytes,
+              totalBytes: job.totalBytes,
+              percent: job.percent,
+              speedBytesPerSec: job.speedBytesPerSec
+            });
+
+            return (
+              <div className="space-y-5 py-6 text-center [@media(max-height:500px)]:space-y-2.5 [@media(max-height:500px)]:py-1">
+                <span className="lbl text-[var(--cobalt)]">
+                  {isCancelled
+                    ? "BOOK SAVED · DOWNLOAD CANCELLED"
+                    : "BOOK SAVED · ATTACHING EBOOK"}
+                </span>
+                <div className="space-y-1 [@media(max-height:500px)]:space-y-0.5">
+                  <h3 className="serif text-2xl font-normal text-[var(--ink)] [@media(max-height:500px)]:text-lg">
+                    {activeAttachJob.book.title}
+                  </h3>
+                  {activeAttachJob.sourceLabel && (
+                    <p className="text-xs text-[var(--muted)] [@media(max-height:500px)]:hidden">
+                      {activeAttachJob.sourceLabel}
+                    </p>
+                  )}
+                </div>
+
+                <div className="mx-auto max-w-md space-y-2.5 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-4 text-left [@media(max-height:500px)]:space-y-1.5 [@media(max-height:500px)]:p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      data-testid="attach-job-stage"
+                      className={`lbl rounded-full border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 py-0.5 text-[10px] ${
+                        isCancelled
+                          ? "text-[var(--muted)]"
+                          : "text-[var(--cobalt)]"
+                      }`}
+                    >
+                      {formatStageLabel(job.status)}
+                    </span>
+                    {metricsLine && !isCancelled && (
+                      <span
+                        data-testid="attach-job-metrics"
+                        className="mono text-[11px] text-[var(--muted)]"
+                      >
+                        {metricsLine}
+                      </span>
+                    )}
+                  </div>
+
+                  {!isCancelled && (
+                    <DownloadProgressBar
+                      ariaLabel={`Ebook download progress for ${activeAttachJob.book.title}`}
+                      totalBytes={job.totalBytes}
+                      percent={job.percent}
+                    />
+                  )}
+
+                  <p
+                    data-testid="attach-job-status"
+                    className="text-xs text-[var(--muted)]"
+                  >
+                    {formatAttachJobStatus(job, clockNow)}
+                  </p>
+                </div>
+
+                <div className="mx-auto max-w-xs border-t border-[var(--hairline)] pt-4 [@media(max-height:500px)]:hidden">
+                  <p className="text-xs text-[var(--muted)]">
+                    {isCancelled
+                      ? "Book saved to shelf without an ebook file. You can attach one later from the Read tab."
+                      : "The book is already on your shelf. You can wait here or keep browsing while the server finishes attaching the file."}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2 [@media(max-height:500px)]:pt-0.5">
+                  {isCancelled ? (
+                    <button
+                      type="button"
+                      onClick={closeCleanly}
+                      className="lbl box-btn box-btn-solid h-10 px-5 [@media(max-height:500px)]:h-9"
+                    >
+                      Close
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleCancelAttachJob}
+                        disabled={cancellingAttach}
+                        className="lbl box-btn h-10 px-5 border-[var(--danger)]/40 text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-50 [@media(max-height:500px)]:h-9"
+                      >
+                        {cancellingAttach ? "Cancelling..." : "Cancel"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={resetAndClose}
+                        disabled={cancellingAttach}
+                        className="lbl box-btn box-btn-solid h-10 px-5 disabled:opacity-50 [@media(max-height:500px)]:h-9"
+                      >
+                        Finish in background
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })() : localUpload ? (
             <div className="space-y-5 py-6 text-center">
               <span className="lbl text-[var(--cobalt)]">
-                BOOK SAVED · ATTACHING EBOOK
+                BOOK SAVED · UPLOADING EBOOK
               </span>
-              <h3 className="serif text-2xl font-normal text-[var(--ink)]">
-                {activeAttachJob.book.title}
-              </h3>
-              <p
-                data-testid="attach-job-status"
-                className="mx-auto max-w-md text-sm text-[var(--muted)]"
-              >
-                {formatAttachJobStatus(activeAttachJob.job, clockNow)}
-              </p>
-              <div className="mx-auto max-w-xs border-t border-[var(--hairline)] pt-4">
-                <p className="text-xs text-[var(--muted)]">
-                  The book is already on your shelf. You can wait here or keep
-                  browsing while the server finishes attaching the file.
+              <div className="space-y-1">
+                <h3 className="serif text-2xl font-normal text-[var(--ink)]">
+                  {localUpload.book.title}
+                </h3>
+                <p
+                  title={localUpload.fileName}
+                  className="mx-auto max-w-md truncate text-xs text-[var(--muted)]"
+                >
+                  {localUpload.fileName}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={resetAndClose}
-                  className="lbl box-btn box-btn-solid h-10 px-5"
-                >
-                  Finish in background
-                </button>
-              </div>
+
+              <UploadProgressCard
+                progress={localUpload.progress}
+                ariaLabel={`Ebook upload progress for ${localUpload.book.title}`}
+                statusMessage={
+                  localUpload.progress.percent === 100
+                    ? "Validating and saving ebook..."
+                    : "Uploading file to your private library..."
+                }
+                onCancel={() => localUploadAbortRef.current?.abort()}
+                testId="add-book-local-upload-progress"
+              />
             </div>
           ) : draft ? (
             <form onSubmit={handleCommitBook} className="space-y-5">
@@ -1537,27 +1814,42 @@ export function AddBookModal({
                 }}
               />
 
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={() => fileInputRef.current?.click()}
-                className="flex w-full flex-col items-center justify-center gap-3 border border-dashed border-[var(--rule)] bg-[var(--surface)] px-6 py-10 text-center transition-colors hover:border-[var(--cobalt)]"
-              >
-                <UploadSimple size={24} className="text-[var(--cobalt)]" />
-                <div>
-                  <p className="serif text-xl text-[var(--ink)]">
-                    {uploading
-                      ? "Reading metadata & matching catalog..."
-                      : "Choose EPUB, PDF, Kindle Clippings, Goodreads / StoryGraph CSV, or cover photo"}
-                  </p>
-                  <p className="mt-1 text-xs text-[var(--muted)]">
-                    EPUB and PDF files are parsed AND saved privately for
-                    Mila&apos;s built-in reader; Goodreads and StoryGraph
-                    CSVs import books and reviews while skipping duplicates.
-                  </p>
+              {uploading && parseUpload ? (
+                <div className="py-2">
+                  <UploadProgressCard
+                    fileName={parseUpload.fileName}
+                    progress={parseUpload.progress}
+                    ariaLabel={`Upload progress for ${parseUpload.fileName}`}
+                    statusMessage={
+                      parseUpload.progress.percent === 100
+                        ? "Reading metadata & matching catalog..."
+                        : "Uploading file for metadata detection..."
+                    }
+                    onCancel={() => parseAbortRef.current?.abort()}
+                    testId="add-book-parse-upload-progress"
+                  />
                 </div>
-                <span className="lbl box-btn mt-1">BROWSE FILES</span>
-              </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex w-full flex-col items-center justify-center gap-3 border border-dashed border-[var(--rule)] bg-[var(--surface)] px-6 py-10 text-center transition-colors hover:border-[var(--cobalt)]"
+                >
+                  <UploadSimple size={24} className="text-[var(--cobalt)]" />
+                  <div>
+                    <p className="serif text-xl text-[var(--ink)]">
+                      Choose EPUB, PDF, Kindle Clippings, Goodreads / StoryGraph CSV, or cover photo
+                    </p>
+                    <p className="mt-1 text-xs text-[var(--muted)]">
+                      EPUB and PDF files are parsed AND saved privately for
+                      Mila&apos;s built-in reader; Goodreads and StoryGraph
+                      CSVs import books and reviews while skipping duplicates.
+                    </p>
+                  </div>
+                  <span className="lbl box-btn mt-1">BROWSE FILES</span>
+                </button>
+              )}
 
               {searchNote && (
                 <p className="text-xs text-[var(--muted)]">{searchNote}</p>

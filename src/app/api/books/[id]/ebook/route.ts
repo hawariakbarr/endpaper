@@ -3,7 +3,6 @@ import { z } from "zod";
 import { requireSessionUser } from "@/lib/auth";
 import {
   deleteEbookFile,
-  fetchApprovedRemoteBuffer,
   isApprovedRemoteEbookUrl,
   MAX_EBOOK_BYTES,
   MAX_EBOOK_MB,
@@ -11,8 +10,10 @@ import {
   saveEbookFile
 } from "@/lib/ebook-storage";
 import {
+  cancelRemoteAttachJob,
   getRemoteAttachJob,
   mapAttachError,
+  retryRemoteAttachJob,
   sanitizeAttachFileName,
   startRemoteAttachJob
 } from "@/lib/ebook-attach-jobs";
@@ -21,6 +22,10 @@ import type { EbookFormat } from "@/types/library";
 
 // Allow time for server-side remote ebook fetches (including WeLib slow_download countdown)
 export const maxDuration = 60;
+
+const retryAttachSchema = z.object({
+  retryJobId: z.string().trim().min(1).max(120)
+});
 
 const remoteAttachSchema = z
   .object({
@@ -89,10 +94,10 @@ export async function GET(
   }
   const jobId = new URL(request.url).searchParams.get("jobId");
   if (jobId) {
-    const job = getRemoteAttachJob(jobId, id);
+    const job = getRemoteAttachJob(jobId, id, auth.user.id);
     if (!job) {
       return NextResponse.json(
-        { error: "Attach job not found." },
+        { error: "Ebook download not found." },
         { status: 404 }
       );
     }
@@ -222,6 +227,37 @@ export async function POST(
       sourceLabel = "Personal Upload";
     } else {
       const raw = await request.json();
+      if (
+        raw &&
+        typeof raw === "object" &&
+        !Array.isArray(raw) &&
+        "retryJobId" in raw
+      ) {
+        const parsedRetry = retryAttachSchema.safeParse(raw);
+        if (!parsedRetry.success) {
+          return NextResponse.json(
+            { error: "Invalid retry job request." },
+            { status: 400 }
+          );
+        }
+        const job = retryRemoteAttachJob(
+          parsedRetry.data.retryJobId,
+          id,
+          auth.user.id,
+          {
+            bookTitle: book.title,
+            bookFormat: book.format,
+            configuredOpdsUrl: snapshot.settings.opdsUrl
+          }
+        );
+        if (!job) {
+          return NextResponse.json(
+            { error: "Ebook download not found." },
+            { status: 404 }
+          );
+        }
+        return NextResponse.json({ job }, { status: 202 });
+      }
       const parsed = remoteAttachSchema.safeParse(raw);
       if (!parsed.success) {
         return NextResponse.json(
@@ -263,18 +299,20 @@ export async function POST(
           );
         }
 
-        format = parsed.data.format;
-        buffer = await fetchApprovedRemoteBuffer(remoteUrl, {
+        const job = startRemoteAttachJob({
+          bookId: id,
+          userId: auth.user.id,
+          bookTitle: book.title,
+          bookFormat: book.format,
+          source: "remote_url",
+          sourceRef: remoteUrl,
+          format: parsed.data.format,
           configuredOpdsUrl: snapshot.settings.opdsUrl,
-          maxBytes: MAX_EBOOK_BYTES,
-          timeoutMs: 25000
+          requestedFileName: parsed.data.fileName,
+          sourceLabel: parsed.data.sourceLabel || "Open-Access Library",
+          language: parsed.data.language
         });
-        fileName = sanitizeAttachFileName(
-          parsed.data.fileName || book.title,
-          format
-        );
-        sourceLabel = parsed.data.sourceLabel || "Open-Access Library";
-        attachedLanguage = parsed.data.language;
+        return NextResponse.json({ job }, { status: 202 });
       }
     }
 
@@ -311,6 +349,20 @@ export async function DELETE(
   const existing = snapshot.books.find((b) => b.id === id);
   if (!existing) {
     return NextResponse.json({ error: "Book not found." }, { status: 404 });
+  }
+  const jobId = new URL(request.url).searchParams.get("jobId");
+  if (jobId) {
+    const job = cancelRemoteAttachJob(jobId, id, auth.user.id);
+    if (!job) {
+      return NextResponse.json(
+        { error: "Ebook download not found." },
+        { status: 404 }
+      );
+    }
+    return NextResponse.json(
+      { job },
+      { status: 200, headers: { "Cache-Control": "no-store" } }
+    );
   }
   await deleteEbookFile(id);
   const updated = await updateBook(
