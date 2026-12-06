@@ -14,6 +14,10 @@ import {
   formatStageLabel
 } from "@/lib/download-format";
 import {
+  DownloadProgressBar,
+  getDeterminatePercent
+} from "@/components/DownloadProgressBar";
+import {
   formatAttachJobStatus,
   isTerminalAttachStatus
 } from "@/lib/ebook-attach-poll";
@@ -28,21 +32,6 @@ interface DownloadTrayProps {
   onRetryJob: (job: EbookAttachJobSnapshot) => void;
   onOpenBook: (bookId: string, jobId: string) => void;
   onDismissJob: (jobId: string) => void;
-}
-
-function getDeterminatePercent(job: EbookAttachJobSnapshot): number | null {
-  const hasTotal =
-    typeof job.totalBytes === "number" &&
-    Number.isFinite(job.totalBytes) &&
-    job.totalBytes > 0;
-  if (
-    hasTotal &&
-    typeof job.percent === "number" &&
-    Number.isFinite(job.percent)
-  ) {
-    return Math.max(0, Math.min(100, Math.round(job.percent)));
-  }
-  return null;
 }
 
 /**
@@ -70,7 +59,7 @@ export function DownloadTray({
 
   const collapsedSummary = (() => {
     if (activeJobs.length > 0 && topActive) {
-      const pct = getDeterminatePercent(topActive);
+      const pct = getDeterminatePercent(topActive.totalBytes, topActive.percent);
       const topMetric =
         pct !== null
           ? `${pct}%`
@@ -158,7 +147,6 @@ export function DownloadTray({
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3">
         {jobs.map((job) => {
           const isActive = !isTerminalAttachStatus(job.status);
-          const determinatePercent = getDeterminatePercent(job);
           const metricsLine = formatDownloadMetricsLine({
             receivedBytes: job.receivedBytes,
             totalBytes: job.totalBytes,
@@ -201,25 +189,12 @@ export function DownloadTray({
               </div>
 
               {isActive && (
-                <div
-                  role="progressbar"
-                  aria-label={`Ebook download progress for ${job.bookTitle}`}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  {...(determinatePercent !== null
-                    ? { "aria-valuenow": determinatePercent }
-                    : { "data-indeterminate": "true" })}
-                  className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--hairline)]"
-                >
-                  {determinatePercent !== null ? (
-                    <div
-                      className="h-full rounded-full bg-[var(--cobalt)] transition-[width] duration-200 ease-out"
-                      style={{ width: `${determinatePercent}%` }}
-                    />
-                  ) : (
-                    <div className="download-indeterminate-bar h-full rounded-full bg-[var(--cobalt)]" />
-                  )}
-                </div>
+                <DownloadProgressBar
+                  ariaLabel={`Ebook download progress for ${job.bookTitle}`}
+                  totalBytes={job.totalBytes}
+                  percent={job.percent}
+                  trackClassName="h-1.5"
+                />
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -267,7 +242,7 @@ export function DownloadTray({
                     </button>
                   )}
 
-                  {(job.status === "failed" || job.status === "cancelled") && (
+                  {job.status === "failed" && (
                     <>
                       <button
                         type="button"
@@ -290,6 +265,18 @@ export function DownloadTray({
                         Dismiss
                       </button>
                     </>
+                  )}
+
+                  {job.status === "cancelled" && (
+                    <button
+                      type="button"
+                      onClick={() => onDismissJob(job.id)}
+                      data-testid={`download-tray-dismiss-${job.bookId}`}
+                      aria-label={`Dismiss download for ${job.bookTitle}`}
+                      className="lbl box-btn h-7 px-2 text-[10px] text-[var(--muted)]"
+                    >
+                      Dismiss
+                    </button>
                   )}
 
                   {job.status === "completed" && (

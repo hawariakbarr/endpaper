@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   MAX_EBOOK_BYTES,
   createAbortError,
+  fetchWithTimeout,
   isAbortError,
   isBlockedMetadataHost,
   parseSizeStringToBytes,
@@ -98,27 +99,6 @@ function getSessionCachePath(): string {
     process.env.ZLIB_SESSION_CACHE_PATH ||
     path.join(process.cwd(), ".data", "zlib-session.json")
   );
-}
-
-async function fetchWithTimeout(
-  url: string,
-  init: RequestInit,
-  timeoutMs: number
-): Promise<Response> {
-  const outerSignal = init.signal;
-  if (outerSignal?.aborted) {
-    throw createAbortError(outerSignal);
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const combinedSignal = outerSignal
-    ? AbortSignal.any([controller.signal, outerSignal])
-    : controller.signal;
-  try {
-    return await fetch(url, { ...init, signal: combinedSignal });
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 function formatBytesFallback(bytes?: number): string | undefined {

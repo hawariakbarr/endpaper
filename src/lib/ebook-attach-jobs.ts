@@ -97,7 +97,28 @@ export function sanitizeAttachFileName(
     : `${clean}.${format}`;
 }
 
+export class EbookRetryConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "EbookRetryConflictError";
+  }
+}
+
 export function mapAttachError(err: unknown): { message: string; status: number } {
+  if (err instanceof EbookRetryConflictError) {
+    return { message: err.message, status: 409 };
+  }
+  if (
+    isAbortError(err) ||
+    (typeof err === "object" &&
+      err !== null &&
+      (err as { name?: string }).name === "TimeoutError")
+  ) {
+    return {
+      message: "Upstream ebook download timed out. Please retry.",
+      status: 504
+    };
+  }
   if (err instanceof ZlibQuotaError || err instanceof WeLibRateLimitError) {
     return { message: err.message, status: 429 };
   }
@@ -200,15 +221,15 @@ export function startRemoteAttachJob(
     if (prev && !isTerminalStatus(prev.snapshot.status)) {
       Object.assign(prev.snapshot, {
         status: "failed",
-        error: "Superseded by a newer attach request for this book.",
+        error: "Superseded by a newer ebook download.",
         errorStatus: 409,
-        message: "Superseded by a newer attach request.",
+        message: "Superseded by a newer ebook download.",
         waitSeconds: undefined,
         countdownEndsAt: undefined,
         updatedAt: now
       });
       prev.abortController.abort(
-        new DOMException("Superseded by a newer attach request.", "AbortError")
+        new DOMException("Superseded by a newer ebook download.", "AbortError")
       );
     }
   }
@@ -273,9 +294,9 @@ export function startRemoteAttachJob(
     if (registry.latestByBookId.get(params.bookId) === job.id) return false;
     patchJob({
       status: "failed",
-      error: "Superseded by a newer attach request for this book.",
+      error: "Superseded by a newer ebook download.",
       errorStatus: 409,
-      message: "Superseded by a newer attach request."
+      message: "Superseded by a newer ebook download."
     });
     return true;
   };
@@ -436,7 +457,10 @@ export function startRemoteAttachJob(
       });
     } catch (err) {
       if (isTerminalStatus(job.status)) return;
-      if (abortController.signal.aborted || isAbortError(err)) {
+      if (
+        abortController.signal.aborted &&
+        registry.latestByBookId.get(params.bookId) === job.id
+      ) {
         patchJob({
           status: "cancelled",
           message: "Download cancelled.",
@@ -554,6 +578,11 @@ export function retryRemoteAttachJob(
   const record = registry.jobs.get(jobId);
   if (!record || record.snapshot.bookId !== bookId) return null;
   if (userId !== undefined && record.snapshot.userId !== userId) return null;
+  if (record.snapshot.status !== "failed") {
+    throw new EbookRetryConflictError(
+      "Only failed ebook downloads can be retried."
+    );
+  }
 
   const base = record.retryParams;
   return startRemoteAttachJob({

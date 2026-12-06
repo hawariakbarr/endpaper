@@ -97,7 +97,7 @@ export async function GET(
     const job = getRemoteAttachJob(jobId, id, auth.user.id);
     if (!job) {
       return NextResponse.json(
-        { error: "Attach job not found." },
+        { error: "Ebook download not found." },
         { status: 404 }
       );
     }
@@ -252,7 +252,7 @@ export async function POST(
         );
         if (!job) {
           return NextResponse.json(
-            { error: "Attach job not found." },
+            { error: "Ebook download not found." },
             { status: 404 }
           );
         }
@@ -355,7 +355,7 @@ export async function DELETE(
     const job = cancelRemoteAttachJob(jobId, id, auth.user.id);
     if (!job) {
       return NextResponse.json(
-        { error: "Attach job not found." },
+        { error: "Ebook download not found." },
         { status: 404 }
       );
     }

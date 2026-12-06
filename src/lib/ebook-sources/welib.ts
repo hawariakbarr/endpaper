@@ -3,6 +3,7 @@ import zlib from "node:zlib";
 import {
   MAX_EBOOK_BYTES,
   createAbortError,
+  fetchWithTimeout,
   isBlockedMetadataHost,
   parseSizeStringToBytes,
   readResponseBytesWithProgress
@@ -122,27 +123,6 @@ function updateCookieJarFromResponse(
     const name = firstPair.slice(0, eq).trim();
     const value = firstPair.slice(eq + 1).trim();
     if (name) jar.set(name, value);
-  }
-}
-
-async function fetchWithTimeout(
-  url: string,
-  init: RequestInit,
-  timeoutMs: number
-): Promise<Response> {
-  const outerSignal = init.signal;
-  if (outerSignal?.aborted) {
-    throw createAbortError(outerSignal);
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const combinedSignal = outerSignal
-    ? AbortSignal.any([controller.signal, outerSignal])
-    : controller.signal;
-  try {
-    return await fetch(url, { ...init, signal: combinedSignal });
-  } finally {
-    clearTimeout(timer);
   }
 }
 
