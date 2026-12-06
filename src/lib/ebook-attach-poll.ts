@@ -57,13 +57,13 @@ export function startAttachJobPoll(
   callbacks: AttachJobPollCallbacks
 ): () => void {
   let cancelled = false;
-  let timer: number | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
   let currentDelayMs = getNextPollDelayMs(callbacks.initialStatus ?? "queued");
   const deadline = Date.now() + MAX_POLL_DURATION_MS;
 
   const scheduleNext = (delayMs: number) => {
     if (cancelled) return;
-    timer = window.setTimeout(() => void poll(), delayMs);
+    timer = globalThis.setTimeout(() => void poll(), delayMs);
   };
 
   const poll = async () => {
@@ -130,7 +130,7 @@ export function startAttachJobPoll(
   return () => {
     cancelled = true;
     if (timer !== null) {
-      window.clearTimeout(timer);
+      globalThis.clearTimeout(timer);
       timer = null;
     }
   };

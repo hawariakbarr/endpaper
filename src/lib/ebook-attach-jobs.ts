@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import {
   MAX_EBOOK_BYTES,
   fetchApprovedRemoteBuffer,
+  isAbortError,
   isApprovedRemoteEbookUrl,
   saveEbookFile,
   type StreamByteProgress
@@ -39,8 +40,14 @@ import type {
 
 const JOB_TTL_MS = 15 * 60 * 1000;
 
+interface StoredAttachJobRecord {
+  snapshot: EbookAttachJobSnapshot;
+  abortController: AbortController;
+  retryParams: StartRemoteAttachJobParams;
+}
+
 interface JobRegistry {
-  jobs: Map<string, EbookAttachJobSnapshot>;
+  jobs: Map<string, StoredAttachJobRecord>;
   latestByBookId: Map<string, string>;
 }
 
@@ -66,11 +73,11 @@ function isTerminalStatus(status: EbookAttachJobSnapshot["status"]): boolean {
 
 function pruneExpiredJobs(registry: JobRegistry): void {
   const cutoff = Date.now() - JOB_TTL_MS;
-  for (const [id, job] of registry.jobs.entries()) {
-    if (isTerminalStatus(job.status) && job.updatedAt < cutoff) {
+  for (const [id, record] of registry.jobs.entries()) {
+    if (isTerminalStatus(record.snapshot.status) && record.snapshot.updatedAt < cutoff) {
       registry.jobs.delete(id);
-      if (registry.latestByBookId.get(job.bookId) === id) {
-        registry.latestByBookId.delete(job.bookId);
+      if (registry.latestByBookId.get(record.snapshot.bookId) === id) {
+        registry.latestByBookId.delete(record.snapshot.bookId);
       }
     }
   }
@@ -190,8 +197,8 @@ export function startRemoteAttachJob(
   const previousJobId = registry.latestByBookId.get(params.bookId);
   if (previousJobId) {
     const prev = registry.jobs.get(previousJobId);
-    if (prev && !isTerminalStatus(prev.status)) {
-      Object.assign(prev, {
+    if (prev && !isTerminalStatus(prev.snapshot.status)) {
+      Object.assign(prev.snapshot, {
         status: "failed",
         error: "Superseded by a newer attach request for this book.",
         errorStatus: 409,
@@ -200,10 +207,19 @@ export function startRemoteAttachJob(
         countdownEndsAt: undefined,
         updatedAt: now
       });
+      prev.abortController.abort(
+        new DOMException("Superseded by a newer attach request.", "AbortError")
+      );
     }
   }
 
-  registry.jobs.set(job.id, job);
+  const abortController = new AbortController();
+  const record: StoredAttachJobRecord = {
+    snapshot: job,
+    abortController,
+    retryParams: { ...params }
+  };
+  registry.jobs.set(job.id, record);
   registry.latestByBookId.set(params.bookId, job.id);
 
   const resolveZlibFn = params.deps?.resolveZlib ?? resolveZlibBuffer;
@@ -214,11 +230,16 @@ export function startRemoteAttachJob(
   const saveFileFn = params.deps?.saveFile ?? saveEbookFile;
   const updateBookFn = params.deps?.updateBook ?? updateBook;
 
+  const isAbortedOrTerminal = (): boolean =>
+    abortController.signal.aborted || isTerminalStatus(job.status);
+
   const patchJob = (patch: Partial<EbookAttachJobSnapshot>) => {
+    if (isTerminalStatus(job.status)) return;
     Object.assign(job, patch, { updatedAt: Date.now() });
   };
 
   const applyByteProgress = (label: string, ev: StreamByteProgress) => {
+    if (isAbortedOrTerminal()) return;
     if (registry.latestByBookId.get(params.bookId) !== job.id) return;
     const hasTotal =
       typeof ev.totalBytes === "number" &&
@@ -248,6 +269,7 @@ export function startRemoteAttachJob(
   };
 
   const failIfSuperseded = (): boolean => {
+    if (isAbortedOrTerminal()) return true;
     if (registry.latestByBookId.get(params.bookId) === job.id) return false;
     patchJob({
       status: "failed",
@@ -260,11 +282,14 @@ export function startRemoteAttachJob(
 
   const run = async () => {
     try {
+      if (isAbortedOrTerminal()) return;
       let resolved: { buffer: Buffer; format: EbookFormat; filename: string };
 
       if (params.source === "welib") {
         resolved = await resolveWelibFn(parsedWelibMd5!, {
+          signal: abortController.signal,
           onProgress: (ev) => {
+            if (isAbortedOrTerminal()) return;
             if (registry.latestByBookId.get(params.bookId) !== job.id) return;
             if (ev.stage === "fetching_token") {
               patchJob({
@@ -304,6 +329,7 @@ export function startRemoteAttachJob(
           message: "Downloading ebook from LibGen..."
         });
         resolved = await resolveLibgenFn(params.sourceRef, {
+          signal: abortController.signal,
           onProgress: (ev) => applyByteProgress("LibGen", ev)
         });
       } else if (params.source === "zlib") {
@@ -312,6 +338,7 @@ export function startRemoteAttachJob(
           message: "Downloading ebook from Z-Library..."
         });
         resolved = await resolveZlibFn(params.sourceRef, {
+          signal: abortController.signal,
           onProgress: (ev) => applyByteProgress("Z-Library", ev)
         });
       } else {
@@ -324,6 +351,7 @@ export function startRemoteAttachJob(
           configuredOpdsUrl: params.configuredOpdsUrl,
           maxBytes: MAX_EBOOK_BYTES,
           timeoutMs: 25000,
+          signal: abortController.signal,
           onProgress: (ev) => applyByteProgress(remoteLabel, ev)
         });
         resolved = {
@@ -384,6 +412,8 @@ export function startRemoteAttachJob(
         params.userId
       );
 
+      if (isAbortedOrTerminal()) return;
+
       if (!updated) {
         patchJob({
           status: "failed",
@@ -405,6 +435,19 @@ export function startRemoteAttachJob(
         book: updated
       });
     } catch (err) {
+      if (isTerminalStatus(job.status)) return;
+      if (abortController.signal.aborted || isAbortError(err)) {
+        patchJob({
+          status: "cancelled",
+          message: "Download cancelled.",
+          speedBytesPerSec: 0,
+          waitSeconds: undefined,
+          countdownEndsAt: undefined,
+          error: undefined,
+          errorStatus: undefined
+        });
+        return;
+      }
       const mapped = mapAttachError(err);
       patchJob({
         status: "failed",
@@ -432,14 +475,87 @@ export function getRemoteAttachJob(
 ): EbookAttachJobSnapshot | null {
   const registry = getRegistry();
   pruneExpiredJobs(registry);
-  const job = registry.jobs.get(jobId);
-  if (!job || job.bookId !== bookId) return null;
-  if (userId !== undefined && job.userId !== userId) return null;
-  return { ...job };
+  const record = registry.jobs.get(jobId);
+  if (!record || record.snapshot.bookId !== bookId) return null;
+  if (userId !== undefined && record.snapshot.userId !== userId) return null;
+  return { ...record.snapshot };
+}
+
+/**
+ * Cancels an active Ebook Download job belonging to `bookId` and `userId`,
+ * aborting its underlying AbortController and transitioning it cleanly to "cancelled".
+ */
+export function cancelRemoteAttachJob(
+  jobId: string,
+  bookId: string,
+  userId?: string
+): EbookAttachJobSnapshot | null {
+  const registry = getRegistry();
+  pruneExpiredJobs(registry);
+  const record = registry.jobs.get(jobId);
+  if (!record || record.snapshot.bookId !== bookId) return null;
+  if (userId !== undefined && record.snapshot.userId !== userId) return null;
+
+  if (!isTerminalStatus(record.snapshot.status)) {
+    Object.assign(record.snapshot, {
+      status: "cancelled",
+      message: "Download cancelled.",
+      speedBytesPerSec: 0,
+      waitSeconds: undefined,
+      countdownEndsAt: undefined,
+      error: undefined,
+      errorStatus: undefined,
+      updatedAt: Date.now()
+    });
+    record.abortController.abort(
+      new DOMException("Download cancelled.", "AbortError")
+    );
+  }
+  return { ...record.snapshot };
+}
+
+/**
+ * Restarts a previous Ebook Download job using only server-stored source and
+ * transfer metadata (never trusting client retry payloads for upstream refs).
+ */
+export function retryRemoteAttachJob(
+  jobId: string,
+  bookId: string,
+  userId?: string,
+  overrides?: {
+    bookTitle?: string;
+    bookFormat?: BookFormat;
+    configuredOpdsUrl?: string;
+    deps?: StartRemoteAttachJobParams["deps"];
+  }
+): EbookAttachJobSnapshot | null {
+  const registry = getRegistry();
+  pruneExpiredJobs(registry);
+  const record = registry.jobs.get(jobId);
+  if (!record || record.snapshot.bookId !== bookId) return null;
+  if (userId !== undefined && record.snapshot.userId !== userId) return null;
+
+  const base = record.retryParams;
+  return startRemoteAttachJob({
+    ...base,
+    ...(overrides?.bookTitle !== undefined ? { bookTitle: overrides.bookTitle } : {}),
+    ...(overrides?.bookFormat !== undefined ? { bookFormat: overrides.bookFormat } : {}),
+    ...(overrides?.configuredOpdsUrl !== undefined
+      ? { configuredOpdsUrl: overrides.configuredOpdsUrl }
+      : {}),
+    ...(overrides?.deps !== undefined ? { deps: overrides.deps } : {})
+  });
 }
 
 export function resetAttachJobsForTests(): void {
   const registry = getRegistry();
+  for (const record of registry.jobs.values()) {
+    if (!record.abortController.signal.aborted) {
+      record.abortController.abort(
+        new DOMException("Test reset", "AbortError")
+      );
+    }
+  }
   registry.jobs.clear();
   registry.latestByBookId.clear();
 }

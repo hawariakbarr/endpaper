@@ -3,6 +3,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {
   MAX_EBOOK_BYTES,
+  createAbortError,
+  isAbortError,
   isBlockedMetadataHost,
   parseSizeStringToBytes,
   readResponseBytesWithProgress,
@@ -63,6 +65,7 @@ export type ZlibProgressEvent = StreamByteProgress;
 export interface ResolveZlibOptions {
   progressIntervalMs?: number;
   onProgress?: (event: ZlibProgressEvent) => void;
+  signal?: AbortSignal;
 }
 
 export interface ResolvedZlibBuffer {
@@ -102,10 +105,17 @@ async function fetchWithTimeout(
   init: RequestInit,
   timeoutMs: number
 ): Promise<Response> {
+  const outerSignal = init.signal;
+  if (outerSignal?.aborted) {
+    throw createAbortError(outerSignal);
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const combinedSignal = outerSignal
+    ? AbortSignal.any([controller.signal, outerSignal])
+    : controller.signal;
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await fetch(url, { ...init, signal: combinedSignal });
   } finally {
     clearTimeout(timer);
   }
@@ -308,7 +318,7 @@ async function writeCachedSession(session: ZlibSession): Promise<void> {
   }
 }
 
-export async function loginZlib(): Promise<ZlibSession> {
+export async function loginZlib(signal?: AbortSignal): Promise<ZlibSession> {
   const email = process.env.ZLIB_EMAIL?.trim() || "";
   const password = process.env.ZLIB_PASSWORD?.trim() || "";
   if (!email || !password) {
@@ -326,6 +336,7 @@ export async function loginZlib(): Promise<ZlibSession> {
       `${domain}/eapi/user/login`,
       {
         method: "POST",
+        signal,
         headers: {
           source: "android",
           "Content-Type": "application/x-www-form-urlencoded"
@@ -335,6 +346,9 @@ export async function loginZlib(): Promise<ZlibSession> {
       EAPI_TIMEOUT_MS
     );
   } catch (err) {
+    if (signal?.aborted || isAbortError(err)) {
+      throw signal?.aborted ? createAbortError(signal) : err;
+    }
     throw new ZlibAuthError(
       `Could not reach Z-Library login endpoint: ${err instanceof Error ? err.message : "network error"}.`
     );
@@ -383,7 +397,7 @@ export async function loginZlib(): Promise<ZlibSession> {
 }
 
 export async function getZlibSession(
-  opts: { forceRefresh?: boolean } = {}
+  opts: { forceRefresh?: boolean; signal?: AbortSignal } = {}
 ): Promise<ZlibSession> {
   const email = process.env.ZLIB_EMAIL?.trim() || "";
   const domain = getZlibDomain();
@@ -392,7 +406,7 @@ export async function getZlibSession(
     const cached = await readCachedSession(domain, email);
     if (cached) return cached;
   }
-  return loginZlib();
+  return loginZlib(opts.signal);
 }
 
 function isLoginRequiredError(status: number, errorText?: string): boolean {
@@ -408,12 +422,14 @@ function isQuotaError(status: number, errorText?: string): boolean {
 }
 
 async function checkZlibQuota(
-  session: ZlibSession
+  session: ZlibSession,
+  signal?: AbortSignal
 ): Promise<{ needsRelogin: boolean }> {
   const res = await fetchWithTimeout(
     `${session.domain}/eapi/user/profile`,
     {
       method: "GET",
+      signal,
       headers: {
         source: "android",
         Cookie: `remix_userid=${session.userid}; remix_userkey=${session.userkey}`
@@ -523,6 +539,9 @@ export async function resolveZlibBuffer(
   sourceRef: string,
   opts: ResolveZlibOptions = {}
 ): Promise<ResolvedZlibBuffer> {
+  if (opts.signal?.aborted) {
+    throw createAbortError(opts.signal);
+  }
   const { id, hash } = parseZlibSourceRef(sourceRef);
 
   let downloadLink = "";
@@ -530,9 +549,12 @@ export async function resolveZlibBuffer(
   let description: string | undefined;
 
   for (let attempt = 0; attempt < 2; attempt++) {
-    const session = await getZlibSession({ forceRefresh: attempt > 0 });
+    const session = await getZlibSession({
+      forceRefresh: attempt > 0,
+      signal: opts.signal
+    });
 
-    const quotaCheck = await checkZlibQuota(session);
+    const quotaCheck = await checkZlibQuota(session, opts.signal);
     if (quotaCheck.needsRelogin) {
       if (attempt === 0) continue;
       throw new ZlibAuthError(
@@ -544,6 +566,7 @@ export async function resolveZlibBuffer(
       `${session.domain}/eapi/book/${encodeURIComponent(id)}/${encodeURIComponent(hash)}/file`,
       {
         method: "GET",
+        signal: opts.signal,
         headers: {
           source: "android",
           Cookie: `remix_userid=${session.userid}; remix_userkey=${session.userkey}`
@@ -609,10 +632,13 @@ export async function resolveZlibBuffer(
   try {
     cdnRes = await fetchWithTimeout(
       parsedLink.toString(),
-      { method: "GET" },
+      { method: "GET", signal: opts.signal },
       CDN_TIMEOUT_MS
     );
   } catch (err) {
+    if (opts.signal?.aborted || isAbortError(err)) {
+      throw opts.signal?.aborted ? createAbortError(opts.signal) : err;
+    }
     throw new ZlibDownloadError(
       `Z-Library CDN download failed: ${err instanceof Error ? err.message : "network error"}.`
     );
@@ -626,7 +652,8 @@ export async function resolveZlibBuffer(
   const buffer = await readResponseBytesWithProgress(cdnRes, {
     maxBytes: MAX_EBOOK_BYTES,
     progressIntervalMs: opts.progressIntervalMs,
-    onProgress: opts.onProgress
+    onProgress: opts.onProgress,
+    signal: opts.signal
   });
   const format = inferFormat(reportedExt, downloadLink, buffer);
   const filename = inferFilename(

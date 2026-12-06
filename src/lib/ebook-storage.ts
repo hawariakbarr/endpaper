@@ -168,6 +168,28 @@ export interface StreamByteProgress {
 
 const DEFAULT_PROGRESS_INTERVAL_MS = 200;
 
+export function createAbortError(signal?: AbortSignal): Error {
+  const reason = signal?.reason;
+  if (reason instanceof Error && reason.name === "AbortError") {
+    return reason;
+  }
+  const message =
+    typeof reason === "string" && reason.trim()
+      ? reason
+      : reason instanceof Error && reason.message
+        ? reason.message
+        : "The operation was aborted.";
+  return new DOMException(message, "AbortError");
+}
+
+export function isAbortError(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    (err as { name?: string }).name === "AbortError"
+  );
+}
+
 /**
  * Reads a fetch Response body up to `maxBytes` while emitting throttled
  * byte-level progress callbacks (~200 ms by default, plus first chunk and final).
@@ -178,8 +200,12 @@ export async function readResponseBytesWithProgress(
     maxBytes?: number;
     progressIntervalMs?: number;
     onProgress?: (event: StreamByteProgress) => void;
+    signal?: AbortSignal;
   } = {}
 ): Promise<Buffer> {
+  if (opts.signal?.aborted) {
+    throw createAbortError(opts.signal);
+  }
   const maxBytes = opts.maxBytes ?? MAX_EBOOK_BYTES;
   const progressIntervalMs =
     opts.progressIntervalMs ?? DEFAULT_PROGRESS_INTERVAL_MS;
@@ -195,6 +221,9 @@ export async function readResponseBytesWithProgress(
 
   if (!res.body) {
     const ab = await res.arrayBuffer();
+    if (opts.signal?.aborted) {
+      throw createAbortError(opts.signal);
+    }
     if (ab.byteLength > maxBytes) {
       throw new Error(REMOTE_EBOOK_SIZE_ERROR);
     }
@@ -237,18 +266,51 @@ export async function readResponseBytesWithProgress(
     });
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value && value.byteLength > 0) {
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        throw new Error(REMOTE_EBOOK_SIZE_ERROR);
-      }
-      chunks.push(value);
-      emitProgress(false);
+  const readNextChunk = async () => {
+    if (!opts.signal) return reader.read();
+    if (opts.signal.aborted) {
+      await reader.cancel().catch(() => undefined);
+      throw createAbortError(opts.signal);
     }
+    let onAbort: (() => void) | undefined;
+    try {
+      return await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => {
+          onAbort = () => {
+            void reader.cancel().catch(() => undefined);
+            reject(createAbortError(opts.signal));
+          };
+          opts.signal!.addEventListener("abort", onAbort, { once: true });
+        })
+      ]);
+    } finally {
+      if (onAbort) {
+        opts.signal.removeEventListener("abort", onAbort);
+      }
+    }
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await readNextChunk();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new Error(REMOTE_EBOOK_SIZE_ERROR);
+        }
+        chunks.push(value);
+        emitProgress(false);
+      }
+    }
+  } catch (err) {
+    await reader.cancel().catch(() => undefined);
+    if (opts.signal?.aborted) {
+      throw createAbortError(opts.signal);
+    }
+    throw err;
   }
   emitProgress(true);
   return Buffer.concat(chunks, total);
@@ -267,12 +329,20 @@ export async function fetchApprovedRemoteBuffer(
     headers?: Record<string, string>;
     progressIntervalMs?: number;
     onProgress?: (event: StreamByteProgress) => void;
+    signal?: AbortSignal;
   } = {}
 ): Promise<Buffer> {
+  if (opts.signal?.aborted) {
+    throw createAbortError(opts.signal);
+  }
   const maxBytes = opts.maxBytes ?? MAX_EBOOK_BYTES;
   const timeoutMs = opts.timeoutMs ?? 25000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onOuterAbort = () => {
+    controller.abort(createAbortError(opts.signal));
+  };
+  opts.signal?.addEventListener("abort", onOuterAbort, { once: true });
 
   try {
     let currentUrl = initialUrl;
@@ -309,10 +379,12 @@ export async function fetchApprovedRemoteBuffer(
     return await readResponseBytesWithProgress(res, {
       maxBytes,
       progressIntervalMs: opts.progressIntervalMs,
-      onProgress: opts.onProgress
+      onProgress: opts.onProgress,
+      signal: controller.signal
     });
   } finally {
     clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", onOuterAbort);
   }
 }
 

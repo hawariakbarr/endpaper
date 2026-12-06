@@ -8,7 +8,7 @@ import {
   resetAttachJobsForTests,
   startRemoteAttachJob
 } from "@/lib/ebook-attach-jobs";
-import { deleteEbookFile, saveEbookFile } from "@/lib/ebook-storage";
+import { deleteEbookFile, readEbookFile, saveEbookFile } from "@/lib/ebook-storage";
 import {
   WeLibCookieExpiredError,
   WeLibRateLimitError
@@ -62,8 +62,12 @@ vi.mock("@/lib/storage", () => ({
 
 import { NextResponse } from "next/server";
 import { requireSessionUser } from "@/lib/auth";
-import { getLibrarySnapshot } from "@/lib/storage";
-import { GET as ebookRouteGET, POST as ebookRoutePOST } from "@/app/api/books/[id]/ebook/route";
+import { getLibrarySnapshot, updateBook } from "@/lib/storage";
+import {
+  DELETE as ebookRouteDELETE,
+  GET as ebookRouteGET,
+  POST as ebookRoutePOST
+} from "@/app/api/books/[id]/ebook/route";
 
 function makeBook(id: string): Book {
   return {
@@ -1110,6 +1114,602 @@ describe("Async Ebook Attach Jobs Seam", () => {
       expect(libgenDone.receivedBytes).toBe(total);
       expect(libgenDone.totalBytes).toBe(total);
       expect(libgenDone.percent).toBe(100);
+    });
+
+    it("DELETE ?jobId aborts mid-stream cleanly with zero saved files, preserves Book, enforces ownership, and keeps DELETE without jobId working", async () => {
+      const c1 = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4]);
+      const c2 = new Uint8Array(2048).fill(9);
+      const total = c1.length + c2.length;
+
+      vi.mocked(requireSessionUser).mockResolvedValue({
+        user: {
+          id: "user-owner-mila",
+          email: "mila@endpaper.local",
+          username: "mila",
+          displayName: "Mila",
+          isOwner: true,
+          hasPassword: true,
+          googleConnected: false
+        }
+      });
+      vi.mocked(getLibrarySnapshot).mockResolvedValue({
+        books: [makeBook("book-route-1")],
+        collections: [],
+        journalPages: [],
+        readerAnnotations: [],
+        readingSessions: [],
+        settings: {
+          id: "default",
+          yearlyGoal: 24,
+          birthdayLetterSeen: true,
+          theme: "paper",
+          updatedAt: "2026-11-29T00:00:00.000Z"
+        },
+        storageMode: "local",
+        aiConfigured: false
+      });
+      vi.mocked(updateBook).mockClear();
+
+      let capturedSignal: AbortSignal | null | undefined;
+      let streamCancelled = false;
+      let releaseSecondChunk!: () => void;
+      const chunkGate = new Promise<void>((r) => {
+        releaseSecondChunk = r;
+      });
+
+      globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        capturedSignal = init?.signal;
+        let i = 0;
+        const stream = new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            if (i === 0) {
+              i++;
+              controller.enqueue(c1);
+              return;
+            }
+            if (i === 1) {
+              i++;
+              await chunkGate;
+              controller.enqueue(c2);
+              return;
+            }
+            controller.close();
+          },
+          cancel() {
+            streamCancelled = true;
+          }
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "content-length": String(total) }
+        });
+      }) as typeof fetch;
+
+      const postRes = await ebookRoutePOST(
+        new Request("http://localhost:3000/api/books/book-route-1/ebook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            remoteUrl: "https://www.gutenberg.org/ebooks/1342.epub.images",
+            format: "epub",
+            sourceLabel: "Project Gutenberg"
+          })
+        }),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      expect(postRes.status).toBe(202);
+      const { job } = (await postRes.json()) as { job: { id: string } };
+
+      await vi.waitFor(async () => {
+        const pollRes = await ebookRouteGET(
+          new Request(
+            `http://localhost:3000/api/books/book-route-1/ebook?jobId=${job.id}`
+          ),
+          { params: Promise.resolve({ id: "book-route-1" }) }
+        );
+        const { job: mid } = await pollRes.json();
+        expect(mid.status).toBe("downloading");
+        expect(mid.receivedBytes).toBe(c1.length);
+      });
+
+      expect(capturedSignal?.aborted).toBe(false);
+
+      // User B attempting to cancel User A's job returns 404 without affecting transfer
+      vi.mocked(requireSessionUser).mockResolvedValueOnce({
+        user: {
+          id: "user-intruder",
+          email: "intruder@endpaper.local",
+          username: "intruder",
+          displayName: "Intruder",
+          isOwner: false,
+          hasPassword: true,
+          googleConnected: false
+        }
+      });
+      const intruderCancelRes = await ebookRouteDELETE(
+        new Request(
+          `http://localhost:3000/api/books/book-route-1/ebook?jobId=${job.id}`,
+          { method: "DELETE" }
+        ),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      expect(intruderCancelRes.status).toBe(404);
+      expect(capturedSignal?.aborted).toBe(false);
+
+      // Owner cancels mid-stream
+      const cancelRes = await ebookRouteDELETE(
+        new Request(
+          `http://localhost:3000/api/books/book-route-1/ebook?jobId=${job.id}`,
+          { method: "DELETE" }
+        ),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      expect(cancelRes.status).toBe(200);
+      const { job: cancelledJob } = await cancelRes.json();
+      expect(cancelledJob.status).toBe("cancelled");
+      expect(capturedSignal?.aborted).toBe(true);
+
+      await vi.waitFor(() => {
+        expect(streamCancelled).toBe(true);
+      });
+      releaseSecondChunk();
+      await new Promise((r) => setTimeout(r, 20));
+
+      // Status stays "cancelled" and zero files or book mutations occurred
+      const afterGet = await ebookRouteGET(
+        new Request(
+          `http://localhost:3000/api/books/book-route-1/ebook?jobId=${job.id}`
+        ),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      expect(afterGet.status).toBe(200);
+      const { job: finalJob } = await afterGet.json();
+      expect(finalJob.status).toBe("cancelled");
+      expect(await readEbookFile("book-route-1", "epub")).toBeNull();
+      expect(updateBook).not.toHaveBeenCalled();
+
+      // Existing DELETE without jobId still removes an attached ebook
+      await saveEbookFile(
+        "book-route-1",
+        "epub",
+        Buffer.from([0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+      );
+      expect(await readEbookFile("book-route-1", "epub")).not.toBeNull();
+
+      const deleteFileRes = await ebookRouteDELETE(
+        new Request("http://localhost:3000/api/books/book-route-1/ebook", {
+          method: "DELETE"
+        }),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      expect(deleteFileRes.status).toBe(200);
+      const deleteData = await deleteFileRes.json();
+      expect(deleteData.book).toBeDefined();
+      expect(await readEbookFile("book-route-1", "epub")).toBeNull();
+      expect(updateBook).toHaveBeenCalledTimes(1);
+    });
+
+    it("POST { retryJobId } recovers failed and cancelled downloads from server-stored metadata, ignores client overrides, and returns 404 cross-user", async () => {
+      const c1 = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4]);
+      const c2 = new Uint8Array(1024).fill(7);
+      const total = c1.length + c2.length;
+
+      vi.mocked(requireSessionUser).mockResolvedValue({
+        user: {
+          id: "user-owner-mila",
+          email: "mila@endpaper.local",
+          username: "mila",
+          displayName: "Mila",
+          isOwner: true,
+          hasPassword: true,
+          googleConnected: false
+        }
+      });
+      vi.mocked(getLibrarySnapshot).mockResolvedValue({
+        books: [makeBook("book-route-1")],
+        collections: [],
+        journalPages: [],
+        readerAnnotations: [],
+        readingSessions: [],
+        settings: {
+          id: "default",
+          yearlyGoal: 24,
+          birthdayLetterSeen: true,
+          theme: "paper",
+          updatedAt: "2026-11-29T00:00:00.000Z"
+        },
+        storageMode: "local",
+        aiConfigured: false
+      });
+
+      let attempt = 0;
+      const requestedUrls: string[] = [];
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        requestedUrls.push(String(input));
+        attempt++;
+        if (attempt === 1) {
+          return new Response("upstream error", { status: 502 });
+        }
+        return new Response(makeChunkedStream([c1, c2]), {
+          status: 200,
+          headers: { "content-length": String(total) }
+        });
+      }) as typeof fetch;
+
+      // 1. Initial transfer fails on attempt 1
+      const firstPost = await ebookRoutePOST(
+        new Request("http://localhost:3000/api/books/book-route-1/ebook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            remoteUrl: "https://www.gutenberg.org/ebooks/1342.epub.images",
+            format: "epub",
+            sourceLabel: "Project Gutenberg",
+            fileName: "pride-and-prejudice.epub",
+            language: "en"
+          })
+        }),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      expect(firstPost.status).toBe(202);
+      const { job: failedJob } = await firstPost.json();
+      const terminalFailed = await waitForTerminalJob(failedJob.id, "book-route-1");
+      expect(terminalFailed.status).toBe("failed");
+
+      // 2. User B attempting to retry User A's job receives 404
+      vi.mocked(requireSessionUser).mockResolvedValueOnce({
+        user: {
+          id: "user-intruder",
+          email: "intruder@endpaper.local",
+          username: "intruder",
+          displayName: "Intruder",
+          isOwner: false,
+          hasPassword: true,
+          googleConnected: false
+        }
+      });
+      const intruderRetryRes = await ebookRoutePOST(
+        new Request("http://localhost:3000/api/books/book-route-1/ebook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ retryJobId: failedJob.id })
+        }),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      expect(intruderRetryRes.status).toBe(404);
+
+      // 3. Owner retries failed job; malicious client remoteUrl in payload is ignored
+      const retryRes = await ebookRoutePOST(
+        new Request("http://localhost:3000/api/books/book-route-1/ebook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            retryJobId: failedJob.id,
+            remoteUrl: "https://evil.example/hijack.epub",
+            sourceLabel: "Hijacked"
+          })
+        }),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      expect(retryRes.status).toBe(202);
+      const { job: retriedJob } = await retryRes.json();
+      expect(retriedJob.id).not.toBe(failedJob.id);
+
+      const retriedDone = await waitForTerminalJob(retriedJob.id, "book-route-1");
+      expect(retriedDone.status).toBe("completed");
+      expect(retriedDone.book?.ebookSourceLabel).toBe("Project Gutenberg");
+      expect(retriedDone.book?.ebookFileName).toBe("pride-and-prejudice.epub");
+      expect(retriedDone.book?.language).toBe("en");
+      expect(requestedUrls).toEqual([
+        "https://www.gutenberg.org/ebooks/1342.epub.images",
+        "https://www.gutenberg.org/ebooks/1342.epub.images"
+      ]);
+
+      // 4. Cancelled job can also be retried cleanly
+      const cancelRes = await ebookRouteDELETE(
+        new Request(
+          `http://localhost:3000/api/books/book-route-1/ebook?jobId=${retriedJob.id}`,
+          { method: "DELETE" }
+        ),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      expect(cancelRes.status).toBe(200);
+      // Also test cancelling an active job then retrying it
+      let releaseHold!: () => void;
+      const holdGate = new Promise<void>((r) => {
+        releaseHold = r;
+      });
+      let thirdAttempt = 0;
+      globalThis.fetch = vi.fn(async () => {
+        thirdAttempt++;
+        if (thirdAttempt === 1) {
+          let idx = 0;
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              async pull(controller) {
+                if (idx === 0) {
+                  idx++;
+                  controller.enqueue(c1);
+                  return;
+                }
+                await holdGate;
+                controller.close();
+              }
+            }),
+            { status: 200, headers: { "content-length": String(total) } }
+          );
+        }
+        return new Response(makeChunkedStream([c1, c2]), {
+          status: 200,
+          headers: { "content-length": String(total) }
+        });
+      }) as typeof fetch;
+
+      const toCancelPost = await ebookRoutePOST(
+        new Request("http://localhost:3000/api/books/book-route-1/ebook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            remoteUrl: "https://www.gutenberg.org/ebooks/1342.epub.images",
+            format: "epub",
+            sourceLabel: "Project Gutenberg"
+          })
+        }),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      const { job: activeJob } = await toCancelPost.json();
+      await vi.waitFor(async () => {
+        const snap = getRemoteAttachJob(activeJob.id, "book-route-1");
+        expect(snap?.status).toBe("downloading");
+      });
+      const cancelledActiveRes = await ebookRouteDELETE(
+        new Request(
+          `http://localhost:3000/api/books/book-route-1/ebook?jobId=${activeJob.id}`,
+          { method: "DELETE" }
+        ),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      expect((await cancelledActiveRes.json()).job.status).toBe("cancelled");
+      releaseHold();
+
+      const retryCancelledRes = await ebookRoutePOST(
+        new Request("http://localhost:3000/api/books/book-route-1/ebook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ retryJobId: activeJob.id })
+        }),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      expect(retryCancelledRes.status).toBe(202);
+      const { job: recoveredJob } = await retryCancelledRes.json();
+      const recoveredDone = await waitForTerminalJob(
+        recoveredJob.id,
+        "book-route-1"
+      );
+      expect(recoveredDone.status).toBe("completed");
+    });
+
+    it("propagates AbortSignal to LibGen, WeLib (countdown & stream), and Z-Library on DELETE ?jobId", async () => {
+      tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "abort-connectors-"));
+      process.env.ZLIB_EMAIL = "reader@example.com";
+      process.env.ZLIB_PASSWORD = "secret";
+      const sessionPath = path.join(tempDir, "zlib-session.json");
+      process.env.ZLIB_SESSION_CACHE_PATH = sessionPath;
+      await fs.writeFile(
+        sessionPath,
+        JSON.stringify({
+          userid: "11",
+          userkey: "key-11",
+          domain: "https://z-lib.gd",
+          email: "reader@example.com",
+          savedAt: Date.now(),
+          expiresAt: Date.now() + 3600_000
+        })
+      );
+      process.env.WELIB_COOKIE = "session=valid_cookie";
+      process.env.LIBGEN_DOMAIN = "https://libgen.li";
+
+      vi.mocked(requireSessionUser).mockResolvedValue({
+        user: {
+          id: "user-owner-mila",
+          email: "mila@endpaper.local",
+          username: "mila",
+          displayName: "Mila",
+          isOwner: true,
+          hasPassword: true,
+          googleConnected: false
+        }
+      });
+
+      const c1 = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]);
+      let releaseStream!: () => void;
+      const streamHold = new Promise<void>((r) => {
+        releaseStream = r;
+      });
+      let cdnSignal: AbortSignal | null | undefined;
+
+      // 1. Z-Library mid-stream abort
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/eapi/user/profile")) {
+          return new Response(
+            JSON.stringify({
+              success: 1,
+              user: { downloads_today: 1, downloads_limit: 10 }
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.includes("/eapi/book/116615290/f4b383/file")) {
+          return new Response(
+            JSON.stringify({
+              success: 1,
+              file: {
+                downloadLink: "https://cdl.ncdn.ec/dl/verity.epub",
+                extension: "epub"
+              }
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("https://cdl.ncdn.ec/")) {
+          cdnSignal = init?.signal;
+          let i = 0;
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              async pull(controller) {
+                if (i === 0) {
+                  i++;
+                  controller.enqueue(c1);
+                  return;
+                }
+                await streamHold;
+                controller.close();
+              }
+            }),
+            { status: 200, headers: { "content-length": "1024" } }
+          );
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      }) as typeof fetch;
+
+      const zlibPost = await ebookRoutePOST(
+        new Request("http://localhost:3000/api/books/book-route-1/ebook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            source: "zlib",
+            sourceRef: "zlib:116615290:f4b383",
+            format: "epub"
+          })
+        }),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      const { job: zlibJob } = await zlibPost.json();
+      await vi.waitFor(() => {
+        expect(getRemoteAttachJob(zlibJob.id, "book-route-1")?.receivedBytes).toBe(
+          c1.length
+        );
+      });
+      await ebookRouteDELETE(
+        new Request(
+          `http://localhost:3000/api/books/book-route-1/ebook?jobId=${zlibJob.id}`,
+          { method: "DELETE" }
+        ),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      expect(cdnSignal?.aborted).toBe(true);
+      expect(getRemoteAttachJob(zlibJob.id, "book-route-1")?.status).toBe("cancelled");
+      releaseStream();
+
+      // 2. WeLib abort during 30s countdown sleep (completes immediately, does not wait 30s)
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/md5/")) {
+          return new Response(
+            `<script>document.cookie = 'download_token=TOK123456;path=/';</script>`,
+            { status: 200 }
+          );
+        }
+        if (url.includes("/slow_download/")) {
+          return new Response(
+            `Please wait <span class="js-partner-countdown">30</span> seconds`,
+            { status: 200 }
+          );
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      }) as typeof fetch;
+
+      const welibPost = await ebookRoutePOST(
+        new Request("http://localhost:3000/api/books/book-route-1/ebook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            source: "welib",
+            sourceRef: "welib:86aa9e675263d9b2a9400d56ae0565a9",
+            format: "epub"
+          })
+        }),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      const { job: welibJob } = await welibPost.json();
+      await vi.waitFor(() => {
+        expect(getRemoteAttachJob(welibJob.id, "book-route-1")?.status).toBe(
+          "waiting_countdown"
+        );
+      });
+      const welibCancel = await ebookRouteDELETE(
+        new Request(
+          `http://localhost:3000/api/books/book-route-1/ebook?jobId=${welibJob.id}`,
+          { method: "DELETE" }
+        ),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      expect((await welibCancel.json()).job.status).toBe("cancelled");
+
+      // 3. LibGen mid-stream abort
+      let libgenSignal: AbortSignal | null | undefined;
+      let releaseLibgen!: () => void;
+      const libgenHold = new Promise<void>((r) => {
+        releaseLibgen = r;
+      });
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/ads.php?md5=")) {
+          return new Response(
+            `<a href="get.php?md5=17ba04c1dd9cde1eb29d31d88e8696d8&amp;key=KEY1">dl</a>`,
+            { status: 200 }
+          );
+        }
+        if (url.startsWith("https://libgen.li/get.php?")) {
+          libgenSignal = init?.signal;
+          let i = 0;
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              async pull(controller) {
+                if (i === 0) {
+                  i++;
+                  controller.enqueue(c1);
+                  return;
+                }
+                await libgenHold;
+                controller.close();
+              }
+            }),
+            { status: 200, headers: { "content-length": "1024" } }
+          );
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      }) as typeof fetch;
+
+      const libgenPost = await ebookRoutePOST(
+        new Request("http://localhost:3000/api/books/book-route-1/ebook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            source: "libgen",
+            sourceRef: "libgen:17ba04c1dd9cde1eb29d31d88e8696d8",
+            format: "epub"
+          })
+        }),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      const { job: libgenJob } = await libgenPost.json();
+      await vi.waitFor(() => {
+        expect(getRemoteAttachJob(libgenJob.id, "book-route-1")?.receivedBytes).toBe(
+          c1.length
+        );
+      });
+      await ebookRouteDELETE(
+        new Request(
+          `http://localhost:3000/api/books/book-route-1/ebook?jobId=${libgenJob.id}`,
+          { method: "DELETE" }
+        ),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      expect(libgenSignal?.aborted).toBe(true);
+      expect(getRemoteAttachJob(libgenJob.id, "book-route-1")?.status).toBe("cancelled");
+      releaseLibgen();
     });
   });
 });

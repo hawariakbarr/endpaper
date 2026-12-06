@@ -10,8 +10,10 @@ import {
   saveEbookFile
 } from "@/lib/ebook-storage";
 import {
+  cancelRemoteAttachJob,
   getRemoteAttachJob,
   mapAttachError,
+  retryRemoteAttachJob,
   sanitizeAttachFileName,
   startRemoteAttachJob
 } from "@/lib/ebook-attach-jobs";
@@ -20,6 +22,10 @@ import type { EbookFormat } from "@/types/library";
 
 // Allow time for server-side remote ebook fetches (including WeLib slow_download countdown)
 export const maxDuration = 60;
+
+const retryAttachSchema = z.object({
+  retryJobId: z.string().trim().min(1).max(120)
+});
 
 const remoteAttachSchema = z
   .object({
@@ -221,6 +227,37 @@ export async function POST(
       sourceLabel = "Personal Upload";
     } else {
       const raw = await request.json();
+      if (
+        raw &&
+        typeof raw === "object" &&
+        !Array.isArray(raw) &&
+        "retryJobId" in raw
+      ) {
+        const parsedRetry = retryAttachSchema.safeParse(raw);
+        if (!parsedRetry.success) {
+          return NextResponse.json(
+            { error: "Invalid retry job request." },
+            { status: 400 }
+          );
+        }
+        const job = retryRemoteAttachJob(
+          parsedRetry.data.retryJobId,
+          id,
+          auth.user.id,
+          {
+            bookTitle: book.title,
+            bookFormat: book.format,
+            configuredOpdsUrl: snapshot.settings.opdsUrl
+          }
+        );
+        if (!job) {
+          return NextResponse.json(
+            { error: "Attach job not found." },
+            { status: 404 }
+          );
+        }
+        return NextResponse.json({ job }, { status: 202 });
+      }
       const parsed = remoteAttachSchema.safeParse(raw);
       if (!parsed.success) {
         return NextResponse.json(
@@ -312,6 +349,20 @@ export async function DELETE(
   const existing = snapshot.books.find((b) => b.id === id);
   if (!existing) {
     return NextResponse.json({ error: "Book not found." }, { status: 404 });
+  }
+  const jobId = new URL(request.url).searchParams.get("jobId");
+  if (jobId) {
+    const job = cancelRemoteAttachJob(jobId, id, auth.user.id);
+    if (!job) {
+      return NextResponse.json(
+        { error: "Attach job not found." },
+        { status: 404 }
+      );
+    }
+    return NextResponse.json(
+      { job },
+      { status: 200, headers: { "Cache-Control": "no-store" } }
+    );
   }
   await deleteEbookFile(id);
   const updated = await updateBook(

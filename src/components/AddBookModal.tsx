@@ -186,6 +186,7 @@ export function AddBookModal({
 
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [cancellingAttach, setCancellingAttach] = useState(false);
   const [parseUpload, setParseUpload] = useState<{
     fileName: string;
     progress: UploadProgressSnapshot;
@@ -240,9 +241,14 @@ export function AddBookModal({
     }
   }, [languageFilter, draft?.selectedRemoteEbook]);
 
+  const activeAttachIsTerminal =
+    activeAttachJob?.job.status === "completed" ||
+    activeAttachJob?.job.status === "failed" ||
+    activeAttachJob?.job.status === "cancelled";
+
   // Poll active async attach job (500ms downloading/saving, 1500ms queued/countdown)
   useEffect(() => {
-    if (!activeAttachJob) return;
+    if (!activeAttachJob || activeAttachIsTerminal) return;
     const { book, job: initialJob } = activeAttachJob;
 
     const tickTimer = window.setInterval(() => {
@@ -253,11 +259,17 @@ export function AddBookModal({
       initialStatus: initialJob.status,
       onUpdate: (latest) =>
         setActiveAttachJob((prev) =>
-          prev ? { ...prev, job: latest } : { book, job: latest }
+          prev && prev.job.id === latest.id ? { ...prev, job: latest } : prev
         ),
       onCompleted: (latest) => {
         if (latest.book) onBookUpdatedRef.current?.(latest.book);
         closeCleanlyRef.current();
+      },
+      onCancelled: (latest) => {
+        setCancellingAttach(false);
+        setActiveAttachJob((prev) =>
+          prev && prev.job.id === latest.id ? { ...prev, job: latest } : prev
+        );
       },
       onFailed: (message) => {
         setActiveAttachJob(null);
@@ -274,7 +286,7 @@ export function AddBookModal({
       stopPoll();
       window.clearInterval(tickTimer);
     };
-  }, [activeAttachJob?.job.id, activeAttachJob?.book.id]);
+  }, [activeAttachJob?.job.id, activeAttachJob?.book.id, activeAttachIsTerminal]);
 
   useEffect(() => {
     if (!open) return;
@@ -298,6 +310,7 @@ export function AddBookModal({
   if (!open) return null;
 
   const closeCleanly = () => {
+    setCancellingAttach(false);
     closedByUserRef.current = true;
     parseAbortRef.current?.abort();
     parseAbortRef.current = null;
@@ -320,7 +333,12 @@ export function AddBookModal({
   closeCleanlyRef.current = closeCleanly;
 
   const resetAndClose = () => {
-    if (activeAttachJob) {
+    if (
+      activeAttachJob &&
+      activeAttachJob.job.status !== "completed" &&
+      activeAttachJob.job.status !== "failed" &&
+      activeAttachJob.job.status !== "cancelled"
+    ) {
       onContinueAttachInBackground?.(
         activeAttachJob.job,
         activeAttachJob.book.title
@@ -329,6 +347,37 @@ export function AddBookModal({
     closeCleanly();
   };
   resetAndCloseRef.current = resetAndClose;
+
+  const handleCancelAttachJob = async () => {
+    if (!activeAttachJob || cancellingAttach) return;
+    const { book, job } = activeAttachJob;
+    setCancellingAttach(true);
+    setError(null);
+    try {
+      const res = await fetch(
+        `/api/books/${encodeURIComponent(book.id)}/ebook?jobId=${encodeURIComponent(job.id)}`,
+        { method: "DELETE" }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        job?: EbookAttachJobSnapshot;
+        error?: string;
+      };
+      if (!res.ok || !data.job) {
+        throw new Error(data.error || "Could not cancel ebook download.");
+      }
+      setActiveAttachJob((prev) =>
+        prev && prev.job.id === data.job!.id
+          ? { ...prev, job: data.job! }
+          : prev
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not cancel ebook download."
+      );
+    } finally {
+      setCancellingAttach(false);
+    }
+  };
 
   const selectCandidateForReview = (
     c: BookSearchCandidate,
@@ -860,6 +909,7 @@ export function AddBookModal({
           {/* Async Remote Ebook Attach Progress View */}
           {activeAttachJob ? (() => {
             const job = activeAttachJob.job;
+            const isCancelled = job.status === "cancelled";
             const hasTotal =
               typeof job.totalBytes === "number" &&
               Number.isFinite(job.totalBytes) &&
@@ -880,7 +930,9 @@ export function AddBookModal({
             return (
               <div className="space-y-5 py-6 text-center">
                 <span className="lbl text-[var(--cobalt)]">
-                  BOOK SAVED · ATTACHING EBOOK
+                  {isCancelled
+                    ? "BOOK SAVED · DOWNLOAD CANCELLED"
+                    : "BOOK SAVED · ATTACHING EBOOK"}
                 </span>
                 <div className="space-y-1">
                   <h3 className="serif text-2xl font-normal text-[var(--ink)]">
@@ -897,11 +949,15 @@ export function AddBookModal({
                   <div className="flex items-center justify-between gap-2">
                     <span
                       data-testid="attach-job-stage"
-                      className="lbl rounded-full border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 py-0.5 text-[10px] text-[var(--cobalt)]"
+                      className={`lbl rounded-full border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 py-0.5 text-[10px] ${
+                        isCancelled
+                          ? "text-[var(--muted)]"
+                          : "text-[var(--cobalt)]"
+                      }`}
                     >
                       {formatStageLabel(job.status)}
                     </span>
-                    {metricsLine && (
+                    {metricsLine && !isCancelled && (
                       <span
                         data-testid="attach-job-metrics"
                         className="mono text-[11px] text-[var(--muted)]"
@@ -911,25 +967,27 @@ export function AddBookModal({
                     )}
                   </div>
 
-                  <div
-                    role="progressbar"
-                    aria-label={`Ebook download progress for ${activeAttachJob.book.title}`}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    {...(determinatePercent !== null
-                      ? { "aria-valuenow": determinatePercent }
-                      : { "data-indeterminate": "true" })}
-                    className="h-2 w-full overflow-hidden rounded-full bg-[var(--hairline)]"
-                  >
-                    {determinatePercent !== null ? (
-                      <div
-                        className="h-full rounded-full bg-[var(--cobalt)] transition-[width] duration-200 ease-out"
-                        style={{ width: `${determinatePercent}%` }}
-                      />
-                    ) : (
-                      <div className="download-indeterminate-bar h-full rounded-full bg-[var(--cobalt)]" />
-                    )}
-                  </div>
+                  {!isCancelled && (
+                    <div
+                      role="progressbar"
+                      aria-label={`Ebook download progress for ${activeAttachJob.book.title}`}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      {...(determinatePercent !== null
+                        ? { "aria-valuenow": determinatePercent }
+                        : { "data-indeterminate": "true" })}
+                      className="h-2 w-full overflow-hidden rounded-full bg-[var(--hairline)]"
+                    >
+                      {determinatePercent !== null ? (
+                        <div
+                          className="h-full rounded-full bg-[var(--cobalt)] transition-[width] duration-200 ease-out"
+                          style={{ width: `${determinatePercent}%` }}
+                        />
+                      ) : (
+                        <div className="download-indeterminate-bar h-full rounded-full bg-[var(--cobalt)]" />
+                      )}
+                    </div>
+                  )}
 
                   <p
                     data-testid="attach-job-status"
@@ -941,18 +999,40 @@ export function AddBookModal({
 
                 <div className="mx-auto max-w-xs border-t border-[var(--hairline)] pt-4">
                   <p className="text-xs text-[var(--muted)]">
-                    The book is already on your shelf. You can wait here or keep
-                    browsing while the server finishes attaching the file.
+                    {isCancelled
+                      ? "Book saved to shelf without an ebook file. You can attach one later from the Read tab."
+                      : "The book is already on your shelf. You can wait here or keep browsing while the server finishes attaching the file."}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-                  <button
-                    type="button"
-                    onClick={resetAndClose}
-                    className="lbl box-btn box-btn-solid h-10 px-5"
-                  >
-                    Finish in background
-                  </button>
+                  {isCancelled ? (
+                    <button
+                      type="button"
+                      onClick={closeCleanly}
+                      className="lbl box-btn box-btn-solid h-10 px-5"
+                    >
+                      Close
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleCancelAttachJob}
+                        disabled={cancellingAttach}
+                        className="lbl box-btn h-10 px-5 border-[var(--danger)]/40 text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-50"
+                      >
+                        {cancellingAttach ? "Cancelling..." : "Cancel"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={resetAndClose}
+                        disabled={cancellingAttach}
+                        className="lbl box-btn box-btn-solid h-10 px-5 disabled:opacity-50"
+                      >
+                        Finish in background
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             );
