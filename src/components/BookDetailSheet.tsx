@@ -29,6 +29,7 @@ import type {
   BookQuote,
   BookStatus,
   Collection,
+  EbookAttachJobSnapshot,
   JournalPage,
   PdfNormalizedRect,
   ProgressMode,
@@ -111,6 +112,10 @@ interface BookDetailSheetProps {
   onPageSaved: (page: JournalPage) => void;
   onPageDeleted: (pageId: string) => void;
   onSessionLogged: () => Promise<void>;
+  activeDownloadJob?: EbookAttachJobSnapshot | null;
+  downloadClockNow?: number;
+  onCancelDownloadJob?: (job: EbookAttachJobSnapshot) => void;
+  cancellingDownloadJob?: boolean;
 }
 
 type ReadingTimerState =
@@ -150,7 +155,11 @@ export function BookDetailSheet({
   onBookDeleted,
   onPageSaved,
   onPageDeleted,
-  onSessionLogged
+  onSessionLogged,
+  activeDownloadJob,
+  downloadClockNow,
+  onCancelDownloadJob,
+  cancellingDownloadJob
 }: BookDetailSheetProps) {
   const [activeView, setActiveView] = useState<
     "story" | "read" | "notes" | "journal" | "overview"
@@ -1115,7 +1124,9 @@ export function BookDetailSheet({
               </button>
             )}
             {!book.isPersonalJournal &&
-              (!book.isBirthdayEdition || Boolean(book.ebookFormat)) && (
+              (!book.isBirthdayEdition ||
+                Boolean(book.ebookFormat) ||
+                Boolean(activeDownloadJob)) && (
               <button
                 type="button"
                 onClick={() => {
@@ -1311,6 +1322,10 @@ export function BookDetailSheet({
                 onDeleteAnnotation={onDeleteAnnotation}
                 pendingJumpAnnotation={pendingJumpAnnotation}
                 onJumpAnnotationHandled={() => setPendingJumpAnnotation(null)}
+                activeDownloadJob={activeDownloadJob}
+                downloadClockNow={downloadClockNow}
+                onCancelDownloadJob={onCancelDownloadJob}
+                cancellingDownloadJob={cancellingDownloadJob}
               />
             </div>
 

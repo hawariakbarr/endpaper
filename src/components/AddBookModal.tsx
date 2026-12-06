@@ -65,6 +65,7 @@ interface AddBookModalProps {
     job: EbookAttachJobSnapshot,
     bookTitle: string
   ) => void;
+  onForegroundAttachStarted?: (jobId: string) => void;
   onKindleImported: () => Promise<void>;
 }
 
@@ -81,6 +82,7 @@ export function AddBookModal({
   onBookCreated,
   onBookUpdated,
   onContinueAttachInBackground,
+  onForegroundAttachStarted,
   onKindleImported
 }: AddBookModalProps) {
   const [tab, setTab] = useState<IntakeTab>("search");
@@ -710,6 +712,7 @@ export function AddBookModal({
             error?: string;
           };
           if (ebRes.status === 202 && ebData.job) {
+            onForegroundAttachStarted?.(ebData.job.id);
             onBookCreated(finalBook);
             setActiveAttachJob({
               job: ebData.job,

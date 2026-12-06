@@ -8,8 +8,11 @@ import {
 } from "@/lib/download-format";
 import {
   formatAttachJobStatus,
+  getBatchPollDelayMs,
   getNextPollDelayMs,
-  startAttachJobPoll
+  isTerminalAttachStatus,
+  startAttachJobPoll,
+  startBatchDownloadsPoll
 } from "@/lib/ebook-attach-poll";
 import type { EbookAttachJobSnapshot } from "@/types/library";
 
@@ -145,5 +148,108 @@ describe("ebook-attach-poll adaptive cadence", () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(onFailedFallback).toHaveBeenCalledWith("Download cancelled.");
     stop2();
+  });
+
+  it("computes batch poll cadence from active jobs and stops once all jobs are terminal", async () => {
+    vi.useFakeTimers();
+
+    const makeJob = (
+      id: string,
+      status: EbookAttachJobSnapshot["status"]
+    ): EbookAttachJobSnapshot => ({
+      id,
+      bookId: `book-${id}`,
+      bookTitle: `Title ${id}`,
+      source: "remote_url",
+      status,
+      message: status,
+      receivedBytes: 0,
+      speedBytesPerSec: 0,
+      createdAt: 1000,
+      updatedAt: 1000
+    });
+
+    expect(isTerminalAttachStatus("completed")).toBe(true);
+    expect(isTerminalAttachStatus("failed")).toBe(true);
+    expect(isTerminalAttachStatus("cancelled")).toBe(true);
+    expect(isTerminalAttachStatus("downloading")).toBe(false);
+
+    expect(
+      getBatchPollDelayMs([makeJob("1", "queued"), makeJob("2", "waiting_countdown")])
+    ).toBe(1500);
+    expect(
+      getBatchPollDelayMs([makeJob("1", "waiting_countdown"), makeJob("2", "downloading")])
+    ).toBe(500);
+    expect(
+      getBatchPollDelayMs([makeJob("1", "completed"), makeJob("2", "saving")])
+    ).toBe(500);
+
+    const queuedJob = makeJob("1", "waiting_countdown");
+    const downloadingJob = makeJob("1", "downloading");
+    const completedJob = makeJob("1", "completed");
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ jobs: [queuedJob] }), { status: 200 })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ jobs: [downloadingJob] }), { status: 200 })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ jobs: [completedJob] }), { status: 200 })
+      );
+    globalThis.fetch = fetchMock;
+
+    const onJobs = vi.fn();
+    const stop = startBatchDownloadsPoll({ onJobs }, { immediate: true });
+
+    // Immediate initial poll returns waiting_countdown -> next delay should be 1500ms
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/books/downloads", {
+      cache: "no-store"
+    });
+    expect(onJobs).toHaveBeenLastCalledWith([queuedJob]);
+
+    // At 1000ms it should NOT have polled yet (waiting 1500ms)
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // At 1500ms it polls and receives downloading -> switches to 500ms
+    await vi.advanceTimersByTimeAsync(500);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(onJobs).toHaveBeenLastCalledWith([downloadingJob]);
+
+    // At +500ms it polls and receives completed -> stops scheduling further polls
+    await vi.advanceTimersByTimeAsync(500);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(onJobs).toHaveBeenLastCalledWith([completedJob]);
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    stop();
+  });
+
+  it("stops batch polling on 401 and calls onError", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 })
+      );
+    globalThis.fetch = fetchMock;
+
+    const onJobs = vi.fn();
+    const onError = vi.fn();
+    const stop = startBatchDownloadsPoll({ onJobs, onError }, { immediate: true });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onError).toHaveBeenCalledWith("Unauthorized");
+    expect(onJobs).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    stop();
   });
 });
