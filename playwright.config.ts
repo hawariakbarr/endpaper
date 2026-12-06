@@ -41,7 +41,7 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true
       },
-      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
+      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|ebook-download-progress|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
     },
     {
       name: "iphone-webkit",
@@ -52,7 +52,7 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true
       },
-      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
+      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|ebook-download-progress|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
     },
     {
       name: "ipad-portrait-webkit",
@@ -63,7 +63,7 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true
       },
-      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
+      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|ebook-download-progress|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
     },
     {
       name: "ipad-landscape-webkit",
@@ -74,7 +74,7 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true
       },
-      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
+      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|ebook-download-progress|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
     }
   ],
   webServer: {
