@@ -1,6 +1,7 @@
 "use client";
 
 import { X } from "@phosphor-icons/react";
+import { DownloadProgressBar } from "@/components/DownloadProgressBar";
 import { formatDownloadMetricsLine } from "@/lib/download-format";
 import type { UploadProgressSnapshot } from "@/lib/upload-xhr";
 
@@ -25,17 +26,6 @@ export function UploadProgressCard({
   onCancel,
   testId = "local-upload-progress"
 }: UploadProgressCardProps) {
-  const hasTotal =
-    typeof progress.totalBytes === "number" &&
-    Number.isFinite(progress.totalBytes) &&
-    progress.totalBytes > 0;
-  const determinatePercent =
-    hasTotal &&
-    typeof progress.percent === "number" &&
-    Number.isFinite(progress.percent)
-      ? Math.max(0, Math.min(100, Math.round(progress.percent)))
-      : null;
-
   const metricsLine = formatDownloadMetricsLine({
     receivedBytes: progress.loadedBytes,
     totalBytes: progress.totalBytes,
@@ -74,25 +64,12 @@ export function UploadProgressCard({
         )}
       </div>
 
-      <div
-        role="progressbar"
-        aria-label={ariaLabel}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        {...(determinatePercent !== null
-          ? { "aria-valuenow": determinatePercent }
-          : { "data-indeterminate": "true" })}
-        className="h-2 w-full overflow-hidden rounded-full bg-[var(--hairline)]"
-      >
-        {determinatePercent !== null ? (
-          <div
-            className="h-full rounded-full bg-[var(--cobalt)] transition-[width] duration-150 ease-out"
-            style={{ width: `${determinatePercent}%` }}
-          />
-        ) : (
-          <div className="download-indeterminate-bar h-full rounded-full bg-[var(--cobalt)]" />
-        )}
-      </div>
+      <DownloadProgressBar
+        ariaLabel={ariaLabel}
+        totalBytes={progress.totalBytes}
+        percent={progress.percent}
+        barClassName="duration-150"
+      />
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
         <p className="min-w-0 flex-1 text-xs text-[var(--muted)]">

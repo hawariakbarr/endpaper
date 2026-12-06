@@ -191,6 +191,31 @@ export function isAbortError(err: unknown): boolean {
 }
 
 /**
+ * Wraps `fetch` with a request timeout while still honoring an optional caller
+ * `AbortSignal` so either timeout or caller cancellation aborts promptly.
+ */
+export async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const outerSignal = init.signal;
+  if (outerSignal?.aborted) {
+    throw createAbortError(outerSignal);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const combinedSignal = outerSignal
+    ? AbortSignal.any([controller.signal, outerSignal])
+    : controller.signal;
+  try {
+    return await fetch(url, { ...init, signal: combinedSignal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Reads a fetch Response body up to `maxBytes` while emitting throttled
  * byte-level progress callbacks (~200 ms by default, plus first chunk and final).
  */

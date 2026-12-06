@@ -40,6 +40,7 @@ import type {
   PdfNormalizedRect,
   ReaderAnnotation
 } from "@/types/library";
+import { DownloadProgressBar } from "@/components/DownloadProgressBar";
 import { deleteCachedEbook, loadEbookWithCache } from "@/lib/ebook-cache";
 import { sanitizeEpubBuffer } from "@/lib/epub-sanitize";
 import {
@@ -3188,19 +3189,6 @@ export function EbookReaderPane({
               }
 
               if (isRemoteDownloading && activeDownloadJob) {
-                const hasTotal =
-                  typeof activeDownloadJob.totalBytes === "number" &&
-                  Number.isFinite(activeDownloadJob.totalBytes) &&
-                  activeDownloadJob.totalBytes > 0;
-                const determinatePercent =
-                  hasTotal &&
-                  typeof activeDownloadJob.percent === "number" &&
-                  Number.isFinite(activeDownloadJob.percent)
-                    ? Math.max(
-                        0,
-                        Math.min(100, Math.round(activeDownloadJob.percent))
-                      )
-                    : null;
                 const metricsLine = formatDownloadMetricsLine({
                   receivedBytes: activeDownloadJob.receivedBytes,
                   totalBytes: activeDownloadJob.totalBytes,
@@ -3242,25 +3230,11 @@ export function EbookReaderPane({
                         )}
                       </div>
 
-                      <div
-                        role="progressbar"
-                        aria-label={`Ebook download progress for ${book.title}`}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        {...(determinatePercent !== null
-                          ? { "aria-valuenow": determinatePercent }
-                          : { "data-indeterminate": "true" })}
-                        className="h-2 w-full overflow-hidden rounded-full bg-[var(--hairline)]"
-                      >
-                        {determinatePercent !== null ? (
-                          <div
-                            className="h-full rounded-full bg-[var(--cobalt)] transition-[width] duration-200 ease-out"
-                            style={{ width: `${determinatePercent}%` }}
-                          />
-                        ) : (
-                          <div className="download-indeterminate-bar h-full rounded-full bg-[var(--cobalt)]" />
-                        )}
-                      </div>
+                      <DownloadProgressBar
+                        ariaLabel={`Ebook download progress for ${book.title}`}
+                        totalBytes={activeDownloadJob.totalBytes}
+                        percent={activeDownloadJob.percent}
+                      />
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                         <p

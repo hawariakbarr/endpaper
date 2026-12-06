@@ -501,11 +501,17 @@ test.describe.serial("Ebook Download Byte Progress & Background Download Tray E2
         page.getByTestId(`download-tray-item-${betaId}`)
       ).toBeVisible();
 
-      // 5. Cancel Beta from Download Tray and verify server abort + Cancelled state
+      // 5. Cancel Beta from Download Tray and verify server abort + Cancelled state (Dismiss only, no Retry)
       await page.getByTestId(`download-tray-cancel-${betaId}`).click();
       await expect(
         page.getByTestId(`download-tray-stage-${betaId}`)
       ).toHaveText(/Cancelled/i);
+      await expect(
+        page.getByTestId(`download-tray-retry-${betaId}`)
+      ).toBeHidden();
+      await expect(
+        page.getByTestId(`download-tray-dismiss-${betaId}`)
+      ).toBeVisible();
       await expect
         .poll(() => server.wasAborted("beta"), { timeout: 5_000 })
         .toBe(true);

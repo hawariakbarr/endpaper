@@ -30,6 +30,7 @@ import {
   inferGenreFromRawSubjects
 } from "@/lib/categorization";
 import { CollectionChecklist } from "@/components/CollectionChecklist";
+import { DownloadProgressBar } from "@/components/DownloadProgressBar";
 import { ARCHIVAL_SPINE_SWATCHES, deterministicSpineColor } from "@/lib/spine";
 import { extractClosestArchivalSwatch } from "@/lib/color-extract";
 import {
@@ -913,16 +914,6 @@ export function AddBookModal({
           {activeAttachJob ? (() => {
             const job = activeAttachJob.job;
             const isCancelled = job.status === "cancelled";
-            const hasTotal =
-              typeof job.totalBytes === "number" &&
-              Number.isFinite(job.totalBytes) &&
-              job.totalBytes > 0;
-            const determinatePercent =
-              hasTotal &&
-              typeof job.percent === "number" &&
-              Number.isFinite(job.percent)
-                ? Math.max(0, Math.min(100, Math.round(job.percent)))
-                : null;
             const metricsLine = formatDownloadMetricsLine({
               receivedBytes: job.receivedBytes,
               totalBytes: job.totalBytes,
@@ -971,25 +962,11 @@ export function AddBookModal({
                   </div>
 
                   {!isCancelled && (
-                    <div
-                      role="progressbar"
-                      aria-label={`Ebook download progress for ${activeAttachJob.book.title}`}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      {...(determinatePercent !== null
-                        ? { "aria-valuenow": determinatePercent }
-                        : { "data-indeterminate": "true" })}
-                      className="h-2 w-full overflow-hidden rounded-full bg-[var(--hairline)]"
-                    >
-                      {determinatePercent !== null ? (
-                        <div
-                          className="h-full rounded-full bg-[var(--cobalt)] transition-[width] duration-200 ease-out"
-                          style={{ width: `${determinatePercent}%` }}
-                        />
-                      ) : (
-                        <div className="download-indeterminate-bar h-full rounded-full bg-[var(--cobalt)]" />
-                      )}
-                    </div>
+                    <DownloadProgressBar
+                      ariaLabel={`Ebook download progress for ${activeAttachJob.book.title}`}
+                      totalBytes={job.totalBytes}
+                      percent={job.percent}
+                    />
                   )}
 
                   <p

@@ -94,7 +94,12 @@ function makeBook(id: string): Book {
 async function waitForTerminalJob(jobId: string, bookId: string) {
   for (let i = 0; i < 50; i++) {
     const snap = getRemoteAttachJob(jobId, bookId);
-    if (snap && (snap.status === "completed" || snap.status === "failed")) {
+    if (
+      snap &&
+      (snap.status === "completed" ||
+        snap.status === "failed" ||
+        snap.status === "cancelled")
+    ) {
       return snap;
     }
     await new Promise((r) => setTimeout(r, 10));
@@ -279,9 +284,37 @@ describe("Async Ebook Attach Jobs Seam", () => {
     releaseFirst();
     const firstDone = await waitForTerminalJob(first.id, "book-race");
     expect(firstDone.status).toBe("failed");
+    expect(firstDone.error).toBe("Superseded by a newer ebook download.");
+    expect(firstDone.message).toBe("Superseded by a newer ebook download.");
     // saveFile and updateBook must only have been called once (for the second job)
     expect(saveFile).toHaveBeenCalledTimes(1);
     expect(updateBook).toHaveBeenCalledTimes(1);
+  });
+
+  it("classifies upstream AbortError without user cancellation as failed (not cancelled)", async () => {
+    let signalWasAborted = false;
+    const timeoutJob = startRemoteAttachJob({
+      bookId: "book-upstream-timeout",
+      bookTitle: "Timed Out Book",
+      bookFormat: "kindle",
+      source: "zlib",
+      sourceRef: "zlib:116615290:f4b383",
+      deps: {
+        resolveZlib: async (_ref, opts) => {
+          signalWasAborted = Boolean(opts?.signal?.aborted);
+          throw new DOMException("The operation was aborted.", "AbortError");
+        },
+        saveFile: vi.fn(),
+        updateBook: vi.fn()
+      }
+    });
+
+    const done = await waitForTerminalJob(timeoutJob.id, "book-upstream-timeout");
+    expect(signalWasAborted).toBe(false);
+    expect(done.status).toBe("failed");
+    expect(done.errorStatus).toBe(504);
+    expect(done.error).toMatch(/timed out/i);
+    expect(done.message).toMatch(/timed out/i);
   });
 
   it("maps ZlibDownloadError to 502 and magic-byte validation failure to 400", async () => {
@@ -404,12 +437,20 @@ describe("Async Ebook Attach Jobs Seam", () => {
       );
       expect(pollRes.status).toBe(200);
 
-      // 4. GET ?jobId with mismatched bookId returns 404
+      // 4. GET ?jobId with mismatched bookId or unknown jobId returns 404 with clean download phrasing
       const wrongBookRes = await ebookRouteGET(
         new Request(`http://localhost:3000/api/books/other-book/ebook?jobId=${job.id}`),
         { params: Promise.resolve({ id: "other-book" }) }
       );
       expect(wrongBookRes.status).toBe(404);
+
+      const missingJobRes = await ebookRouteGET(
+        new Request("http://localhost:3000/api/books/book-route-1/ebook?jobId=job-does-not-exist"),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      expect(missingJobRes.status).toBe(404);
+      const missingJobBody = await missingJobRes.json();
+      expect(missingJobBody.error).toBe("Ebook download not found.");
 
       // 5. GET ?jobId unauthenticated returns 401
       authMock.mockResolvedValueOnce({
@@ -1234,6 +1275,9 @@ describe("Async Ebook Attach Jobs Seam", () => {
         { params: Promise.resolve({ id: "book-route-1" }) }
       );
       expect(intruderCancelRes.status).toBe(404);
+      expect((await intruderCancelRes.json()).error).toBe(
+        "Ebook download not found."
+      );
       expect(capturedSignal?.aborted).toBe(false);
 
       // Owner cancels mid-stream
@@ -1289,7 +1333,7 @@ describe("Async Ebook Attach Jobs Seam", () => {
       expect(updateBook).toHaveBeenCalledTimes(1);
     });
 
-    it("POST { retryJobId } recovers failed and cancelled downloads from server-stored metadata, ignores client overrides, and returns 404 cross-user", async () => {
+    it("POST { retryJobId } recovers failed downloads from server-stored metadata, rejects non-failed jobs with 409, ignores client overrides, and returns 404 cross-user", async () => {
       const c1 = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4]);
       const c2 = new Uint8Array(1024).fill(7);
       const total = c1.length + c2.length;
@@ -1377,6 +1421,7 @@ describe("Async Ebook Attach Jobs Seam", () => {
         { params: Promise.resolve({ id: "book-route-1" }) }
       );
       expect(intruderRetryRes.status).toBe(404);
+      expect((await intruderRetryRes.json()).error).toBe("Ebook download not found.");
 
       // 3. Owner retries failed job; malicious client remoteUrl in payload is ignored
       const retryRes = await ebookRoutePOST(
@@ -1405,44 +1450,37 @@ describe("Async Ebook Attach Jobs Seam", () => {
         "https://www.gutenberg.org/ebooks/1342.epub.images"
       ]);
 
-      // 4. Cancelled job can also be retried cleanly
-      const cancelRes = await ebookRouteDELETE(
-        new Request(
-          `http://localhost:3000/api/books/book-route-1/ebook?jobId=${retriedJob.id}`,
-          { method: "DELETE" }
-        ),
+      // 4. Completed, active, and cancelled jobs cannot be retried (409)
+      const retryCompletedRes = await ebookRoutePOST(
+        new Request("http://localhost:3000/api/books/book-route-1/ebook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ retryJobId: retriedJob.id })
+        }),
         { params: Promise.resolve({ id: "book-route-1" }) }
       );
-      expect(cancelRes.status).toBe(200);
-      // Also test cancelling an active job then retrying it
+      expect(retryCompletedRes.status).toBe(409);
+
       let releaseHold!: () => void;
       const holdGate = new Promise<void>((r) => {
         releaseHold = r;
       });
-      let thirdAttempt = 0;
       globalThis.fetch = vi.fn(async () => {
-        thirdAttempt++;
-        if (thirdAttempt === 1) {
-          let idx = 0;
-          return new Response(
-            new ReadableStream<Uint8Array>({
-              async pull(controller) {
-                if (idx === 0) {
-                  idx++;
-                  controller.enqueue(c1);
-                  return;
-                }
-                await holdGate;
-                controller.close();
+        let idx = 0;
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            async pull(controller) {
+              if (idx === 0) {
+                idx++;
+                controller.enqueue(c1);
+                return;
               }
-            }),
-            { status: 200, headers: { "content-length": String(total) } }
-          );
-        }
-        return new Response(makeChunkedStream([c1, c2]), {
-          status: 200,
-          headers: { "content-length": String(total) }
-        });
+              await holdGate;
+              controller.close();
+            }
+          }),
+          { status: 200, headers: { "content-length": String(total) } }
+        );
       }) as typeof fetch;
 
       const toCancelPost = await ebookRoutePOST(
@@ -1462,6 +1500,17 @@ describe("Async Ebook Attach Jobs Seam", () => {
         const snap = getRemoteAttachJob(activeJob.id, "book-route-1");
         expect(snap?.status).toBe("downloading");
       });
+
+      const retryActiveRes = await ebookRoutePOST(
+        new Request("http://localhost:3000/api/books/book-route-1/ebook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ retryJobId: activeJob.id })
+        }),
+        { params: Promise.resolve({ id: "book-route-1" }) }
+      );
+      expect(retryActiveRes.status).toBe(409);
+
       const cancelledActiveRes = await ebookRouteDELETE(
         new Request(
           `http://localhost:3000/api/books/book-route-1/ebook?jobId=${activeJob.id}`,
@@ -1480,13 +1529,7 @@ describe("Async Ebook Attach Jobs Seam", () => {
         }),
         { params: Promise.resolve({ id: "book-route-1" }) }
       );
-      expect(retryCancelledRes.status).toBe(202);
-      const { job: recoveredJob } = await retryCancelledRes.json();
-      const recoveredDone = await waitForTerminalJob(
-        recoveredJob.id,
-        "book-route-1"
-      );
-      expect(recoveredDone.status).toBe("completed");
+      expect(retryCancelledRes.status).toBe(409);
     });
 
     it("propagates AbortSignal to LibGen, WeLib (countdown & stream), and Z-Library on DELETE ?jobId", async () => {
