@@ -26,6 +26,7 @@ from app.models import (
     JobState,
     TRANSIENT_ERROR_CODES,
 )
+from app.pipelines.common import JobCanceledError, PipelineContext
 from app.pipelines.image_epub import run_image_pipeline
 from app.pipelines.ocr_pdf import run_ocr_pipeline
 from app.pipelines.stub import build_stub_epub
@@ -38,7 +39,7 @@ from app.queue import (
     update_progress,
 )
 from app.storage import (
-    atomic_move_file,
+    atomic_copy_file,
     ensure_data_dirs,
     inbox_pdf_path,
     job_work_dir,
@@ -47,10 +48,6 @@ from app.storage import (
 from app.subprocess_util import SubprocessTimeoutError
 
 logger = logging.getLogger("pdf2epub.worker")
-
-
-class JobCanceledError(Exception):
-    pass
 
 
 class JobPipelineError(Exception):
@@ -100,7 +97,7 @@ def run_stub_pipeline(settings: Settings, job: JobRecord) -> None:
     set_state(settings.db_path, job.id, JobState.VALIDATING, progress_phase="validating")
     _check_cancel(settings, job.id)
 
-    atomic_move_file(staged_epub, output_epub_path(settings, job.id))
+    atomic_copy_file(staged_epub, output_epub_path(settings, job.id))
     set_state(settings.db_path, job.id, JobState.DONE, progress_phase="done")
 
 
@@ -165,41 +162,30 @@ def run_real_pipeline(settings: Settings, job: JobRecord) -> None:
             total=total,
         )
 
+    def _on_building() -> None:
+        set_state(settings.db_path, job.id, JobState.BUILDING, progress_phase="building")
+
     def _cancel_check() -> None:
         _check_cancel(settings, job.id)
 
+    ctx = PipelineContext(
+        pdf_path=pdf_path,
+        output_epub=staged_epub,
+        work_dir=work_dir,
+        job=job,
+        classification=classification,
+        settings=settings,
+        on_progress=_on_progress,
+        on_building=_on_building,
+        check_cancel=_cancel_check,
+    )
+
     if effective_mode == JobMode.TEXT:
-        run_text_pipeline(
-            pdf_path,
-            staged_epub,
-            job,
-            classification,
-            timeout_sec=float(settings.job_timeout_sec),
-            on_progress=_on_progress,
-            check_cancel=_cancel_check,
-        )
+        run_text_pipeline(ctx)
     elif effective_mode == JobMode.OCR:
-        run_ocr_pipeline(
-            pdf_path,
-            staged_epub,
-            work_dir,
-            job,
-            classification,
-            settings,
-            on_progress=_on_progress,
-            check_cancel=_cancel_check,
-        )
+        run_ocr_pipeline(ctx)
     elif effective_mode == JobMode.IMAGE:
-        run_image_pipeline(
-            pdf_path,
-            staged_epub,
-            work_dir,
-            job,
-            classification,
-            settings,
-            on_progress=_on_progress,
-            check_cancel=_cancel_check,
-        )
+        run_image_pipeline(ctx)
     else:
         raise JobPipelineError(
             ErrorCode.INTERNAL_ERROR,
@@ -207,12 +193,8 @@ def run_real_pipeline(settings: Settings, job: JobRecord) -> None:
         )
 
     _check_cancel(settings, job.id)
-    set_state(settings.db_path, job.id, JobState.BUILDING, progress_phase="building")
-    _check_cancel(settings, job.id)
 
-    should_validate = settings.enable_epubcheck and (
-        not settings.epubcheck_text_only or effective_mode == JobMode.TEXT
-    )
+    should_validate = settings.enable_epubcheck and effective_mode == JobMode.TEXT
     if should_validate:
         set_state(
             settings.db_path,
@@ -231,7 +213,7 @@ def run_real_pipeline(settings: Settings, job: JobRecord) -> None:
             )
 
     _check_cancel(settings, job.id)
-    atomic_move_file(staged_epub, output_epub_path(settings, job.id))
+    atomic_copy_file(staged_epub, output_epub_path(settings, job.id))
     set_state(settings.db_path, job.id, JobState.DONE, progress_phase="done")
 
 

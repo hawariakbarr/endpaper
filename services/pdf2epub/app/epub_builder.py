@@ -5,6 +5,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 import fitz
 from ebooklib import epub
@@ -73,10 +74,25 @@ class ChapterImage:
     alt: str = "Illustration"
 
 
+@dataclass(frozen=True)
+class ChapterBlock:
+    kind: Literal["p", "h2"]
+    text: str
+
+
+@dataclass(frozen=True)
+class FixedLayoutPage:
+    page_num: int
+    jpeg_bytes: bytes
+    width: int
+    height: int
+
+
 @dataclass
 class ChapterContent:
     title: str
     paragraphs: list[str] = field(default_factory=list)
+    blocks: list[ChapterBlock] = field(default_factory=list)
     images: list[ChapterImage] = field(default_factory=list)
     page_note: str | None = None
 
@@ -87,7 +103,6 @@ class EpubMetadata:
     title: str
     language: str = "en"
     author: str | None = None
-    quality: str | None = None
 
 
 def normalize_bcp47_lang(raw: str | None) -> str:
@@ -201,17 +216,38 @@ def split_into_chapters(
     return chapters or [ChapterContent(title="Content", paragraphs=[])]
 
 
-def render_cover_jpeg(pdf_path: Path, *, dpi: int = 150) -> bytes:
-    """Render page 1 of a PDF to a JPEG cover image."""
+def render_cover_jpeg(
+    pdf_path: Path,
+    *,
+    dpi: int = 150,
+    max_dim: int = 1400,
+    quality: int = 75,
+) -> bytes:
+    """Render page 1 of a PDF to a downscaled JPEG cover image."""
     doc = fitz.open(str(pdf_path))
     try:
         if len(doc) == 0:
             raise ValueError("Cannot render cover from an empty PDF.")
         page = doc[0]
-        pix = page.get_pixmap(dpi=dpi, alpha=False)
-        return pix.tobytes("jpeg", jpg_quality=80)
+        rect = page.rect
+        base_scale = dpi / 72.0
+        longest = max(rect.width, rect.height, 1.0)
+        scale = min(base_scale, max_dim / longest)
+        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+        return pix.tobytes("jpeg", jpg_quality=quality)
     finally:
         doc.close()
+
+
+def _create_base_epub_book(meta: EpubMetadata) -> tuple[epub.EpubBook, str]:
+    lang = normalize_bcp47_lang(meta.language)
+    book = epub.EpubBook()
+    book.set_identifier(f"urn:uuid:{meta.job_id}")
+    book.set_title(strip_control_chars(meta.title).strip() or "Untitled")
+    book.set_language(lang)
+    if meta.author and meta.author.strip():
+        book.add_author(strip_control_chars(meta.author).strip())
+    return book, lang
 
 
 def _render_chapter_xhtml(chapter: ChapterContent, lang: str) -> str:
@@ -221,9 +257,16 @@ def _render_chapter_xhtml(chapter: ChapterContent, lang: str) -> str:
     if chapter.page_note:
         parts.append(f'<p class="ocr-note">{sanitize_text(chapter.page_note)}</p>')
 
-    for para in chapter.paragraphs:
-        if para.strip():
-            parts.append(f"<p>{sanitize_text(para)}</p>")
+    if chapter.blocks:
+        for blk in chapter.blocks:
+            if not blk.text.strip():
+                continue
+            tag = "h2" if blk.kind == "h2" else "p"
+            parts.append(f"<{tag}>{sanitize_text(blk.text)}</{tag}>")
+    else:
+        for para in chapter.paragraphs:
+            if para.strip():
+                parts.append(f"<p>{sanitize_text(para)}</p>")
 
     for img in chapter.images:
         safe_alt = sanitize_text(img.alt or "Illustration")
@@ -255,20 +298,7 @@ def build_reflowable_epub(
     *,
     cover_jpeg: bytes | None = None,
 ) -> Path:
-    lang = normalize_bcp47_lang(meta.language)
-    book = epub.EpubBook()
-    book.set_identifier(f"urn:uuid:{meta.job_id}")
-    book.set_title(strip_control_chars(meta.title).strip() or "Untitled")
-    book.set_language(lang)
-    if meta.author and meta.author.strip():
-        book.add_author(strip_control_chars(meta.author).strip())
-    if meta.quality:
-        book.add_metadata(
-            None,
-            "meta",
-            meta.quality,
-            {"property": "pdf2epub:quality"},
-        )
+    book, lang = _create_base_epub_book(meta)
 
     css_item = epub.EpubItem(
         uid="style_default",
@@ -286,7 +316,10 @@ def build_reflowable_epub(
         for ch in chapters
         if ch.images
         or ch.page_note
-        or has_meaningful_text(" ".join(ch.paragraphs), min_alnum=1)
+        or has_meaningful_text(
+            " ".join([b.text for b in ch.blocks] if ch.blocks else ch.paragraphs),
+            min_alnum=1,
+        )
     ]
     if not valid_chapters:
         valid_chapters = [
@@ -336,18 +369,12 @@ def build_reflowable_epub(
 
 
 def build_fixed_layout_epub(
-    page_jpegs: list[tuple[int, bytes, int, int]],
+    pages: list[FixedLayoutPage],
     meta: EpubMetadata,
     output_path: Path,
 ) -> Path:
     """Build a pre-paginated fixed-layout EPUB 3 with one full-bleed JPEG per page."""
-    lang = normalize_bcp47_lang(meta.language)
-    book = epub.EpubBook()
-    book.set_identifier(f"urn:uuid:{meta.job_id}")
-    book.set_title(strip_control_chars(meta.title).strip() or "Untitled")
-    book.set_language(lang)
-    if meta.author and meta.author.strip():
-        book.add_author(strip_control_chars(meta.author).strip())
+    book, lang = _create_base_epub_book(meta)
 
     book.add_metadata(None, "meta", "pre-paginated", {"property": "rendition:layout"})
     book.add_metadata(None, "meta", "auto", {"property": "rendition:orientation"})
@@ -365,18 +392,18 @@ def build_fixed_layout_epub(
     )
     book.add_item(css_item)
 
-    if page_jpegs:
-        book.set_cover("images/cover.jpg", page_jpegs[0][1], create_page=False)
+    if pages:
+        book.set_cover("images/cover.jpg", pages[0].jpeg_bytes, create_page=False)
 
     epub_pages: list[epub.EpubHtml] = []
-    for page_num, jpg_bytes, width, height in page_jpegs:
-        img_name = f"page_{page_num:04d}.jpg"
+    for page in pages:
+        img_name = f"page_{page.page_num:04d}.jpg"
         book.add_item(
             epub.EpubImage(
-                uid=f"img_p{page_num:04d}",
+                uid=f"img_p{page.page_num:04d}",
                 file_name=f"images/{img_name}",
                 media_type="image/jpeg",
-                content=jpg_bytes,
+                content=page.jpeg_bytes,
             )
         )
         xhtml = (
@@ -384,18 +411,18 @@ def build_fixed_layout_epub(
             "<!DOCTYPE html>\n"
             f'<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{lang}" lang="{lang}">\n'
             "<head>\n"
-            f"  <title>Page {page_num}</title>\n"
-            f'  <meta name="viewport" content="width={max(1, width)}, height={max(1, height)}"/>\n'
+            f"  <title>Page {page.page_num}</title>\n"
+            f'  <meta name="viewport" content="width={max(1, page.width)}, height={max(1, page.height)}"/>\n'
             '  <link rel="stylesheet" type="text/css" href="style/fxl.css"/>\n'
             "</head>\n"
             "<body>\n"
-            f'  <img src="images/{img_name}" alt="Page {page_num}"/>\n'
+            f'  <img src="images/{img_name}" alt="Page {page.page_num}"/>\n'
             "</body>\n"
             "</html>\n"
         )
         item = epub.EpubHtml(
-            title=f"Page {page_num}",
-            file_name=f"page_{page_num:04d}.xhtml",
+            title=f"Page {page.page_num}",
+            file_name=f"page_{page.page_num:04d}.xhtml",
             lang=lang,
         )
         item.content = xhtml.encode("utf-8")
@@ -426,7 +453,7 @@ def validate_epub_with_epubcheck(
 ) -> list[str]:
     jar = epubcheck_jar or default_epubcheck_jar()
     if not jar.is_file():
-        return []
+        return [f"epubcheck.jar not found at {jar}; install epubcheck or set ENABLE_EPUBCHECK=false."]
 
     res = run_with_timeout(
         ["java", "-jar", str(jar), "--json", "-", str(epub_path)],

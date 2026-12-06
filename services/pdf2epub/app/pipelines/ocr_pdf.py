@@ -5,33 +5,32 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
 import fitz
 
-from app.classifier import ClassificationResult, count_alnum_chars
-from app.config import Settings
-from app.db import increment_ocr_pages_total, write_worker_heartbeat
+from app.classifier import count_alnum_chars
+from app.db import increment_ocr_pages_total
 from app.epub_builder import (
     ChapterContent,
     ChapterImage,
-    EpubMetadata,
     build_reflowable_epub,
     has_meaningful_text,
     is_heading_candidate,
-    render_cover_jpeg,
     strip_control_chars,
 )
 from app.logging_util import log_job
-from app.models import JobMode, JobRecord
+from app.models import JobMode
+from app.pipelines.common import (
+    HeartbeatThrottler,
+    PipelineContext,
+    build_epub_metadata,
+    safe_render_cover_jpeg,
+)
 from app.subprocess_util import SubprocessTimeoutError, run_with_timeout
 
 logger = logging.getLogger("pdf2epub.ocr_pdf")
 
 OCR_LANG_RE = re.compile(r"^[a-z]{2,3}(?:\+[a-z]{2,3})*$")
-
-ProgressCallback = Callable[[int, int], None]
-CancelCheck = Callable[[], None]
 
 
 @dataclass(frozen=True)
@@ -50,24 +49,53 @@ def sanitize_ocr_lang(raw: str | None, default: str = "eng") -> str:
     return default
 
 
+def _page_has_visual_content(pdf_path: Path, page_num: int) -> bool:
+    """Return True if a low-res grayscale sample has >0.5% non-white pixels."""
+    doc = fitz.open(str(pdf_path))
+    try:
+        page = doc[page_num - 1]
+        pix = page.get_pixmap(dpi=36, colorspace=fitz.csGRAY, alpha=False)
+        samples = pix.samples
+        total = len(samples)
+        if total == 0:
+            return False
+        non_white = sum(1 for px in samples if px < 245)
+        return (non_white / total) > 0.005
+    except Exception:  # noqa: BLE001
+        return True
+    finally:
+        doc.close()
+
+
 def _render_downscaled_page_jpeg(
     pdf_path: Path,
     page_num: int,
     *,
-    max_width: int = 1400,
+    max_dim: int = 1400,
     quality: int = 75,
 ) -> bytes | None:
     doc = fitz.open(str(pdf_path))
     try:
         page = doc[page_num - 1]
         rect = page.rect
-        scale = min(2.0, max_width / max(1.0, rect.width))
+        longest = max(rect.width, rect.height, 1.0)
+        scale = min(2.0, max_dim / longest)
         pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
         return pix.tobytes("jpeg", jpg_quality=quality)
     except Exception:  # noqa: BLE001
         return None
     finally:
         doc.close()
+
+
+def _failed_ocr_page(pdf_path: Path, page_num: int) -> PageOcrResult:
+    return PageOcrResult(
+        page_num=page_num,
+        text="",
+        used_ocr=True,
+        ocr_failed=True,
+        fallback_jpeg=_render_downscaled_page_jpeg(pdf_path, page_num),
+    )
 
 
 def _try_native_text_page(
@@ -121,13 +149,7 @@ def _ocr_single_page(
         )
         rendered_pngs = sorted(pages_dir.glob(f"{prefix.name}*.png"))
         if render_res.returncode != 0 or not rendered_pngs:
-            return PageOcrResult(
-                page_num=page_num,
-                text="",
-                used_ocr=True,
-                ocr_failed=True,
-                fallback_jpeg=_render_downscaled_page_jpeg(pdf_path, page_num),
-            )
+            return _failed_ocr_page(pdf_path, page_num)
 
         png_path = rendered_pngs[0]
         ocr_res = run_with_timeout(
@@ -146,18 +168,14 @@ def _ocr_single_page(
             env={"OMP_THREAD_LIMIT": str(max(1, threads))},
         )
         if ocr_res.returncode != 0:
-            return PageOcrResult(
-                page_num=page_num,
-                text="",
-                used_ocr=True,
-                ocr_failed=True,
-                fallback_jpeg=_render_downscaled_page_jpeg(pdf_path, page_num),
-            )
+            return _failed_ocr_page(pdf_path, page_num)
 
         text = strip_control_chars(ocr_res.stdout).strip()
         fallback_jpeg: bytes | None = None
-        # Embed page image ONLY if page has almost no text (likely an illustration/diagram)
-        if not has_meaningful_text(text, min_alnum=10):
+        # Embed page image ONLY if page has <10 alnum chars AND real visual content (skip blank pages)
+        if not has_meaningful_text(text, min_alnum=10) and _page_has_visual_content(
+            pdf_path, page_num
+        ):
             fallback_jpeg = _render_downscaled_page_jpeg(pdf_path, page_num)
 
         return PageOcrResult(
@@ -168,15 +186,8 @@ def _ocr_single_page(
             fallback_jpeg=fallback_jpeg,
         )
     except SubprocessTimeoutError:
-        return PageOcrResult(
-            page_num=page_num,
-            text="",
-            used_ocr=True,
-            ocr_failed=True,
-            fallback_jpeg=_render_downscaled_page_jpeg(pdf_path, page_num),
-        )
+        return _failed_ocr_page(pdf_path, page_num)
     finally:
-        # Delete per-page PNG immediately so disk never accumulates full-res scans
         for png in rendered_pngs or list(pages_dir.glob(f"{prefix.name}*.png")):
             png.unlink(missing_ok=True)
 
@@ -270,103 +281,82 @@ def _assemble_ocr_chapters(
     return chapters
 
 
-def run_ocr_pipeline(
-    pdf_path: Path,
-    output_epub: Path,
-    work_dir: Path,
-    job: JobRecord,
-    classification: ClassificationResult,
-    settings: Settings,
-    *,
-    on_progress: ProgressCallback | None = None,
-    check_cancel: CancelCheck | None = None,
-) -> Path:
-    total_pages = classification.pages
-    lang = sanitize_ocr_lang(job.lang, default=settings.ocr_lang)
-    pages_dir = work_dir / "pages"
-    allow_text_passthrough = classification.has_fonts > 0 and job.mode != JobMode.OCR
+def run_ocr_pipeline(ctx: PipelineContext) -> Path:
+    total_pages = ctx.classification.pages
+    lang = sanitize_ocr_lang(ctx.job.lang, default=ctx.settings.ocr_lang)
+    pages_dir = ctx.work_dir / "pages"
+    allow_mixed_passthrough = ctx.job.mode != JobMode.OCR
 
     page_results: list[PageOcrResult] = []
-    last_hb = time.monotonic()
+    throttler = HeartbeatThrottler(ctx.settings)
     total_words = 0
 
-    for page_num in range(1, total_pages + 1):
-        if check_cancel:
-            check_cancel()
-
-        page_start = time.monotonic()
-        native_text = (
-            _try_native_text_page(
-                pdf_path, page_num, timeout_sec=float(settings.page_timeout_sec)
-            )
-            if allow_text_passthrough
-            else None
-        )
-
-        if native_text is not None:
-            result = PageOcrResult(page_num=page_num, text=native_text, used_ocr=False)
-        else:
-            result = _ocr_single_page(
-                pdf_path,
-                page_num,
-                pages_dir,
-                dpi=settings.ocr_dpi,
-                lang=lang,
-                threads=settings.ocr_threads,
-                timeout_sec=float(settings.page_timeout_sec),
-            )
-            increment_ocr_pages_total(settings.db_path, 1)
-
-        total_words += len(result.text.split())
-        page_results.append(result)
-
-        elapsed_ms = round((time.monotonic() - page_start) * 1000, 1)
-        log_job(
-            logger,
-            logging.INFO,
-            "Processed OCR page",
-            job_id=job.id,
-            page=page_num,
-            total_pages=total_pages,
-            used_ocr=result.used_ocr,
-            ocr_failed=result.ocr_failed,
-            elapsed_ms=elapsed_ms,
-        )
-
-        if on_progress:
-            on_progress(page_num, total_pages)
-
-        now = time.monotonic()
-        if now - last_hb >= settings.worker_heartbeat_interval_sec:
-            write_worker_heartbeat(settings.db_path, settings.heartbeat_path)
-            last_hb = now
-
-    if check_cancel:
-        check_cancel()
-
-    chapters = _assemble_ocr_chapters(page_results)
-    cover_jpeg: bytes | None = None
+    doc = fitz.open(str(ctx.pdf_path))
     try:
-        cover_jpeg = render_cover_jpeg(pdf_path, dpi=150)
-    except Exception as exc:  # noqa: BLE001
+        for page_num in range(1, total_pages + 1):
+            ctx.check_canceled()
+
+            page_start = time.monotonic()
+            page_has_fonts = bool(doc[page_num - 1].get_fonts())
+            native_text = (
+                _try_native_text_page(
+                    ctx.pdf_path,
+                    page_num,
+                    timeout_sec=float(ctx.settings.page_timeout_sec),
+                )
+                if allow_mixed_passthrough and page_has_fonts
+                else None
+            )
+
+            if native_text is not None:
+                result = PageOcrResult(page_num=page_num, text=native_text, used_ocr=False)
+            else:
+                result = _ocr_single_page(
+                    ctx.pdf_path,
+                    page_num,
+                    pages_dir,
+                    dpi=ctx.settings.ocr_dpi,
+                    lang=lang,
+                    threads=ctx.settings.ocr_threads,
+                    timeout_sec=float(ctx.settings.page_timeout_sec),
+                )
+                increment_ocr_pages_total(ctx.settings.db_path, 1)
+
+            total_words += len(result.text.split())
+            page_results.append(result)
+
+            elapsed_ms = round((time.monotonic() - page_start) * 1000, 1)
+            log_job(
+                logger,
+                logging.INFO,
+                "Processed OCR page",
+                job_id=ctx.job.id,
+                page=page_num,
+                total_pages=total_pages,
+                used_ocr=result.used_ocr,
+                ocr_failed=result.ocr_failed,
+                elapsed_ms=elapsed_ms,
+            )
+
+            ctx.report_progress(page_num, total_pages)
+            throttler.maybe_ping()
+    finally:
+        doc.close()
+
+    ctx.enter_building()
+    chapters = _assemble_ocr_chapters(page_results)
+    cover_jpeg = safe_render_cover_jpeg(ctx.pdf_path, job_id=ctx.job.id, logger=logger)
+
+    words_per_100 = (total_words / max(1, total_pages)) * 100.0
+    if ctx.settings.ocr_dpi < 200 or words_per_100 < 200.0:
         log_job(
             logger,
             logging.WARNING,
-            "Cover render failed during OCR build",
-            job_id=job.id,
-            error=str(exc),
+            "Low OCR text density detected",
+            job_id=ctx.job.id,
+            ocr_dpi=ctx.settings.ocr_dpi,
+            words_per_100_pages=round(words_per_100, 1),
         )
 
-    words_per_100 = (total_words / max(1, total_pages)) * 100.0
-    quality = "low" if (settings.ocr_dpi < 200 or words_per_100 < 200.0) else None
-
-    title = job.title or classification.title or Path(job.filename).stem or "Untitled"
-    author = job.author or classification.author
-    meta = EpubMetadata(
-        job_id=job.id,
-        title=title,
-        author=author,
-        language=lang,
-        quality=quality,
-    )
-    return build_reflowable_epub(chapters, meta, output_epub, cover_jpeg=cover_jpeg)
+    meta = build_epub_metadata(ctx.job, ctx.classification, language=lang)
+    return build_reflowable_epub(chapters, meta, ctx.output_epub, cover_jpeg=cover_jpeg)

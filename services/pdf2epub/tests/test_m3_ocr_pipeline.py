@@ -25,7 +25,6 @@ def make_ocr_settings(tmp_path: Path, **overrides: object) -> Settings:
         ocr_lang="eng",
         ocr_threads=2,
         enable_epubcheck=True,
-        epubcheck_text_only=True,
         **overrides,
     )
 

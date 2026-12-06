@@ -146,6 +146,8 @@ class JobStatusResponse(BaseModel):
     created_at: str
     started_at: str | None = None
     finished_at: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
     error: JobErrorResponse | None = None
     download_url: str | None = None
 
@@ -191,6 +193,8 @@ def to_job_status_response(job: JobRecord) -> JobStatusResponse:
         created_at=job.created_at,
         started_at=job.started_at,
         finished_at=job.finished_at,
+        error_code=job.error_code,
+        error_message=job.error_message,
         error=error,
         download_url=f"/v1/jobs/{job.id}/result" if job.state == JobState.DONE else None,
     )

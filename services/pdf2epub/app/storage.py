@@ -68,18 +68,7 @@ def job_work_dir(settings: Settings, job_id: str) -> Path:
     return settings.work_dir / job_id
 
 
-def atomic_write_bytes(target: Path, data: bytes) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-    try:
-        tmp_path.write_bytes(data)
-        os.replace(tmp_path, target)
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        raise
-
-
-def atomic_move_file(src: Path, target: Path) -> None:
+def atomic_copy_file(src: Path, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
     try:

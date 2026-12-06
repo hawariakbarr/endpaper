@@ -6,7 +6,18 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Response, UploadFile
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.responses import FileResponse, JSONResponse
 
 from app.classifier import (
@@ -68,12 +79,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="pdf2epub", version="0.1.0", lifespan=lifespan)
     app.state.settings = cfg
 
+    LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
+
     def verify_api_key(
+        request: Request,
         authorization: Annotated[str | None, Header()] = None,
     ) -> None:
         expected = cfg.pdf2epub_api_key.strip()
         if not expected:
-            return
+            client_host = request.client.host if request.client else ""
+            if cfg.app_host in LOOPBACK_HOSTS and client_host in LOOPBACK_HOSTS:
+                return
+            raise HTTPException(
+                status_code=401,
+                detail="PDF2EPUB_API_KEY is required for non-loopback access.",
+            )
         if not authorization or not authorization.startswith("Bearer "):
             raise HTTPException(status_code=401, detail="Missing or invalid Bearer token.")
         supplied = authorization[7:].strip()

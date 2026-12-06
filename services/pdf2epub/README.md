@@ -62,8 +62,7 @@ When `PDF2EPUB_API_KEY` is non-empty, all `/v1/*` routes require `Authorization:
 | `OCR_DPI` | `300` | Rasterization DPI for scanned OCR pages |
 | `OCR_LANG` | `eng` | Default Tesseract language (`eng`, `ind`, `eng+ind`) |
 | `OCR_THREADS` | `2` | Passed via `OMP_THREAD_LIMIT` to Tesseract |
-| `ENABLE_EPUBCHECK` | `true` | Validate EPUB 3 using `lib/epubcheck.jar` |
-| `EPUBCHECK_TEXT_ONLY` | `true` | Restrict `epubcheck` gate to TEXT pipeline |
+| `ENABLE_EPUBCHECK` | `true` | Validate TEXT EPUB 3 output using `lib/epubcheck.jar` |
 | `RETENTION_HOURS` | `24` | Auto-purge inbox/out artifacts after N hours |
 | `MIN_FREE_DISK_GB` | `5.0` | Reject new uploads below this free disk threshold |
 | `READY_MIN_FREE_DISK_GB` | `2.0` | `/readyz` fails below this free disk threshold |

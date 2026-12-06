@@ -32,7 +32,6 @@ class Settings(BaseSettings):
     ocr_threads: int = 2
 
     enable_epubcheck: bool = True
-    epubcheck_text_only: bool = True
 
     retention_hours: int = 24
     min_free_disk_gb: float = 5.0

@@ -2,38 +2,38 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Callable
 
 import fitz
 
-from app.classifier import ClassificationResult
 from app.epub_builder import (
+    ChapterBlock,
     ChapterContent,
     ChapterImage,
-    EpubMetadata,
     build_reflowable_epub,
     has_meaningful_text,
-    render_cover_jpeg,
     split_into_chapters,
     strip_control_chars,
 )
 from app.logging_util import log_job
-from app.models import JobRecord
+from app.pipelines.common import (
+    JobCanceledError,
+    PipelineContext,
+    build_epub_metadata,
+    safe_render_cover_jpeg,
+)
 from app.subprocess_util import run_with_timeout
 
 logger = logging.getLogger("pdf2epub.text_pdf")
-
-ProgressCallback = Callable[[int, int], None]
-CancelCheck = Callable[[], None]
 
 
 def _extract_embedded_images(
     doc: fitz.Document,
     page: fitz.Page,
     seen_xrefs: set[int],
-    counter: list[int],
-) -> list[ChapterImage]:
+    start_index: int,
+) -> tuple[list[ChapterImage], int]:
     images: list[ChapterImage] = []
+    counter = start_index
     for img_info in page.get_images(full=True):
         xref = int(img_info[0])
         if xref in seen_xrefs:
@@ -45,27 +45,25 @@ def _extract_embedded_images(
                 if pix.width < 64 or pix.height < 64:
                     continue
                 if pix.n - pix.alpha > 3:
-                    converted = fitz.Pixmap(fitz.csRGB, pix)
-                    pix = converted
+                    pix = fitz.Pixmap(fitz.csRGB, pix)
                 elif pix.alpha:
-                    converted = fitz.Pixmap(pix, 0)
-                    pix = converted
+                    pix = fitz.Pixmap(pix, 0)
                 jpg_bytes = pix.tobytes("jpeg", jpg_quality=78)
             finally:
                 pix = None
         except Exception:  # noqa: BLE001
             continue
 
-        counter[0] += 1
+        counter += 1
         images.append(
             ChapterImage(
-                filename=f"fig_{counter[0]:04d}.jpg",
+                filename=f"fig_{counter:04d}.jpg",
                 media_type="image/jpeg",
                 data=jpg_bytes,
-                alt=f"Figure {counter[0]}",
+                alt=f"Figure {counter}",
             )
         )
-    return images
+    return images, counter
 
 
 def _extract_page_paragraphs_and_headings(
@@ -122,13 +120,8 @@ def _extract_page_paragraphs_and_headings(
     return items, median_size
 
 
-def _extract_chapters_pymupdf(
-    pdf_path: Path,
-    *,
-    on_progress: ProgressCallback | None = None,
-    check_cancel: CancelCheck | None = None,
-) -> list[ChapterContent]:
-    doc = fitz.open(str(pdf_path))
+def _extract_chapters_pymupdf(ctx: PipelineContext) -> list[ChapterContent]:
+    doc = fitz.open(str(ctx.pdf_path))
     try:
         total_pages = len(doc)
         toc = doc.get_toc(simple=True) or []
@@ -142,38 +135,41 @@ def _extract_chapters_pymupdf(
         chapters: list[ChapterContent] = []
         current: ChapterContent | None = None
         seen_xrefs: set[int] = set()
-        img_counter = [0]
+        img_counter = 0
 
         for page_idx in range(total_pages):
-            if check_cancel:
-                check_cancel()
+            ctx.check_canceled()
 
             page_num = page_idx + 1
             page = doc[page_idx]
-            page_images = _extract_embedded_images(doc, page, seen_xrefs, img_counter)
+            page_images, img_counter = _extract_embedded_images(
+                doc, page, seen_xrefs, img_counter
+            )
             items, _ = _extract_page_paragraphs_and_headings(page)
 
             if page_num in toc_by_page:
-                if current is not None and (current.paragraphs or current.images):
+                if current is not None and (current.blocks or current.images):
                     chapters.append(current)
                 current = ChapterContent(title=toc_by_page[page_num])
 
             for is_heading, text in items:
                 if is_heading and not toc_by_page:
-                    if current is not None and (current.paragraphs or current.images):
+                    if current is not None and (current.blocks or current.images):
                         chapters.append(current)
                     current = ChapterContent(title=text)
                 else:
                     if current is None:
                         current = ChapterContent(title=f"Chapter {len(chapters) + 1}")
-                    # Avoid duplicating the exact TOC title as first body line
+                    # Avoid duplicating the exact TOC title as the opening line
                     if (
                         is_heading
                         and current.title
                         and text.strip().lower() == current.title.strip().lower()
-                        and not current.paragraphs
+                        and not current.blocks
                     ):
                         continue
+                    kind = "h2" if is_heading else "p"
+                    current.blocks.append(ChapterBlock(kind=kind, text=text))
                     current.paragraphs.append(text)
 
             if page_images:
@@ -181,10 +177,9 @@ def _extract_chapters_pymupdf(
                     current = ChapterContent(title=f"Chapter {len(chapters) + 1}")
                 current.images.extend(page_images)
 
-            if on_progress:
-                on_progress(page_num, total_pages)
+            ctx.report_progress(page_num, total_pages)
 
-        if current is not None and (current.paragraphs or current.images):
+        if current is not None and (current.blocks or current.images):
             chapters.append(current)
 
         # If a whole book landed in 1 chapter without TOC/headings, apply regex/20k splitter
@@ -212,59 +207,32 @@ def _extract_chapters_pdftotext_fallback(
     return split_into_chapters(res.stdout)
 
 
-def run_text_pipeline(
-    pdf_path: Path,
-    output_epub: Path,
-    job: JobRecord,
-    classification: ClassificationResult,
-    *,
-    timeout_sec: float = 3600.0,
-    on_progress: ProgressCallback | None = None,
-    check_cancel: CancelCheck | None = None,
-) -> Path:
+def run_text_pipeline(ctx: PipelineContext) -> Path:
     chapters: list[ChapterContent] = []
     try:
-        chapters = _extract_chapters_pymupdf(
-            pdf_path,
-            on_progress=on_progress,
-            check_cancel=check_cancel,
-        )
+        chapters = _extract_chapters_pymupdf(ctx)
+    except JobCanceledError:
+        raise
     except Exception as exc:  # noqa: BLE001
         log_job(
             logger,
             logging.WARNING,
             "PyMuPDF extraction failed; falling back to pdftotext",
-            job_id=job.id,
+            job_id=ctx.job.id,
             error=str(exc),
         )
 
+    ctx.check_canceled()
     has_any_text = any(
         has_meaningful_text(" ".join(ch.paragraphs), min_alnum=10) or ch.images
         for ch in chapters
     )
     if not has_any_text:
         chapters = _extract_chapters_pdftotext_fallback(
-            pdf_path, timeout_sec=min(timeout_sec, 300.0)
+            ctx.pdf_path, timeout_sec=min(float(ctx.settings.job_timeout_sec), 300.0)
         )
 
-    cover_jpeg: bytes | None = None
-    try:
-        cover_jpeg = render_cover_jpeg(pdf_path, dpi=150)
-    except Exception as exc:  # noqa: BLE001
-        log_job(
-            logger,
-            logging.WARNING,
-            "Cover render failed; proceeding without cover",
-            job_id=job.id,
-            error=str(exc),
-        )
-
-    title = job.title or classification.title or Path(job.filename).stem or "Untitled"
-    author = job.author or classification.author
-    meta = EpubMetadata(
-        job_id=job.id,
-        title=title,
-        author=author,
-        language=job.lang,
-    )
-    return build_reflowable_epub(chapters, meta, output_epub, cover_jpeg=cover_jpeg)
+    ctx.enter_building()
+    cover_jpeg = safe_render_cover_jpeg(ctx.pdf_path, job_id=ctx.job.id, logger=logger)
+    meta = build_epub_metadata(ctx.job, ctx.classification)
+    return build_reflowable_epub(chapters, meta, ctx.output_epub, cover_jpeg=cover_jpeg)

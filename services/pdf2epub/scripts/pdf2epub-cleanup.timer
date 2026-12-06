@@ -1,9 +1,9 @@
 [Unit]
-Description=Run pdf2epub cleanup every 15 minutes
+Description=Run pdf2epub cleanup hourly
 
 [Timer]
 OnBootSec=5min
-OnUnitActiveSec=15min
+OnUnitActiveSec=1h
 Persistent=true
 
 [Install]
