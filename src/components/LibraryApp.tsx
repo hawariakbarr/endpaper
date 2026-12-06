@@ -264,9 +264,10 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
         const data = (await res.json().catch(() => ({}))) as {
           job?: PdfConversionJobSnapshot;
         };
-        if (data.job) {
+        const createdJob = data.job;
+        if (createdJob) {
           setConversionJobs((prev) => [
-            data.job!,
+            createdJob,
             ...prev.filter((j) => j.bookId !== bookId)
           ]);
         }
@@ -286,9 +287,10 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
       const data = (await res.json().catch(() => ({}))) as {
         job?: PdfConversionJobSnapshot | null;
       };
-      if (data.job) {
+      const canceledJob = data.job;
+      if (canceledJob) {
         setConversionJobs((prev) => [
-          data.job!,
+          canceledJob,
           ...prev.filter((j) => j.bookId !== bookId)
         ]);
       }

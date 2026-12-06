@@ -11,6 +11,7 @@ import {
   buildBirthdayEditionBook
 } from "@/config/birthday";
 import { isAiConfigured } from "@/lib/ai";
+import { isPdfConversionEnabled } from "@/lib/ebook-conversion";
 import {
   deterministicCollectionColor,
   getBookCollectionIds,
@@ -647,7 +648,7 @@ export async function getLibrarySnapshot(
         : defaultSettings(),
       storageMode: "supabase",
       aiConfigured: isAiConfigured(),
-      pdfConversionEnabled: Boolean((process.env.PDF2EPUB_BASE_URL || "").trim())
+      pdfConversionEnabled: isPdfConversionEnabled()
     };
   }
 
@@ -669,7 +670,7 @@ export async function getLibrarySnapshot(
     settings: store.settings,
     storageMode: "local",
     aiConfigured: isAiConfigured(),
-    pdfConversionEnabled: Boolean((process.env.PDF2EPUB_BASE_URL || "").trim())
+    pdfConversionEnabled: isPdfConversionEnabled()
   };
 }
 

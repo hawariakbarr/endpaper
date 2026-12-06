@@ -472,8 +472,9 @@ export function startRemoteAttachJob(
         void startPdfConversionJob({
           bookId: params.bookId,
           userId: params.userId,
-          mode: params.conversionMode ?? "auto",
-          manual: false
+          mode: params.conversionMode,
+          manual: false,
+          explicitOptIn: params.autoConvert === true
         }).catch(() => undefined);
       }
 

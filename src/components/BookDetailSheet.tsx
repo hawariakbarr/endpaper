@@ -931,8 +931,8 @@ export function BookDetailSheet({
           : book.status;
 
     const isViewingSourcePdf =
-      viewingFormat === "pdf" &&
-      Boolean(book.sourcePdfFileName && book.ebookFormat === "epub");
+      Boolean(book.sourcePdfFileName && book.ebookFormat === "epub") &&
+      (update.format ? update.format === "pdf" : viewingFormat === "pdf");
 
     // Optimistically update bookmark in parent snapshot so rapid Read -> Journal -> Read switches resume cleanly
     onBookUpdated({
@@ -1052,6 +1052,15 @@ export function BookDetailSheet({
 
   const handleJumpToAnnotationFromNotes = (ann: ReaderAnnotation) => {
     flushPendingSave();
+    if (
+      ann.format === "pdf" &&
+      book.sourcePdfFileName &&
+      book.ebookFormat === "epub"
+    ) {
+      setViewingFormat("pdf");
+    } else if (ann.format === "epub" && book.ebookFormat === "epub") {
+      setViewingFormat("epub");
+    }
     setPendingJumpAnnotation({
       annotationId: ann.id,
       cfiRange: ann.cfiRange,
@@ -1358,7 +1367,13 @@ export function BookDetailSheet({
                     onProgressSync={(u) => void handleReaderProgressSync(u)}
                     onSaveQuote={handleSaveReaderQuote}
                     savedQuotes={bookQuotes}
-                    annotations={annotations}
+                    annotations={
+                      resolvedViewFormat
+                        ? annotations.filter(
+                            (a) => a.format === resolvedViewFormat
+                          )
+                        : annotations
+                    }
                     onUpsertAnnotation={onUpsertAnnotation}
                     onUpdateAnnotation={onUpdateAnnotation}
                     onDeleteAnnotation={onDeleteAnnotation}

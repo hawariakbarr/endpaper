@@ -20,6 +20,7 @@ import {
 import {
   cancelPdfConversionForBook,
   isPdfConversionEnabled,
+  pdfConversionModeSchema,
   startPdfConversionJob
 } from "@/lib/ebook-conversion";
 import { getLibrarySnapshot, updateBook } from "@/lib/storage";
@@ -42,7 +43,7 @@ const remoteAttachSchema = z
     fileName: z.string().max(180).optional(),
     language: z.string().max(16).optional(),
     autoConvert: z.boolean().optional(),
-    conversionMode: z.enum(["auto", "text", "ocr", "image"]).optional()
+    conversionMode: pdfConversionModeSchema.optional()
   })
   .refine(
     (data) =>
@@ -264,14 +265,11 @@ export async function POST(
       sourceLabel = "Personal Upload";
       const rawAutoConvert = String(formData.get("autoConvert") || "").toLowerCase();
       uploadAutoConvert = rawAutoConvert === "true" || rawAutoConvert === "1";
-      const rawMode = String(formData.get("conversionMode") || "");
-      if (
-        rawMode === "auto" ||
-        rawMode === "text" ||
-        rawMode === "ocr" ||
-        rawMode === "image"
-      ) {
-        uploadConversionMode = rawMode;
+      const parsedMode = pdfConversionModeSchema.safeParse(
+        formData.get("conversionMode")
+      );
+      if (parsedMode.success) {
+        uploadConversionMode = parsedMode.data;
       }
     } else {
       const raw = await request.json();
@@ -393,7 +391,8 @@ export async function POST(
         bookId: id,
         userId: auth.user.id,
         mode: uploadConversionMode,
-        manual: false
+        manual: false,
+        explicitOptIn: true
       }).catch(() => null);
     }
 

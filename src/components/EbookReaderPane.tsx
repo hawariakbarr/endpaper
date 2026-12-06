@@ -207,6 +207,7 @@ export interface ReaderProgressUpdate {
   percent: number;
   currentPage?: number;
   pageCount?: number;
+  format?: EbookFormat;
 }
 
 interface EbookReaderPaneProps {
@@ -705,9 +706,15 @@ export function EbookReaderPane({
     }
   }, []);
 
+  const activeBookFormatRef = useRef<EbookFormat | undefined>(book.ebookFormat);
+  activeBookFormatRef.current = book.ebookFormat;
+
   const emitProgressDebounced = useCallback((update: ReaderProgressUpdate) => {
     if (update.bookmark === lastSyncedBookmarkRef.current) return;
-    pendingProgressRef.current = update;
+    pendingProgressRef.current = {
+      ...update,
+      format: update.format ?? activeBookFormatRef.current
+    };
     if (progressTimerRef.current !== null) {
       window.clearTimeout(progressTimerRef.current);
     }
@@ -3436,7 +3443,10 @@ export function EbookReaderPane({
                   >
                     <button
                       type="button"
-                      onClick={() => onSwitchFormat("epub")}
+                      onClick={() => {
+                        flushPendingProgress();
+                        onSwitchFormat("epub");
+                      }}
                       className={`lbl rounded-full px-2 py-0.5 text-[10px] transition-colors ${
                         (viewingFormat ?? book.ebookFormat) === "epub"
                           ? "bg-[var(--ink)] text-[var(--sheet)]"
@@ -3447,7 +3457,10 @@ export function EbookReaderPane({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onSwitchFormat("pdf")}
+                      onClick={() => {
+                        flushPendingProgress();
+                        onSwitchFormat("pdf");
+                      }}
                       className={`lbl rounded-full px-2 py-0.5 text-[10px] transition-colors ${
                         (viewingFormat ?? book.ebookFormat) === "pdf"
                           ? "bg-[var(--ink)] text-[var(--sheet)]"
@@ -4453,13 +4466,22 @@ export function EbookReaderPane({
                           : "Bookmark current page"}
                       </button>
 
-                      {bookmarks.length === 0 ? (
-                        <p className="py-6 text-center text-xs text-[var(--muted)]">
-                          No bookmarks yet. Tap the bookmark icon on any page to save your place.
-                        </p>
-                      ) : (
-                        <ul className="space-y-1.5">
-                          {bookmarks.map((bm) => (
+                      {(() => {
+                        const formatBookmarks = bookmarks.filter((bm) =>
+                          book.ebookFormat === "pdf"
+                            ? bm.pageNumber !== undefined
+                            : Boolean(bm.cfi)
+                        );
+                        if (formatBookmarks.length === 0) {
+                          return (
+                            <p className="py-6 text-center text-xs text-[var(--muted)]">
+                              No bookmarks yet. Tap the bookmark icon on any page to save your place.
+                            </p>
+                          );
+                        }
+                        return (
+                          <ul className="space-y-1.5">
+                            {formatBookmarks.map((bm) => (
                             <li
                               key={bm.id}
                               className="flex items-center justify-between gap-2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2"
@@ -4496,7 +4518,8 @@ export function EbookReaderPane({
                             </li>
                           ))}
                         </ul>
-                      )}
+                        );
+                      })()}
                     </div>
                   )}
 

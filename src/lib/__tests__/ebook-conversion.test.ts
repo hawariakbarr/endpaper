@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cancelPdfConversionForBook,
   getLatestConversionJobForBook,
+  listUserConversionJobs,
   mapBookLanguageToTesseract,
   shouldAutoConvertBookPdf,
   startPdfConversionJob,
@@ -45,6 +46,7 @@ describe("Persisted PDF Conversion job manager", () => {
     expect(mapBookLanguageToTesseract("id", "eng")).toBe("ind");
     expect(mapBookLanguageToTesseract("en", "eng")).toBe("eng");
     expect(mapBookLanguageToTesseract("eng+ind", "eng")).toBe("eng+ind");
+    expect(mapBookLanguageToTesseract("fr", "eng")).toBe("eng");
     expect(mapBookLanguageToTesseract(undefined, "eng")).toBe("eng");
 
     const mangaBook = await createBook({
@@ -201,6 +203,13 @@ describe("Persisted PDF Conversion job manager", () => {
     const persistedBook = snap.books.find((b) => b.id === book.id);
     expect(persistedBook?.ebookFormat).toBe("epub");
     expect(persistedBook?.sourcePdfBookmark).toBe("7");
+
+    // Listing conversion jobs after background completion still attaches updated Book for live UI
+    const listed = await listUserConversionJobs(undefined, { syncActive: false });
+    const completedEntry = listed.find((j) => j.id === started!.id);
+    expect(completedEntry?.status).toBe("completed");
+    expect(completedEntry?.book?.ebookFormat).toBe("epub");
+    expect(completedEntry?.book?.sourcePdfFileName).toBe("Archival Essays.pdf");
   });
 
   it("cancels active conversion job and preserves Source PDF intact on failure", async () => {

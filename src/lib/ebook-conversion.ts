@@ -20,23 +20,31 @@ const ACTIVE_CONVERSION_STATUSES: ReadonlySet<PdfConversionStatus> = new Set([
   "validating"
 ]);
 
-const ISO_TO_TESSERACT: Record<string, string> = {
+const ISO_TO_SUPPORTED_TESSERACT: Record<string, string> = {
   en: "eng",
-  id: "ind",
-  ms: "msa",
-  fr: "fra",
-  de: "deu",
-  es: "spa",
-  it: "ita",
-  pt: "por",
-  ja: "jpn",
-  ko: "kor",
-  zh: "zho",
-  ar: "ara",
-  ru: "rus"
+  id: "ind"
 };
 
-const TESSERACT_LANG_RE = /^[a-z]{3}(?:\+[a-z]{3})*$/;
+const SUPPORTED_TESSERACT_LANGS: ReadonlySet<string> = new Set([
+  "eng",
+  "ind",
+  "eng+ind",
+  "ind+eng"
+]);
+
+export const pdfConversionModeSchema = z.enum(["auto", "text", "ocr", "image"]);
+
+export class PdfConversionError extends Error {
+  readonly code: "NOT_CONFIGURED" | "NO_PDF" | "NOT_FOUND";
+  constructor(
+    code: "NOT_CONFIGURED" | "NO_PDF" | "NOT_FOUND",
+    message: string
+  ) {
+    super(message);
+    this.name = "PdfConversionError";
+    this.code = code;
+  }
+}
 
 const remoteCreateSchema = z.object({
   job_id: z.string().min(1),
@@ -160,15 +168,18 @@ export function mapBookLanguageToTesseract(
   rawLang: string | undefined,
   fallback = "eng"
 ): string {
+  const safeFallback = SUPPORTED_TESSERACT_LANGS.has(fallback.toLowerCase())
+    ? fallback.toLowerCase()
+    : "eng";
   const clean = (rawLang || "").trim().toLowerCase();
-  if (!clean) return fallback;
-  if (TESSERACT_LANG_RE.test(clean)) return clean;
+  if (!clean) return safeFallback;
+  if (SUPPORTED_TESSERACT_LANGS.has(clean)) return clean;
   const primary = clean.split(/[-_;\s]+/)[0] || "";
-  if (primary in ISO_TO_TESSERACT) {
-    return ISO_TO_TESSERACT[primary];
+  if (primary in ISO_TO_SUPPORTED_TESSERACT) {
+    return ISO_TO_SUPPORTED_TESSERACT[primary];
   }
-  if (TESSERACT_LANG_RE.test(primary)) return primary;
-  return fallback;
+  if (SUPPORTED_TESSERACT_LANGS.has(primary)) return primary;
+  return safeFallback;
 }
 
 export function shouldAutoConvertBookPdf(
@@ -364,9 +375,13 @@ function updateJobRow(
   const now = new Date().toISOString();
   const db = openLibraryDb();
   try {
-    const entries = Object.entries(patch).filter(([, v]) => v !== undefined);
-    const sets = entries.map(([k]) => `${k} = ?`);
-    const values = entries.map(([, v]) => v as string | number | null);
+    const sets: string[] = [];
+    const values: Array<string | number | null> = [];
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === undefined) continue;
+      sets.push(`${k} = ?`);
+      values.push(v);
+    }
     sets.push("updated_at = ?");
     values.push(now, jobId);
 
@@ -381,6 +396,38 @@ function updateJobRow(
   } finally {
     db.close();
   }
+}
+
+function markJobFailed(
+  jobId: string,
+  errorCode: string,
+  errorMessage: string,
+  extra?: Partial<{
+    progress_current: number;
+    progress_total: number;
+    detected_type: "TEXT" | "SCANNED" | "MIXED" | null;
+    message: string;
+  }>
+): PdfConversionJobSnapshot | null {
+  clearPollTimer(jobId);
+  const failed = updateJobRow(jobId, {
+    status: "failed",
+    phase: "failed",
+    message: extra?.message ?? errorMessage,
+    error_code: errorCode,
+    error_message: errorMessage,
+    finished_at: new Date().toISOString(),
+    ...(extra?.progress_current !== undefined
+      ? { progress_current: extra.progress_current }
+      : {}),
+    ...(extra?.progress_total !== undefined
+      ? { progress_total: extra.progress_total }
+      : {}),
+    ...(extra?.detected_type !== undefined
+      ? { detected_type: extra.detected_type }
+      : {})
+  });
+  return failed ? rowToSnapshot(failed) : null;
 }
 
 export function getLatestConversionJobForBook(
@@ -436,6 +483,18 @@ export async function listUserConversionJobs(
     }
   }
 
+  // Attach live Book snapshot for completed jobs so UI updates even if background poll finished first
+  const hasCompletedWithoutSync = Array.from(latestByBook.values()).some(
+    (row) => row.status === "completed"
+  );
+  const booksById = new Map<string, Book>();
+  if (hasCompletedWithoutSync) {
+    const snap = await getLibrarySnapshot(targetUser);
+    for (const b of snap.books) {
+      booksById.set(b.id, b);
+    }
+  }
+
   const results: PdfConversionJobSnapshot[] = [];
   for (const row of latestByBook.values()) {
     if (options?.syncActive && ACTIVE_CONVERSION_STATUSES.has(row.status)) {
@@ -447,7 +506,12 @@ export async function listUserConversionJobs(
         continue;
       }
     }
-    results.push(rowToSnapshot(row));
+    results.push(
+      rowToSnapshot(
+        row,
+        row.status === "completed" ? booksById.get(row.book_id) : undefined
+      )
+    );
   }
   return results;
 }
@@ -514,6 +578,8 @@ export interface StartPdfConversionParams {
   userId?: string;
   mode?: PdfConversionMode;
   manual?: boolean;
+  /** True when the user explicitly opted into auto-convert in Add Book (overrides Manga auto-skip). */
+  explicitOptIn?: boolean;
   fetchImpl?: typeof fetch;
   autoPoll?: boolean;
 }
@@ -524,11 +590,13 @@ export async function startPdfConversionJob(
   const cfg = getPdfConversionConfig();
   const targetUser = resolveUserId(params.userId);
   const fetchFn = params.fetchImpl ?? fetch;
-  const mode: PdfConversionMode = params.mode ?? "auto";
 
   if (!cfg.enabled) {
     if (params.manual) {
-      throw new Error("PDF conversion service is not configured.");
+      throw new PdfConversionError(
+        "NOT_CONFIGURED",
+        "PDF conversion service is not configured."
+      );
     }
     return null;
   }
@@ -536,23 +604,30 @@ export async function startPdfConversionJob(
   const snapshot = await getLibrarySnapshot(targetUser);
   const book = snapshot.books.find((b) => b.id === params.bookId);
   if (!book) {
-    throw new Error("Book not found.");
+    throw new PdfConversionError("NOT_FOUND", "Book not found.");
   }
 
   const storedPdf = await readEbookFile(book.id, "pdf");
   if (!storedPdf) {
     if (params.manual) {
-      throw new Error("No PDF file is attached to this book.");
+      throw new PdfConversionError(
+        "NO_PDF",
+        "No PDF file is attached to this book."
+      );
     }
     return null;
   }
 
-  if (!params.manual) {
+  if (!params.manual && !params.explicitOptIn) {
     const guard = shouldAutoConvertBookPdf(book, storedPdf.sizeBytes);
     if (!guard.allowed) {
       return null;
     }
   }
+
+  const mode: PdfConversionMode =
+    params.mode ??
+    (book.genre === "Manga and Comics" ? "image" : "auto");
 
   // Cancel any in-flight conversion for this book first
   await cancelPdfConversionForBook(book.id, targetUser, { fetchImpl: fetchFn });
@@ -617,29 +692,17 @@ export async function startPdfConversionJob(
           parsedErr.data.detail ||
           `Conversion service returned HTTP ${res.status}.`
         : `Conversion service returned HTTP ${res.status}.`;
-      const failed = updateJobRow(jobId, {
-        status: "failed",
-        phase: "failed",
-        message: msg,
-        error_code: code,
-        error_message: msg,
-        finished_at: new Date().toISOString()
-      });
-      return failed ? rowToSnapshot(failed) : null;
+      return markJobFailed(jobId, code, msg);
     }
 
     const rawBody: unknown = await res.json();
     const parsed = remoteCreateSchema.safeParse(rawBody);
     if (!parsed.success) {
-      const failed = updateJobRow(jobId, {
-        status: "failed",
-        phase: "failed",
-        message: "Invalid response from conversion service.",
-        error_code: "INVALID_RESPONSE",
-        error_message: "Invalid response from conversion service.",
-        finished_at: new Date().toISOString()
-      });
-      return failed ? rowToSnapshot(failed) : null;
+      return markJobFailed(
+        jobId,
+        "INVALID_RESPONSE",
+        "Invalid response from conversion service."
+      );
     }
 
     const updated = updateJobRow(jobId, {
@@ -660,15 +723,9 @@ export async function startPdfConversionJob(
       err instanceof Error
         ? err.message
         : "PDF conversion service is unreachable.";
-    const failed = updateJobRow(jobId, {
-      status: "failed",
-      phase: "failed",
-      message: `PDF conversion failed: ${msg}`,
-      error_code: "SIDECAR_UNREACHABLE",
-      error_message: msg,
-      finished_at: new Date().toISOString()
+    return markJobFailed(jobId, "SIDECAR_UNREACHABLE", msg, {
+      message: `PDF conversion failed: ${msg}`
     });
-    return failed ? rowToSnapshot(failed) : null;
   }
 }
 
@@ -695,15 +752,11 @@ async function syncPdfConversionJobInner(
     );
 
     if (res.status === 404) {
-      const failed = updateJobRow(row.id, {
-        status: "failed",
-        phase: "failed",
-        message: "Conversion job expired on engine.",
-        error_code: "REMOTE_NOT_FOUND",
-        error_message: "Conversion job expired on engine.",
-        finished_at: new Date().toISOString()
-      });
-      return failed ? rowToSnapshot(failed) : null;
+      return markJobFailed(
+        row.id,
+        "REMOTE_NOT_FOUND",
+        "Conversion job expired on engine."
+      );
     }
 
     if (!res.ok) {
@@ -723,24 +776,16 @@ async function syncPdfConversionJobInner(
     const detectedType = remote.detected_type ?? row.detected_type ?? null;
 
     if (mappedStatus === "failed") {
-      clearPollTimer(row.id);
       const errCode = remote.error_code ?? remote.error?.code ?? "CONVERSION_FAILED";
       const errMsg =
         remote.error_message ??
         remote.error?.message ??
         "PDF conversion failed.";
-      const failed = updateJobRow(row.id, {
-        status: "failed",
-        phase: "failed",
+      return markJobFailed(row.id, errCode, errMsg, {
         progress_current: current,
         progress_total: total,
-        detected_type: detectedType,
-        message: errMsg,
-        error_code: errCode,
-        error_message: errMsg,
-        finished_at: new Date().toISOString()
+        detected_type: detectedType
       });
-      return failed ? rowToSnapshot(failed) : null;
     }
 
     if (mappedStatus === "canceled") {
@@ -764,30 +809,22 @@ async function syncPdfConversionJobInner(
         { headers: buildAuthHeaders(cfg) }
       );
       if (!dlRes.ok) {
-        const failed = updateJobRow(row.id, {
-          status: "failed",
-          phase: "failed",
-          message: `Failed to download converted EPUB (HTTP ${dlRes.status}).`,
-          error_code: `RESULT_HTTP_${dlRes.status}`,
-          error_message: `Failed to download converted EPUB (HTTP ${dlRes.status}).`,
-          finished_at: new Date().toISOString()
-        });
-        return failed ? rowToSnapshot(failed) : null;
+        return markJobFailed(
+          row.id,
+          `RESULT_HTTP_${dlRes.status}`,
+          `Failed to download converted EPUB (HTTP ${dlRes.status}).`
+        );
       }
 
       const epubBuffer = Buffer.from(await dlRes.arrayBuffer());
       const snapshot = await getLibrarySnapshot(targetUser);
       const book = snapshot.books.find((b) => b.id === row.book_id);
       if (!book) {
-        const failed = updateJobRow(row.id, {
-          status: "failed",
-          phase: "failed",
-          message: "Book was removed before conversion finished.",
-          error_code: "BOOK_DELETED",
-          error_message: "Book was removed before conversion finished.",
-          finished_at: new Date().toISOString()
-        });
-        return failed ? rowToSnapshot(failed) : null;
+        return markJobFailed(
+          row.id,
+          "BOOK_DELETED",
+          "Book was removed before conversion finished."
+        );
       }
 
       // Check cancel again right before committing EPUB

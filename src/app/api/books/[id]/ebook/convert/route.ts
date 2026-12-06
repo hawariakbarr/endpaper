@@ -5,29 +5,47 @@ import {
   cancelPdfConversionForBook,
   getLatestConversionJobForBook,
   isPdfConversionEnabled,
+  PdfConversionError,
+  pdfConversionModeSchema,
   startPdfConversionJob,
   syncPdfConversionJob
 } from "@/lib/ebook-conversion";
 import { getLibrarySnapshot } from "@/lib/storage";
 
 const startConvertSchema = z.object({
-  mode: z.enum(["auto", "text", "ocr", "image"]).optional()
+  mode: pdfConversionModeSchema.optional()
 });
+
+type OwnedBookResult =
+  | { ok: true; userId: string; bookId: string }
+  | { ok: false; response: NextResponse };
+
+async function requireOwnedBook(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+): Promise<OwnedBookResult> {
+  const auth = await requireSessionUser(request);
+  if (auth.response) return { ok: false, response: auth.response };
+  const { id } = await context.params;
+  const snapshot = await getLibrarySnapshot(auth.user.id);
+  const book = snapshot.books.find((b) => b.id === id);
+  if (!book) {
+    return {
+      ok: false,
+      response: NextResponse.json({ error: "Book not found." }, { status: 404 })
+    };
+  }
+  return { ok: true, userId: auth.user.id, bookId: id };
+}
 
 export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireSessionUser(request);
-  if (auth.response) return auth.response;
-  const { id } = await context.params;
-  const snapshot = await getLibrarySnapshot(auth.user.id);
-  const book = snapshot.books.find((b) => b.id === id);
-  if (!book) {
-    return NextResponse.json({ error: "Book not found." }, { status: 404 });
-  }
+  const owned = await requireOwnedBook(request, context);
+  if (!owned.ok) return owned.response;
 
-  const latest = getLatestConversionJobForBook(id, auth.user.id);
+  const latest = getLatestConversionJobForBook(owned.bookId, owned.userId);
   if (!latest) {
     return NextResponse.json(
       { enabled: isPdfConversionEnabled(), job: null },
@@ -36,7 +54,7 @@ export async function GET(
   }
 
   const synced =
-    (await syncPdfConversionJob(latest.id, auth.user.id)) ?? latest;
+    (await syncPdfConversionJob(latest.id, owned.userId)) ?? latest;
   return NextResponse.json(
     { enabled: isPdfConversionEnabled(), job: synced },
     { status: 200, headers: { "Cache-Control": "no-store" } }
@@ -47,14 +65,8 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireSessionUser(request);
-  if (auth.response) return auth.response;
-  const { id } = await context.params;
-  const snapshot = await getLibrarySnapshot(auth.user.id);
-  const book = snapshot.books.find((b) => b.id === id);
-  if (!book) {
-    return NextResponse.json({ error: "Book not found." }, { status: 404 });
-  }
+  const owned = await requireOwnedBook(request, context);
+  if (!owned.ok) return owned.response;
 
   if (!isPdfConversionEnabled()) {
     return NextResponse.json(
@@ -63,7 +75,7 @@ export async function POST(
     );
   }
 
-  let mode: "auto" | "text" | "ocr" | "image" = "auto";
+  let mode: z.infer<typeof pdfConversionModeSchema> = "auto";
   try {
     const text = await request.text();
     if (text.trim()) {
@@ -82,8 +94,8 @@ export async function POST(
 
   try {
     const job = await startPdfConversionJob({
-      bookId: id,
-      userId: auth.user.id,
+      bookId: owned.bookId,
+      userId: owned.userId,
       mode,
       manual: true
     });
@@ -92,14 +104,18 @@ export async function POST(
       { status: 202, headers: { "Cache-Control": "no-store" } }
     );
   } catch (err) {
+    if (err instanceof PdfConversionError) {
+      const status =
+        err.code === "NO_PDF"
+          ? 400
+          : err.code === "NOT_CONFIGURED"
+            ? 503
+            : 404;
+      return NextResponse.json({ error: err.message }, { status });
+    }
     const msg =
       err instanceof Error ? err.message : "Failed to start PDF conversion.";
-    const status = /no pdf/i.test(msg)
-      ? 400
-      : /not configured/i.test(msg)
-        ? 503
-        : 500;
-    return NextResponse.json({ error: msg }, { status });
+    return NextResponse.json({ error: msg }, { status: 500 });
   }
 }
 
@@ -107,16 +123,10 @@ export async function DELETE(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireSessionUser(request);
-  if (auth.response) return auth.response;
-  const { id } = await context.params;
-  const snapshot = await getLibrarySnapshot(auth.user.id);
-  const book = snapshot.books.find((b) => b.id === id);
-  if (!book) {
-    return NextResponse.json({ error: "Book not found." }, { status: 404 });
-  }
+  const owned = await requireOwnedBook(request, context);
+  if (!owned.ok) return owned.response;
 
-  const job = await cancelPdfConversionForBook(id, auth.user.id);
+  const job = await cancelPdfConversionForBook(owned.bookId, owned.userId);
   return NextResponse.json(
     { job },
     { status: 200, headers: { "Cache-Control": "no-store" } }

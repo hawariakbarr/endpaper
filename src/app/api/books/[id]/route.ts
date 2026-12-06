@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireSessionUser } from "@/lib/auth";
 import { cacheCoverAsset } from "@/lib/book-lookup";
 import { BOOK_GENRES } from "@/lib/categorization";
+import { cancelPdfConversionForBook } from "@/lib/ebook-conversion";
 import { normalizeToIsoLanguage } from "@/lib/language";
 import {
   deleteBook,
@@ -211,6 +212,7 @@ export async function DELETE(
       { status: 400 }
     );
   }
+  await cancelPdfConversionForBook(id, auth.user.id).catch(() => undefined);
   const removed = await deleteBook(id, auth.user.id);
   if (!removed) {
     return NextResponse.json(
