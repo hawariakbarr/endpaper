@@ -38,6 +38,7 @@ import { GET as exportGet } from "@/app/api/library/export/route";
 import { POST as restorePost } from "@/app/api/library/restore/route";
 import { createUser, hashPassword } from "@/lib/auth-db";
 import { resetAuthRateLimiter } from "@/lib/auth-rate-limit";
+import { resetAttachJobsForTests } from "@/lib/ebook-attach-jobs";
 import { openLibraryDb } from "@/lib/sqlite-store";
 import { provisionUserLibrary } from "@/lib/storage";
 
@@ -387,6 +388,55 @@ describe("API ownership & cross-user isolation", () => {
         )
       ).status
     ).toBe(200);
+
+    // Async Ebook Download job polling (?jobId=...) isolation -> 404 for User B
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(new Uint8Array(epubBuf), {
+        status: 200,
+        headers: { "content-length": String(epubBuf.length) }
+      })) as typeof fetch;
+    try {
+      const asyncPostRes = await ebookPost(
+        new Request(`http://localhost:3000/api/books/${bookA.id}/ebook`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", cookie: cookieA },
+          body: JSON.stringify({
+            remoteUrl: "https://www.gutenberg.org/ebooks/1342.epub.images",
+            format: "epub"
+          })
+        }),
+        { params: Promise.resolve({ id: bookA.id }) }
+      );
+      expect(asyncPostRes.status).toBe(202);
+      const { job: jobA } = (await asyncPostRes.json()) as { job: { id: string } };
+      expect(
+        (
+          await ebookGet(
+            new Request(
+              `http://localhost:3000/api/books/${bookA.id}/ebook?jobId=${jobA.id}`,
+              { headers: { cookie: cookieB } }
+            ),
+            { params: Promise.resolve({ id: bookA.id }) }
+          )
+        ).status
+      ).toBe(404);
+      expect(
+        (
+          await ebookGet(
+            new Request(
+              `http://localhost:3000/api/books/${bookA.id}/ebook?jobId=${jobA.id}`,
+              { headers: { cookie: cookieA } }
+            ),
+            { params: Promise.resolve({ id: bookA.id }) }
+          )
+        ).status
+      ).toBe(200);
+      await new Promise((r) => setTimeout(r, 30));
+    } finally {
+      globalThis.fetch = origFetch;
+      resetAttachJobsForTests();
+    }
 
     // Cover GET -> 404 for User B
     expect(

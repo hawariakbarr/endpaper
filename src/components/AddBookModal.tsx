@@ -33,6 +33,10 @@ import { CollectionChecklist } from "@/components/CollectionChecklist";
 import { ARCHIVAL_SPINE_SWATCHES, deterministicSpineColor } from "@/lib/spine";
 import { extractClosestArchivalSwatch } from "@/lib/color-extract";
 import {
+  formatDownloadMetricsLine,
+  formatStageLabel
+} from "@/lib/download-format";
+import {
   formatAttachJobStatus,
   startAttachJobPoll
 } from "@/lib/ebook-attach-poll";
@@ -179,6 +183,7 @@ export function AddBookModal({
   const [activeAttachJob, setActiveAttachJob] = useState<{
     job: EbookAttachJobSnapshot;
     book: Book;
+    sourceLabel?: string;
   } | null>(null);
   const [clockNow, setClockNow] = useState(() => Date.now());
   const [languageFilter, setLanguageFilter] = useState<string>("all");
@@ -217,7 +222,7 @@ export function AddBookModal({
     }
   }, [languageFilter, draft?.selectedRemoteEbook]);
 
-  // Poll active async attach job (202 Accepted) every 2 seconds while modal stays open
+  // Poll active async attach job (500ms downloading/saving, 1500ms queued/countdown)
   useEffect(() => {
     if (!activeAttachJob) return;
     const { book, job: initialJob } = activeAttachJob;
@@ -227,7 +232,11 @@ export function AddBookModal({
     }, 1000);
 
     const stopPoll = startAttachJobPoll(book.id, initialJob.id, {
-      onUpdate: (latest) => setActiveAttachJob({ book, job: latest }),
+      initialStatus: initialJob.status,
+      onUpdate: (latest) =>
+        setActiveAttachJob((prev) =>
+          prev ? { ...prev, job: latest } : { book, job: latest }
+        ),
       onCompleted: (latest) => {
         if (latest.book) onBookUpdatedRef.current?.(latest.book);
         closeCleanlyRef.current();
@@ -549,7 +558,11 @@ export function AddBookModal({
           };
           if (ebRes.status === 202 && ebData.job) {
             onBookCreated(finalBook);
-            setActiveAttachJob({ job: ebData.job, book: finalBook });
+            setActiveAttachJob({
+              job: ebData.job,
+              book: finalBook,
+              sourceLabel: draft.selectedRemoteEbook.label
+            });
             setClockNow(Date.now());
             return;
           }
@@ -738,37 +751,105 @@ export function AddBookModal({
           )}
 
           {/* Async Remote Ebook Attach Progress View */}
-          {activeAttachJob ? (
-            <div className="space-y-5 py-6 text-center">
-              <span className="lbl text-[var(--cobalt)]">
-                BOOK SAVED · ATTACHING EBOOK
-              </span>
-              <h3 className="serif text-2xl font-normal text-[var(--ink)]">
-                {activeAttachJob.book.title}
-              </h3>
-              <p
-                data-testid="attach-job-status"
-                className="mx-auto max-w-md text-sm text-[var(--muted)]"
-              >
-                {formatAttachJobStatus(activeAttachJob.job, clockNow)}
-              </p>
-              <div className="mx-auto max-w-xs border-t border-[var(--hairline)] pt-4">
-                <p className="text-xs text-[var(--muted)]">
-                  The book is already on your shelf. You can wait here or keep
-                  browsing while the server finishes attaching the file.
-                </p>
+          {activeAttachJob ? (() => {
+            const job = activeAttachJob.job;
+            const hasTotal =
+              typeof job.totalBytes === "number" &&
+              Number.isFinite(job.totalBytes) &&
+              job.totalBytes > 0;
+            const determinatePercent =
+              hasTotal &&
+              typeof job.percent === "number" &&
+              Number.isFinite(job.percent)
+                ? Math.max(0, Math.min(100, Math.round(job.percent)))
+                : null;
+            const metricsLine = formatDownloadMetricsLine({
+              receivedBytes: job.receivedBytes,
+              totalBytes: job.totalBytes,
+              percent: job.percent,
+              speedBytesPerSec: job.speedBytesPerSec
+            });
+
+            return (
+              <div className="space-y-5 py-6 text-center">
+                <span className="lbl text-[var(--cobalt)]">
+                  BOOK SAVED · ATTACHING EBOOK
+                </span>
+                <div className="space-y-1">
+                  <h3 className="serif text-2xl font-normal text-[var(--ink)]">
+                    {activeAttachJob.book.title}
+                  </h3>
+                  {activeAttachJob.sourceLabel && (
+                    <p className="text-xs text-[var(--muted)]">
+                      {activeAttachJob.sourceLabel}
+                    </p>
+                  )}
+                </div>
+
+                <div className="mx-auto max-w-md space-y-2.5 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-4 text-left">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      data-testid="attach-job-stage"
+                      className="lbl rounded-full border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 py-0.5 text-[10px] text-[var(--cobalt)]"
+                    >
+                      {formatStageLabel(job.status)}
+                    </span>
+                    {metricsLine && (
+                      <span
+                        data-testid="attach-job-metrics"
+                        className="mono text-[11px] text-[var(--muted)]"
+                      >
+                        {metricsLine}
+                      </span>
+                    )}
+                  </div>
+
+                  <div
+                    role="progressbar"
+                    aria-label={`Ebook download progress for ${activeAttachJob.book.title}`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    {...(determinatePercent !== null
+                      ? { "aria-valuenow": determinatePercent }
+                      : { "data-indeterminate": "true" })}
+                    className="h-2 w-full overflow-hidden rounded-full bg-[var(--hairline)]"
+                  >
+                    {determinatePercent !== null ? (
+                      <div
+                        className="h-full rounded-full bg-[var(--cobalt)] transition-[width] duration-200 ease-out"
+                        style={{ width: `${determinatePercent}%` }}
+                      />
+                    ) : (
+                      <div className="download-indeterminate-bar h-full rounded-full bg-[var(--cobalt)]" />
+                    )}
+                  </div>
+
+                  <p
+                    data-testid="attach-job-status"
+                    className="text-xs text-[var(--muted)]"
+                  >
+                    {formatAttachJobStatus(job, clockNow)}
+                  </p>
+                </div>
+
+                <div className="mx-auto max-w-xs border-t border-[var(--hairline)] pt-4">
+                  <p className="text-xs text-[var(--muted)]">
+                    The book is already on your shelf. You can wait here or keep
+                    browsing while the server finishes attaching the file.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={resetAndClose}
+                    className="lbl box-btn box-btn-solid h-10 px-5"
+                  >
+                    Finish in background
+                  </button>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={resetAndClose}
-                  className="lbl box-btn box-btn-solid h-10 px-5"
-                >
-                  Finish in background
-                </button>
-              </div>
-            </div>
-          ) : draft ? (
+            );
+          })() : draft ? (
             <form onSubmit={handleCommitBook} className="space-y-5">
               <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-3">
                 <span className="lbl text-[var(--cobalt)]">

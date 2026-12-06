@@ -160,6 +160,100 @@ export function isApprovedRemoteEbookUrl(
   return false;
 }
 
+export interface StreamByteProgress {
+  receivedBytes: number;
+  totalBytes?: number;
+  speedBytesPerSec: number;
+}
+
+const DEFAULT_PROGRESS_INTERVAL_MS = 200;
+
+/**
+ * Reads a fetch Response body up to `maxBytes` while emitting throttled
+ * byte-level progress callbacks (~200 ms by default, plus first chunk and final).
+ */
+export async function readResponseBytesWithProgress(
+  res: Response,
+  opts: {
+    maxBytes?: number;
+    progressIntervalMs?: number;
+    onProgress?: (event: StreamByteProgress) => void;
+  } = {}
+): Promise<Buffer> {
+  const maxBytes = opts.maxBytes ?? MAX_EBOOK_BYTES;
+  const progressIntervalMs =
+    opts.progressIntervalMs ?? DEFAULT_PROGRESS_INTERVAL_MS;
+  const onProgress = opts.onProgress;
+
+  const rawLen = res.headers.get("content-length");
+  const parsedLen = rawLen ? Number(rawLen) : NaN;
+  const totalBytes =
+    Number.isFinite(parsedLen) && parsedLen > 0 ? parsedLen : undefined;
+  if (totalBytes !== undefined && totalBytes > maxBytes) {
+    throw new Error(REMOTE_EBOOK_SIZE_ERROR);
+  }
+
+  if (!res.body) {
+    const ab = await res.arrayBuffer();
+    if (ab.byteLength > maxBytes) {
+      throw new Error(REMOTE_EBOOK_SIZE_ERROR);
+    }
+    if (onProgress) {
+      onProgress({
+        receivedBytes: ab.byteLength,
+        ...(totalBytes !== undefined ? { totalBytes } : {}),
+        speedBytesPerSec: ab.byteLength
+      });
+    }
+    return Buffer.from(ab);
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  const startedAt = Date.now();
+  let lastProgressAt = 0;
+  let lastEmittedBytes = -1;
+  let total = 0;
+
+  const emitProgress = (force = false) => {
+    if (!onProgress) return;
+    if (force && total === lastEmittedBytes) return;
+    const now = Date.now();
+    if (
+      !force &&
+      progressIntervalMs > 0 &&
+      lastProgressAt > 0 &&
+      now - lastProgressAt < progressIntervalMs
+    ) {
+      return;
+    }
+    lastProgressAt = now;
+    lastEmittedBytes = total;
+    const elapsedSec = Math.max((now - startedAt) / 1000, 0.001);
+    onProgress({
+      receivedBytes: total,
+      ...(totalBytes !== undefined ? { totalBytes } : {}),
+      speedBytesPerSec: total / elapsedSec
+    });
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value && value.byteLength > 0) {
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error(REMOTE_EBOOK_SIZE_ERROR);
+      }
+      chunks.push(value);
+      emitProgress(false);
+    }
+  }
+  emitProgress(true);
+  return Buffer.concat(chunks, total);
+}
+
 /**
  * Performs an SSRF-safe bounded remote download with manual redirect validation
  * before every hop and streaming byte-limit enforcement (never buffers > maxBytes).
@@ -171,6 +265,8 @@ export async function fetchApprovedRemoteBuffer(
     maxBytes?: number;
     timeoutMs?: number;
     headers?: Record<string, string>;
+    progressIntervalMs?: number;
+    onProgress?: (event: StreamByteProgress) => void;
   } = {}
 ): Promise<Buffer> {
   const maxBytes = opts.maxBytes ?? MAX_EBOOK_BYTES;
@@ -210,35 +306,11 @@ export async function fetchApprovedRemoteBuffer(
       throw new Error(`Could not download remote ebook (HTTP ${res.status}).`);
     }
 
-    const declaredLen = Number(res.headers.get("content-length") || 0);
-    if (declaredLen > maxBytes) {
-      throw new Error(REMOTE_EBOOK_SIZE_ERROR);
-    }
-
-    if (!res.body) {
-      const ab = await res.arrayBuffer();
-      if (ab.byteLength > maxBytes) {
-        throw new Error(REMOTE_EBOOK_SIZE_ERROR);
-      }
-      return Buffer.from(ab);
-    }
-
-    const reader = res.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        total += value.byteLength;
-        if (total > maxBytes) {
-          await reader.cancel().catch(() => undefined);
-          throw new Error(REMOTE_EBOOK_SIZE_ERROR);
-        }
-        chunks.push(value);
-      }
-    }
-    return Buffer.concat(chunks, total);
+    return await readResponseBytesWithProgress(res, {
+      maxBytes,
+      progressIntervalMs: opts.progressIntervalMs,
+      onProgress: opts.onProgress
+    });
   } finally {
     clearTimeout(timer);
   }

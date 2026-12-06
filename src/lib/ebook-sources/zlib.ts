@@ -3,9 +3,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {
   MAX_EBOOK_BYTES,
-  REMOTE_EBOOK_SIZE_ERROR,
   isBlockedMetadataHost,
-  parseSizeStringToBytes
+  parseSizeStringToBytes,
+  readResponseBytesWithProgress,
+  type StreamByteProgress
 } from "@/lib/ebook-storage";
 import type { EbookFormat, EbookMatch } from "@/types/library";
 import { languageLabelSuffix, normalizeToIsoLanguage } from "@/lib/language";
@@ -57,6 +58,13 @@ export interface ZlibSession {
   expiresAt: number;
 }
 
+export type ZlibProgressEvent = StreamByteProgress;
+
+export interface ResolveZlibOptions {
+  progressIntervalMs?: number;
+  onProgress?: (event: ZlibProgressEvent) => void;
+}
+
 export interface ResolvedZlibBuffer {
   buffer: Buffer;
   format: EbookFormat;
@@ -101,41 +109,6 @@ async function fetchWithTimeout(
   } finally {
     clearTimeout(timer);
   }
-}
-
-async function readResponseBytesBounded(
-  res: Response,
-  maxBytes = MAX_EBOOK_BYTES
-): Promise<Buffer> {
-  const declaredLen = Number(res.headers.get("content-length") || 0);
-  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
-    throw new Error(REMOTE_EBOOK_SIZE_ERROR);
-  }
-
-  if (!res.body) {
-    const ab = await res.arrayBuffer();
-    if (ab.byteLength > maxBytes) {
-      throw new Error(REMOTE_EBOOK_SIZE_ERROR);
-    }
-    return Buffer.from(ab);
-  }
-
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        throw new Error(REMOTE_EBOOK_SIZE_ERROR);
-      }
-      chunks.push(value);
-    }
-  }
-  return Buffer.concat(chunks, total);
 }
 
 function formatBytesFallback(bytes?: number): string | undefined {
@@ -547,7 +520,8 @@ function inferFormat(
 }
 
 export async function resolveZlibBuffer(
-  sourceRef: string
+  sourceRef: string,
+  opts: ResolveZlibOptions = {}
 ): Promise<ResolvedZlibBuffer> {
   const { id, hash } = parseZlibSourceRef(sourceRef);
 
@@ -649,7 +623,11 @@ export async function resolveZlibBuffer(
     );
   }
 
-  const buffer = await readResponseBytesBounded(cdnRes, MAX_EBOOK_BYTES);
+  const buffer = await readResponseBytesWithProgress(cdnRes, {
+    maxBytes: MAX_EBOOK_BYTES,
+    progressIntervalMs: opts.progressIntervalMs,
+    onProgress: opts.onProgress
+  });
   const format = inferFormat(reportedExt, downloadLink, buffer);
   const filename = inferFilename(
     downloadLink,

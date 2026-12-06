@@ -3,7 +3,6 @@ import { z } from "zod";
 import { requireSessionUser } from "@/lib/auth";
 import {
   deleteEbookFile,
-  fetchApprovedRemoteBuffer,
   isApprovedRemoteEbookUrl,
   MAX_EBOOK_BYTES,
   MAX_EBOOK_MB,
@@ -89,7 +88,7 @@ export async function GET(
   }
   const jobId = new URL(request.url).searchParams.get("jobId");
   if (jobId) {
-    const job = getRemoteAttachJob(jobId, id);
+    const job = getRemoteAttachJob(jobId, id, auth.user.id);
     if (!job) {
       return NextResponse.json(
         { error: "Attach job not found." },
@@ -263,18 +262,20 @@ export async function POST(
           );
         }
 
-        format = parsed.data.format;
-        buffer = await fetchApprovedRemoteBuffer(remoteUrl, {
+        const job = startRemoteAttachJob({
+          bookId: id,
+          userId: auth.user.id,
+          bookTitle: book.title,
+          bookFormat: book.format,
+          source: "remote_url",
+          sourceRef: remoteUrl,
+          format: parsed.data.format,
           configuredOpdsUrl: snapshot.settings.opdsUrl,
-          maxBytes: MAX_EBOOK_BYTES,
-          timeoutMs: 25000
+          requestedFileName: parsed.data.fileName,
+          sourceLabel: parsed.data.sourceLabel || "Open-Access Library",
+          language: parsed.data.language
         });
-        fileName = sanitizeAttachFileName(
-          parsed.data.fileName || book.title,
-          format
-        );
-        sourceLabel = parsed.data.sourceLabel || "Open-Access Library";
-        attachedLanguage = parsed.data.language;
+        return NextResponse.json({ job }, { status: 202 });
       }
     }
 

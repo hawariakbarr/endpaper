@@ -1112,6 +1112,21 @@ g.endpaper-ul-noted[data-color="rose"] line {
   animation: wrap-up-progress-fill var(--progress-duration, 7500ms) linear forwards;
 }
 
+@keyframes download-indeterminate-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.download-indeterminate-bar {
+  width: 40%;
+  animation: download-indeterminate-slide 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1125,7 +1140,8 @@ g.endpaper-ul-noted[data-color="rose"] line {
   .wrap-up-bar-grow-y,
   .wrap-up-aura-orb,
   .wrap-up-confetti-piece,
-  .wrap-up-progress-fill {
+  .wrap-up-progress-fill,
+  .download-indeterminate-bar {
     animation: none !important;
     transition: none !important;
   }

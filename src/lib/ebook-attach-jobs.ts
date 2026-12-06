@@ -1,5 +1,11 @@
 import crypto from "node:crypto";
-import { saveEbookFile } from "@/lib/ebook-storage";
+import {
+  MAX_EBOOK_BYTES,
+  fetchApprovedRemoteBuffer,
+  isApprovedRemoteEbookUrl,
+  saveEbookFile,
+  type StreamByteProgress
+} from "@/lib/ebook-storage";
 import {
   ZlibAuthError,
   ZlibDownloadError,
@@ -27,6 +33,7 @@ import type {
   Book,
   BookFormat,
   EbookAttachJobSnapshot,
+  EbookAttachJobSource,
   EbookFormat
 } from "@/types/library";
 
@@ -51,13 +58,16 @@ function getRegistry(): JobRegistry {
   return globalForJobs.__exLibrisAttachJobRegistry;
 }
 
+function isTerminalStatus(status: EbookAttachJobSnapshot["status"]): boolean {
+  return (
+    status === "completed" || status === "failed" || status === "cancelled"
+  );
+}
+
 function pruneExpiredJobs(registry: JobRegistry): void {
   const cutoff = Date.now() - JOB_TTL_MS;
   for (const [id, job] of registry.jobs.entries()) {
-    if (
-      (job.status === "completed" || job.status === "failed") &&
-      job.updatedAt < cutoff
-    ) {
+    if (isTerminalStatus(job.status) && job.updatedAt < cutoff) {
       registry.jobs.delete(id);
       if (registry.latestByBookId.get(job.bookId) === id) {
         registry.latestByBookId.delete(job.bookId);
@@ -114,8 +124,10 @@ export interface StartRemoteAttachJobParams {
   userId?: string;
   bookTitle: string;
   bookFormat: BookFormat;
-  source: "zlib" | "welib" | "libgen";
+  source: EbookAttachJobSource;
   sourceRef: string;
+  format?: EbookFormat;
+  configuredOpdsUrl?: string;
   requestedFileName?: string;
   sourceLabel?: string;
   language?: string;
@@ -123,6 +135,7 @@ export interface StartRemoteAttachJobParams {
     resolveZlib?: typeof resolveZlibBuffer;
     resolveWelib?: typeof resolveWelibBuffer;
     resolveLibgen?: typeof resolveLibgenBuffer;
+    fetchRemoteUrl?: typeof fetchApprovedRemoteBuffer;
     saveFile?: typeof saveEbookFile;
     updateBook?: typeof updateBook;
   };
@@ -131,7 +144,7 @@ export interface StartRemoteAttachJobParams {
 export function startRemoteAttachJob(
   params: StartRemoteAttachJobParams
 ): EbookAttachJobSnapshot {
-  // Validate sourceRef synchronously so malformed refs fail immediately with 400 on POST
+  // Validate sourceRef / ADR-0002 allowlist synchronously so invalid requests fail immediately on POST
   const parsedWelibMd5 =
     params.source === "welib" ? parseWelibSourceRef(params.sourceRef) : null;
   if (params.source === "zlib") {
@@ -139,6 +152,14 @@ export function startRemoteAttachJob(
   }
   if (params.source === "libgen") {
     parseLibgenSourceRef(params.sourceRef);
+  }
+  if (
+    params.source === "remote_url" &&
+    !isApprovedRemoteEbookUrl(params.sourceRef, params.configuredOpdsUrl)
+  ) {
+    throw new Error(
+      "Only approved open-access hosts (Project Gutenberg, Standard Ebooks, Internet Archive, DOAB / OAPEN) or your configured Personal OPDS server are allowed."
+    );
   }
 
   const registry = getRegistry();
@@ -148,6 +169,8 @@ export function startRemoteAttachJob(
   const job: EbookAttachJobSnapshot = {
     id: `job-${crypto.randomBytes(8).toString("hex")}`,
     bookId: params.bookId,
+    ...(params.userId ? { userId: params.userId } : {}),
+    bookTitle: params.bookTitle,
     source: params.source,
     status: "queued",
     message:
@@ -155,7 +178,11 @@ export function startRemoteAttachJob(
         ? "Starting WeLib download..."
         : params.source === "libgen"
           ? "Starting LibGen download..."
-          : "Starting Z-Library download...",
+          : params.source === "zlib"
+            ? "Starting Z-Library download..."
+            : "Starting ebook download...",
+    receivedBytes: 0,
+    speedBytesPerSec: 0,
     createdAt: now,
     updatedAt: now
   };
@@ -163,7 +190,7 @@ export function startRemoteAttachJob(
   const previousJobId = registry.latestByBookId.get(params.bookId);
   if (previousJobId) {
     const prev = registry.jobs.get(previousJobId);
-    if (prev && prev.status !== "completed" && prev.status !== "failed") {
+    if (prev && !isTerminalStatus(prev.status)) {
       Object.assign(prev, {
         status: "failed",
         error: "Superseded by a newer attach request for this book.",
@@ -182,11 +209,42 @@ export function startRemoteAttachJob(
   const resolveZlibFn = params.deps?.resolveZlib ?? resolveZlibBuffer;
   const resolveWelibFn = params.deps?.resolveWelib ?? resolveWelibBuffer;
   const resolveLibgenFn = params.deps?.resolveLibgen ?? resolveLibgenBuffer;
+  const fetchRemoteUrlFn =
+    params.deps?.fetchRemoteUrl ?? fetchApprovedRemoteBuffer;
   const saveFileFn = params.deps?.saveFile ?? saveEbookFile;
   const updateBookFn = params.deps?.updateBook ?? updateBook;
 
   const patchJob = (patch: Partial<EbookAttachJobSnapshot>) => {
     Object.assign(job, patch, { updatedAt: Date.now() });
+  };
+
+  const applyByteProgress = (label: string, ev: StreamByteProgress) => {
+    if (registry.latestByBookId.get(params.bookId) !== job.id) return;
+    const hasTotal =
+      typeof ev.totalBytes === "number" &&
+      Number.isFinite(ev.totalBytes) &&
+      ev.totalBytes > 0;
+    const percent = hasTotal
+      ? Math.max(
+          0,
+          Math.min(100, Math.round((ev.receivedBytes / ev.totalBytes!) * 100))
+        )
+      : undefined;
+    const recvMb = (ev.receivedBytes / (1024 * 1024)).toFixed(1);
+    const speedKb = Math.max(1, Math.round(ev.speedBytesPerSec / 1024));
+    const message = hasTotal
+      ? `Downloading from ${label} (${recvMb} / ${(ev.totalBytes! / (1024 * 1024)).toFixed(1)} MB · ${speedKb} KB/s)...`
+      : `Downloading from ${label} (${recvMb} MB · ${speedKb} KB/s)...`;
+    patchJob({
+      status: "downloading",
+      message,
+      receivedBytes: ev.receivedBytes,
+      totalBytes: hasTotal ? ev.totalBytes : undefined,
+      percent,
+      speedBytesPerSec: ev.speedBytesPerSec,
+      waitSeconds: undefined,
+      countdownEndsAt: undefined
+    });
   };
 
   const failIfSuperseded = (): boolean => {
@@ -223,12 +281,20 @@ export function startRemoteAttachJob(
                 countdownEndsAt: Date.now() + ev.waitSeconds * 1000
               });
             } else if (ev.stage === "downloading") {
-              patchJob({
-                status: "downloading",
-                message: "Downloading ebook from WeLib...",
-                waitSeconds: undefined,
-                countdownEndsAt: undefined
-              });
+              if (typeof ev.receivedBytes === "number") {
+                applyByteProgress("WeLib", {
+                  receivedBytes: ev.receivedBytes,
+                  totalBytes: ev.totalBytes,
+                  speedBytesPerSec: ev.speedBytesPerSec ?? 0
+                });
+              } else {
+                patchJob({
+                  status: "downloading",
+                  message: "Downloading ebook from WeLib...",
+                  waitSeconds: undefined,
+                  countdownEndsAt: undefined
+                });
+              }
             }
           }
         });
@@ -238,25 +304,33 @@ export function startRemoteAttachJob(
           message: "Downloading ebook from LibGen..."
         });
         resolved = await resolveLibgenFn(params.sourceRef, {
-          onProgress: (ev) => {
-            if (registry.latestByBookId.get(params.bookId) !== job.id) return;
-            const recvMb = (ev.receivedBytes / (1024 * 1024)).toFixed(1);
-            const speedKb = Math.max(1, Math.round(ev.speedBytesPerSec / 1024));
-            const message = ev.totalBytes
-              ? `Downloading from LibGen (${recvMb} / ${(ev.totalBytes / (1024 * 1024)).toFixed(1)} MB · ${speedKb} KB/s)...`
-              : `Downloading from LibGen (${recvMb} MB)...`;
-            patchJob({
-              status: "downloading",
-              message
-            });
-          }
+          onProgress: (ev) => applyByteProgress("LibGen", ev)
         });
-      } else {
+      } else if (params.source === "zlib") {
         patchJob({
           status: "downloading",
           message: "Downloading ebook from Z-Library..."
         });
-        resolved = await resolveZlibFn(params.sourceRef);
+        resolved = await resolveZlibFn(params.sourceRef, {
+          onProgress: (ev) => applyByteProgress("Z-Library", ev)
+        });
+      } else {
+        const remoteLabel = params.sourceLabel || "Open-Access Library";
+        patchJob({
+          status: "downloading",
+          message: `Downloading ebook from ${remoteLabel}...`
+        });
+        const buffer = await fetchRemoteUrlFn(params.sourceRef, {
+          configuredOpdsUrl: params.configuredOpdsUrl,
+          maxBytes: MAX_EBOOK_BYTES,
+          timeoutMs: 25000,
+          onProgress: (ev) => applyByteProgress(remoteLabel, ev)
+        });
+        resolved = {
+          buffer,
+          format: params.format ?? "epub",
+          filename: params.requestedFileName || params.bookTitle
+        };
       }
 
       if (failIfSuperseded()) return;
@@ -264,6 +338,11 @@ export function startRemoteAttachJob(
       patchJob({
         status: "saving",
         message: "Validating and saving ebook...",
+        receivedBytes: resolved.buffer.length,
+        ...(typeof job.totalBytes === "number" && job.totalBytes > 0
+          ? { percent: 100 }
+          : {}),
+        speedBytesPerSec: 0,
         waitSeconds: undefined,
         countdownEndsAt: undefined
       });
@@ -279,7 +358,9 @@ export function startRemoteAttachJob(
           ? "WeLib"
           : params.source === "libgen"
             ? "LibGen"
-            : "Z-Library");
+            : params.source === "zlib"
+              ? "Z-Library"
+              : "Open-Access Library");
 
       const { sizeBytes } = await saveFileFn(
         params.bookId,
@@ -316,6 +397,11 @@ export function startRemoteAttachJob(
       patchJob({
         status: "completed",
         message: "Ebook attached and ready to read.",
+        receivedBytes: sizeBytes,
+        ...(typeof job.totalBytes === "number" && job.totalBytes > 0
+          ? { percent: 100 }
+          : {}),
+        speedBytesPerSec: 0,
         book: updated
       });
     } catch (err) {
@@ -325,6 +411,7 @@ export function startRemoteAttachJob(
         error: mapped.message,
         errorStatus: mapped.status,
         message: mapped.message,
+        speedBytesPerSec: 0,
         waitSeconds: undefined,
         countdownEndsAt: undefined
       });
@@ -340,12 +427,14 @@ export function startRemoteAttachJob(
 
 export function getRemoteAttachJob(
   jobId: string,
-  bookId: string
+  bookId: string,
+  userId?: string
 ): EbookAttachJobSnapshot | null {
   const registry = getRegistry();
   pruneExpiredJobs(registry);
   const job = registry.jobs.get(jobId);
   if (!job || job.bookId !== bookId) return null;
+  if (userId !== undefined && job.userId !== userId) return null;
   return { ...job };
 }
 

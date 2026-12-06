@@ -2,9 +2,9 @@ import path from "node:path";
 import zlib from "node:zlib";
 import {
   MAX_EBOOK_BYTES,
-  REMOTE_EBOOK_SIZE_ERROR,
   isBlockedMetadataHost,
-  parseSizeStringToBytes
+  parseSizeStringToBytes,
+  readResponseBytesWithProgress
 } from "@/lib/ebook-storage";
 import type { EbookFormat, EbookMatch } from "@/types/library";
 import { languageLabelSuffix, normalizeToIsoLanguage } from "@/lib/language";
@@ -53,7 +53,12 @@ export type WelibSlowDownloadParseResult =
 export type WelibProgressEvent =
   | { stage: "fetching_token" }
   | { stage: "waiting_countdown"; waitSeconds: number }
-  | { stage: "downloading" };
+  | {
+      stage: "downloading";
+      receivedBytes?: number;
+      totalBytes?: number;
+      speedBytesPerSec?: number;
+    };
 
 export interface ResolvedWelibBuffer {
   buffer: Buffer;
@@ -131,41 +136,6 @@ async function fetchWithTimeout(
   } finally {
     clearTimeout(timer);
   }
-}
-
-async function readResponseBytesBounded(
-  res: Response,
-  maxBytes = MAX_EBOOK_BYTES
-): Promise<Buffer> {
-  const declaredLen = Number(res.headers.get("content-length") || 0);
-  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
-    throw new Error(REMOTE_EBOOK_SIZE_ERROR);
-  }
-
-  if (!res.body) {
-    const ab = await res.arrayBuffer();
-    if (ab.byteLength > maxBytes) {
-      throw new Error(REMOTE_EBOOK_SIZE_ERROR);
-    }
-    return Buffer.from(ab);
-  }
-
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        throw new Error(REMOTE_EBOOK_SIZE_ERROR);
-      }
-      chunks.push(value);
-    }
-  }
-  return Buffer.concat(chunks, total);
 }
 
 function decodeHtmlEntities(raw: string): string {
@@ -578,6 +548,7 @@ export async function resolveWelibBuffer(
   md5OrRef: string,
   opts: {
     sleepFn?: (ms: number) => Promise<void>;
+    progressIntervalMs?: number;
     onProgress?: (event: WelibProgressEvent) => void;
   } = {}
 ): Promise<ResolvedWelibBuffer> {
@@ -729,7 +700,19 @@ export async function resolveWelibBuffer(
     );
   }
 
-  const buffer = await readResponseBytesBounded(fileRes, MAX_EBOOK_BYTES);
+  const buffer = await readResponseBytesWithProgress(fileRes, {
+    maxBytes: MAX_EBOOK_BYTES,
+    progressIntervalMs: opts.progressIntervalMs,
+    onProgress: opts.onProgress
+      ? (ev) =>
+          opts.onProgress?.({
+            stage: "downloading",
+            receivedBytes: ev.receivedBytes,
+            ...(ev.totalBytes !== undefined ? { totalBytes: ev.totalBytes } : {}),
+            speedBytesPerSec: ev.speedBytesPerSec
+          })
+      : undefined
+  });
   const format = inferFormat(finalUrl, buffer);
   const filename = inferFilename(finalUrl, md5, format);
 
