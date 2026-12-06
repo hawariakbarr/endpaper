@@ -40,6 +40,12 @@ import {
   formatAttachJobStatus,
   startAttachJobPoll
 } from "@/lib/ebook-attach-poll";
+import {
+  isUploadAbortError,
+  uploadFormDataWithProgress,
+  type UploadProgressSnapshot
+} from "@/lib/upload-xhr";
+import { UploadProgressCard } from "@/components/UploadProgressCard";
 import { languageDisplayName } from "@/lib/language";
 
 interface AddBookModalProps {
@@ -181,6 +187,15 @@ export function AddBookModal({
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [cancellingAttach, setCancellingAttach] = useState(false);
+  const [parseUpload, setParseUpload] = useState<{
+    fileName: string;
+    progress: UploadProgressSnapshot;
+  } | null>(null);
+  const [localUpload, setLocalUpload] = useState<{
+    book: Book;
+    fileName: string;
+    progress: UploadProgressSnapshot;
+  } | null>(null);
   const [activeAttachJob, setActiveAttachJob] = useState<{
     job: EbookAttachJobSnapshot;
     book: Book;
@@ -190,6 +205,9 @@ export function AddBookModal({
   const [languageFilter, setLanguageFilter] = useState<string>("all");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const manualCoverRef = useRef<HTMLInputElement>(null);
+  const parseAbortRef = useRef<AbortController | null>(null);
+  const localUploadAbortRef = useRef<AbortController | null>(null);
+  const closedByUserRef = useRef(false);
   const resetAndCloseRef = useRef<() => void>(() => {});
   const closeCleanlyRef = useRef<() => void>(() => {});
   const onBookUpdatedRef = useRef(onBookUpdated);
@@ -272,6 +290,7 @@ export function AddBookModal({
 
   useEffect(() => {
     if (!open) return;
+    closedByUserRef.current = false;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") resetAndCloseRef.current();
     };
@@ -279,10 +298,28 @@ export function AddBookModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
+  useEffect(() => {
+    return () => {
+      parseAbortRef.current?.abort();
+      parseAbortRef.current = null;
+      localUploadAbortRef.current?.abort();
+      localUploadAbortRef.current = null;
+    };
+  }, []);
+
   if (!open) return null;
 
   const closeCleanly = () => {
     setCancellingAttach(false);
+    closedByUserRef.current = true;
+    parseAbortRef.current?.abort();
+    parseAbortRef.current = null;
+    localUploadAbortRef.current?.abort();
+    localUploadAbortRef.current = null;
+    setUploading(false);
+    setParseUpload(null);
+    setLocalUpload(null);
+    setSaving(false);
     setActiveAttachJob(null);
     setError(null);
     setSearchNote(null);
@@ -427,20 +464,44 @@ export function AddBookModal({
   };
 
   const handleFileUpload = async (file: File) => {
+    parseAbortRef.current?.abort();
+    const controller = new AbortController();
+    parseAbortRef.current = controller;
+    closedByUserRef.current = false;
+
     setError(null);
     setSearchNote(null);
     setKindleBooks([]);
     setCsvBooks([]);
     setUploading(true);
+    setParseUpload({
+      fileName: file.name,
+      progress: {
+        loadedBytes: 0,
+        totalBytes: file.size > 0 ? file.size : null,
+        percent: file.size > 0 ? 0 : null,
+        speedBytesPerSec: null
+      }
+    });
     try {
       const form = new FormData();
       form.append("file", file);
-      const res = await fetch("/api/books/parse-file", {
-        method: "POST",
-        body: form
+      const data = await uploadFormDataWithProgress<{
+        kind?: string;
+        platform?: string;
+        csvBooks?: CsvImportedBook[];
+        kindleBooks?: KindleImportBook[];
+        candidates?: BookSearchCandidate[];
+        note?: string;
+        error?: string;
+      }>({
+        url: "/api/books/parse-file",
+        formData: form,
+        signal: controller.signal,
+        onProgress: (progress) => {
+          setParseUpload((prev) => (prev ? { ...prev, progress } : prev));
+        }
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not parse file");
 
       if (data.kind === "library_csv") {
         const list = (data.csvBooks || []) as CsvImportedBook[];
@@ -476,8 +537,19 @@ export function AddBookModal({
         }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed");
+      if (isUploadAbortError(err)) {
+        if (!closedByUserRef.current) {
+          setError(null);
+          setSearchNote("Upload cancelled.");
+        }
+      } else if (!closedByUserRef.current) {
+        setError(err instanceof Error ? err.message : "Upload failed");
+      }
     } finally {
+      if (parseAbortRef.current === controller) {
+        parseAbortRef.current = null;
+      }
+      setParseUpload(null);
       setUploading(false);
     }
   };
@@ -552,24 +624,56 @@ export function AddBookModal({
       // Attach uploaded local EPUB/PDF or selected open-access/OPDS ebook to the built-in iPad reader
       let attachWarning: string | null = null;
       if (draft.attachLocalEbook && pendingLocalEbook) {
+        localUploadAbortRef.current?.abort();
+        const controller = new AbortController();
+        localUploadAbortRef.current = controller;
+        closedByUserRef.current = false;
+        setLocalUpload({
+          book: finalBook,
+          fileName: pendingLocalEbook.name,
+          progress: {
+            loadedBytes: 0,
+            totalBytes:
+              pendingLocalEbook.size > 0 ? pendingLocalEbook.size : null,
+            percent: pendingLocalEbook.size > 0 ? 0 : null,
+            speedBytesPerSec: null
+          }
+        });
         try {
           const ebForm = new FormData();
           ebForm.append("file", pendingLocalEbook);
-          const ebRes = await fetch(
-            `/api/books/${encodeURIComponent(finalBook.id)}/ebook`,
-            { method: "POST", body: ebForm }
-          );
-          const ebData = await ebRes.json().catch(() => ({}));
-          if (ebRes.ok && ebData.book) {
+          const ebData = await uploadFormDataWithProgress<{
+            book?: Book;
+            error?: string;
+          }>({
+            url: `/api/books/${encodeURIComponent(finalBook.id)}/ebook`,
+            formData: ebForm,
+            signal: controller.signal,
+            onProgress: (progress) => {
+              setLocalUpload((prev) => (prev ? { ...prev, progress } : prev));
+            }
+          });
+          if (ebData.book) {
             finalBook = ebData.book;
           } else {
             attachWarning =
-              (ebData as { error?: string }).error ||
+              ebData.error ||
               "Book saved to shelf, but attaching the ebook file failed. You can attach it from the Read tab.";
           }
-        } catch {
-          attachWarning =
-            "Book saved to shelf, but attaching the ebook file failed. You can attach it from the Read tab.";
+        } catch (err) {
+          if (isUploadAbortError(err)) {
+            attachWarning =
+              "Book saved to shelf, but the ebook upload was cancelled. You can attach a file from the Read tab.";
+          } else {
+            attachWarning =
+              (err instanceof Error && err.message) ||
+              "Book saved to shelf, but attaching the ebook file failed. You can attach it from the Read tab.";
+          }
+        } finally {
+          if (localUploadAbortRef.current === controller) {
+            localUploadAbortRef.current = null;
+          }
+          setLocalUpload(null);
         }
       } else if (draft.selectedRemoteEbook) {
         try {
@@ -629,6 +733,9 @@ export function AddBookModal({
       }
 
       onBookCreated(finalBook);
+      if (closedByUserRef.current) {
+        return;
+      }
       if (attachWarning) {
         setDraft(null);
         setPendingLocalEbook(null);
@@ -929,7 +1036,36 @@ export function AddBookModal({
                 </div>
               </div>
             );
-          })() : draft ? (
+          })() : localUpload ? (
+            <div className="space-y-5 py-6 text-center">
+              <span className="lbl text-[var(--cobalt)]">
+                BOOK SAVED · UPLOADING EBOOK
+              </span>
+              <div className="space-y-1">
+                <h3 className="serif text-2xl font-normal text-[var(--ink)]">
+                  {localUpload.book.title}
+                </h3>
+                <p
+                  title={localUpload.fileName}
+                  className="mx-auto max-w-md truncate text-xs text-[var(--muted)]"
+                >
+                  {localUpload.fileName}
+                </p>
+              </div>
+
+              <UploadProgressCard
+                progress={localUpload.progress}
+                ariaLabel={`Ebook upload progress for ${localUpload.book.title}`}
+                statusMessage={
+                  localUpload.progress.percent === 100
+                    ? "Validating and saving ebook..."
+                    : "Uploading file to your private library..."
+                }
+                onCancel={() => localUploadAbortRef.current?.abort()}
+                testId="add-book-local-upload-progress"
+              />
+            </div>
+          ) : draft ? (
             <form onSubmit={handleCommitBook} className="space-y-5">
               <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-3">
                 <span className="lbl text-[var(--cobalt)]">
@@ -1698,27 +1834,42 @@ export function AddBookModal({
                 }}
               />
 
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={() => fileInputRef.current?.click()}
-                className="flex w-full flex-col items-center justify-center gap-3 border border-dashed border-[var(--rule)] bg-[var(--surface)] px-6 py-10 text-center transition-colors hover:border-[var(--cobalt)]"
-              >
-                <UploadSimple size={24} className="text-[var(--cobalt)]" />
-                <div>
-                  <p className="serif text-xl text-[var(--ink)]">
-                    {uploading
-                      ? "Reading metadata & matching catalog..."
-                      : "Choose EPUB, PDF, Kindle Clippings, Goodreads / StoryGraph CSV, or cover photo"}
-                  </p>
-                  <p className="mt-1 text-xs text-[var(--muted)]">
-                    EPUB and PDF files are parsed AND saved privately for
-                    Mila&apos;s built-in reader; Goodreads and StoryGraph
-                    CSVs import books and reviews while skipping duplicates.
-                  </p>
+              {uploading && parseUpload ? (
+                <div className="py-2">
+                  <UploadProgressCard
+                    fileName={parseUpload.fileName}
+                    progress={parseUpload.progress}
+                    ariaLabel={`Upload progress for ${parseUpload.fileName}`}
+                    statusMessage={
+                      parseUpload.progress.percent === 100
+                        ? "Reading metadata & matching catalog..."
+                        : "Uploading file for metadata detection..."
+                    }
+                    onCancel={() => parseAbortRef.current?.abort()}
+                    testId="add-book-parse-upload-progress"
+                  />
                 </div>
-                <span className="lbl box-btn mt-1">BROWSE FILES</span>
-              </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex w-full flex-col items-center justify-center gap-3 border border-dashed border-[var(--rule)] bg-[var(--surface)] px-6 py-10 text-center transition-colors hover:border-[var(--cobalt)]"
+                >
+                  <UploadSimple size={24} className="text-[var(--cobalt)]" />
+                  <div>
+                    <p className="serif text-xl text-[var(--ink)]">
+                      Choose EPUB, PDF, Kindle Clippings, Goodreads / StoryGraph CSV, or cover photo
+                    </p>
+                    <p className="mt-1 text-xs text-[var(--muted)]">
+                      EPUB and PDF files are parsed AND saved privately for
+                      Mila&apos;s built-in reader; Goodreads and StoryGraph
+                      CSVs import books and reviews while skipping duplicates.
+                    </p>
+                  </div>
+                  <span className="lbl box-btn mt-1">BROWSE FILES</span>
+                </button>
+              )}
 
               {searchNote && (
                 <p className="text-xs text-[var(--muted)]">{searchNote}</p>
