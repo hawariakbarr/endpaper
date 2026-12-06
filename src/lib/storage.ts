@@ -399,6 +399,16 @@ function mapBookFromRow(
     ebookSourceLabel: row.ebook_source_label
       ? String(row.ebook_source_label)
       : undefined,
+    sourcePdfFileName: row.source_pdf_file_name
+      ? String(row.source_pdf_file_name)
+      : undefined,
+    sourcePdfSizeBytes:
+      typeof row.source_pdf_size_bytes === "number"
+        ? row.source_pdf_size_bytes
+        : undefined,
+    sourcePdfBookmark: row.source_pdf_bookmark
+      ? String(row.source_pdf_bookmark)
+      : undefined,
     createdAt: String(row.created_at || new Date().toISOString()),
     updatedAt: String(row.updated_at || new Date().toISOString())
   };
@@ -438,6 +448,9 @@ function mapBookToRow(book: Book): Record<string, unknown> {
     ebook_size_bytes: book.ebookSizeBytes ?? null,
     ebook_bookmark: book.ebookBookmark ?? null,
     ebook_source_label: book.ebookSourceLabel ?? null,
+    source_pdf_file_name: book.sourcePdfFileName ?? null,
+    source_pdf_size_bytes: book.sourcePdfSizeBytes ?? null,
+    source_pdf_bookmark: book.sourcePdfBookmark ?? null,
     created_at: book.createdAt,
     updated_at: book.updatedAt
   };
@@ -633,7 +646,8 @@ export async function getLibrarySnapshot(
         ? mapSettingsFromRow(settingsRes.data)
         : defaultSettings(),
       storageMode: "supabase",
-      aiConfigured: isAiConfigured()
+      aiConfigured: isAiConfigured(),
+      pdfConversionEnabled: Boolean((process.env.PDF2EPUB_BASE_URL || "").trim())
     };
   }
 
@@ -654,7 +668,8 @@ export async function getLibrarySnapshot(
     readerAnnotations: store.readerAnnotations,
     settings: store.settings,
     storageMode: "local",
-    aiConfigured: isAiConfigured()
+    aiConfigured: isAiConfigured(),
+    pdfConversionEnabled: Boolean((process.env.PDF2EPUB_BASE_URL || "").trim())
   };
 }
 
@@ -1184,6 +1199,18 @@ export async function deleteBook(
   if (!deleted) return false;
 
   await deleteEbookFile(id);
+
+  // Clean up persisted PDF conversion jobs for the deleted book
+  try {
+    const db = openLibraryDb();
+    try {
+      db.prepare("DELETE FROM ebook_conversion_jobs WHERE book_id = ?").run(id);
+    } finally {
+      db.close();
+    }
+  } catch {
+    // ignore cleanup failures on deleted book
+  }
 
   // Clean up locally cached cover file only if no remaining book in SQLite references it
   if (coverToClean?.startsWith("/api/covers/")) {
@@ -2044,6 +2071,9 @@ export async function restoreLibraryBackup(
           ebookSizeBytes: undefined,
           ebookBookmark: undefined,
           ebookSourceLabel: undefined,
+          sourcePdfFileName: undefined,
+          sourcePdfSizeBytes: undefined,
+          sourcePdfBookmark: undefined,
           createdAt: b.createdAt || now,
           updatedAt: b.updatedAt || now
         },

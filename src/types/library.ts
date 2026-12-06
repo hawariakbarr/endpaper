@@ -86,6 +86,37 @@ export interface ReaderAnnotation {
   updatedAt: string;
 }
 
+export type PdfConversionMode = "auto" | "text" | "ocr" | "image";
+
+export type PdfConversionStatus =
+  | "queued"
+  | "classifying"
+  | "processing"
+  | "building"
+  | "validating"
+  | "completed"
+  | "failed"
+  | "canceled";
+
+export interface PdfConversionJobSnapshot {
+  id: string;
+  bookId: string;
+  remoteJobId?: string;
+  mode: PdfConversionMode;
+  status: PdfConversionStatus;
+  phase?: string;
+  progressCurrent: number;
+  progressTotal: number;
+  detectedType?: "TEXT" | "SCANNED" | "MIXED";
+  message: string;
+  errorCode?: string;
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt?: string;
+  book?: Book;
+}
+
 export type EbookAttachJobStage =
   | "queued"
   | "fetching_token"
@@ -271,6 +302,9 @@ export interface Book {
   ebookSizeBytes?: number;
   ebookBookmark?: string;
   ebookSourceLabel?: string;
+  sourcePdfFileName?: string;
+  sourcePdfSizeBytes?: number;
+  sourcePdfBookmark?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -331,6 +365,7 @@ export interface LibrarySnapshot {
   settings: LibrarySettings;
   storageMode: "supabase" | "local";
   aiConfigured: boolean;
+  pdfConversionEnabled?: boolean;
 }
 
 export interface BookSearchCandidate {

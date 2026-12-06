@@ -52,6 +52,7 @@ import { languageDisplayName } from "@/lib/language";
 interface AddBookModalProps {
   open: boolean;
   aiConfigured: boolean;
+  pdfConversionEnabled?: boolean;
   collections: Collection[];
   opdsUrl?: string;
   onUpdateOpdsUrl: (opdsUrl: string) => Promise<void>;
@@ -67,6 +68,7 @@ interface AddBookModalProps {
     bookTitle: string
   ) => void;
   onForegroundAttachStarted?: (jobId: string) => void;
+  onConversionQueued?: () => void;
   onKindleImported: () => Promise<void>;
 }
 
@@ -75,6 +77,7 @@ type IntakeTab = "search" | "personal" | "upload" | "manual";
 export function AddBookModal({
   open,
   aiConfigured,
+  pdfConversionEnabled = false,
   collections,
   opdsUrl,
   onUpdateOpdsUrl,
@@ -84,6 +87,7 @@ export function AddBookModal({
   onBookUpdated,
   onContinueAttachInBackground,
   onForegroundAttachStarted,
+  onConversionQueued,
   onKindleImported
 }: AddBookModalProps) {
   const [tab, setTab] = useState<IntakeTab>("search");
@@ -169,6 +173,7 @@ export function AddBookModal({
     ebookMatches?: EbookMatch[];
     selectedRemoteEbook?: EbookMatch | null;
     attachLocalEbook?: boolean;
+    autoConvertPdf?: boolean;
   } | null>(null);
 
   // Uploaded EPUB/PDF kept in memory so saving the book also attaches it to the built-in reader
@@ -645,8 +650,19 @@ export function AddBookModal({
         try {
           const ebForm = new FormData();
           ebForm.append("file", pendingLocalEbook);
+          const isLocalPdf = pendingLocalEbook.name
+            .toLowerCase()
+            .endsWith(".pdf");
+          const shouldConvertLocalPdf =
+            isLocalPdf &&
+            pdfConversionEnabled &&
+            (draft.autoConvertPdf ?? draft.genre !== "Manga and Comics");
+          if (shouldConvertLocalPdf) {
+            ebForm.append("autoConvert", "true");
+          }
           const ebData = await uploadFormDataWithProgress<{
             book?: Book;
+            conversionJob?: unknown;
             error?: string;
           }>({
             url: `/api/books/${encodeURIComponent(finalBook.id)}/ebook`,
@@ -658,6 +674,9 @@ export function AddBookModal({
           });
           if (ebData.book) {
             finalBook = ebData.book;
+            if (ebData.conversionJob) {
+              onConversionQueued?.();
+            }
           } else {
             attachWarning =
               ebData.error ||
@@ -701,6 +720,14 @@ export function AddBookModal({
                 format: draft.selectedRemoteEbook.format,
                 sourceLabel: draft.selectedRemoteEbook.label,
                 fileName: `${finalBook.title}.${draft.selectedRemoteEbook.format}`,
+                ...(draft.selectedRemoteEbook.format === "pdf"
+                  ? {
+                      autoConvert:
+                        pdfConversionEnabled &&
+                        (draft.autoConvertPdf ??
+                          draft.genre !== "Manga and Comics")
+                    }
+                  : {}),
                 ...(draft.selectedRemoteEbook.language
                   ? { language: draft.selectedRemoteEbook.language }
                   : {})
@@ -1345,24 +1372,52 @@ export function AddBookModal({
 
                   {/* Built-in Reader Attachment Banner */}
                   {pendingLocalEbook && (
-                    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--sage-soft)] px-4 py-3 text-xs text-[var(--sage)]">
-                      <span className="flex items-center gap-2 font-medium">
-                        <BookOpenText size={16} />
-                        Attach {pendingLocalEbook.name} to Mila&apos;s built-in
-                        reader
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={Boolean(draft.attachLocalEbook)}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            attachLocalEbook: e.target.checked
-                          })
-                        }
-                        className="accent-[var(--sage)]"
-                      />
-                    </label>
+                    <div className="space-y-2">
+                      <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--sage-soft)] px-4 py-3 text-xs text-[var(--sage)]">
+                        <span className="flex items-center gap-2 font-medium">
+                          <BookOpenText size={16} />
+                          Attach {pendingLocalEbook.name} to Mila&apos;s built-in
+                          reader
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(draft.attachLocalEbook)}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              attachLocalEbook: e.target.checked
+                            })
+                          }
+                          className="accent-[var(--sage)]"
+                        />
+                      </label>
+                      {pdfConversionEnabled &&
+                        draft.attachLocalEbook &&
+                        pendingLocalEbook.name.toLowerCase().endsWith(".pdf") && (
+                          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-4 py-2.5 text-xs text-[var(--ink)]">
+                            <span>
+                              Auto-convert PDF to EPUB in background
+                              {draft.genre === "Manga and Comics"
+                                ? " (auto-off for Manga and Comics)"
+                                : " (keeps Source PDF)"}
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={
+                                draft.autoConvertPdf ??
+                                draft.genre !== "Manga and Comics"
+                              }
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  autoConvertPdf: e.target.checked
+                                })
+                              }
+                              className="accent-[var(--sage)]"
+                            />
+                          </label>
+                        )}
+                    </div>
                   )}
 
                   {!pendingLocalEbook &&
@@ -1431,10 +1486,38 @@ export function AddBookModal({
                               >
                                 {active ? "✓ " : "+ "}
                                 {m.label}
+                                {pdfConversionEnabled && m.format === "pdf"
+                                  ? " · PDF → EPUB"
+                                  : ""}
                               </button>
                             );
                           })}
                         </div>
+                        {pdfConversionEnabled &&
+                          draft.selectedRemoteEbook?.format === "pdf" && (
+                            <label className="mt-2.5 flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[var(--hairline)] bg-[var(--sheet)] px-3 py-2 text-[11px] text-[var(--ink)]">
+                              <span>
+                                Auto-convert PDF to EPUB in background
+                                {draft.genre === "Manga and Comics"
+                                  ? " (auto-off for Manga and Comics)"
+                                  : " (keeps Source PDF)"}
+                              </span>
+                              <input
+                                type="checkbox"
+                                checked={
+                                  draft.autoConvertPdf ??
+                                  draft.genre !== "Manga and Comics"
+                                }
+                                onChange={(e) =>
+                                  setDraft({
+                                    ...draft,
+                                    autoConvertPdf: e.target.checked
+                                  })
+                                }
+                                className="accent-[var(--sage)]"
+                              />
+                            </label>
+                          )}
                       </div>
                     )}
                 </div>

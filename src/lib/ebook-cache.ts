@@ -33,10 +33,15 @@ function openEbookDb(): Promise<IDBDatabase | null> {
   });
 }
 
+function cacheKeyFor(bookId: string, format?: EbookFormat): string {
+  return format ? `${bookId}:${format}` : bookId;
+}
+
 export async function getCachedEbook(
   bookId: string,
   expectedFileName?: string,
-  expectedSizeBytes?: number
+  expectedSizeBytes?: number,
+  expectedFormat?: EbookFormat
 ): Promise<ArrayBuffer | null> {
   const db = await openEbookDb();
   if (!db) return null;
@@ -55,7 +60,7 @@ export async function getCachedEbook(
     try {
       const tx = db.transaction(STORE_NAME, "readonly");
       const store = tx.objectStore(STORE_NAME);
-      const req = store.get(bookId);
+      const req = store.get(cacheKeyFor(bookId, expectedFormat));
       req.onsuccess = () => {
         const rec = req.result as CachedEbookRecord | undefined;
         if (!rec || !(rec.data instanceof ArrayBuffer)) {
@@ -63,6 +68,7 @@ export async function getCachedEbook(
           return;
         }
         if (
+          (expectedFormat && rec.format !== expectedFormat) ||
           (expectedSizeBytes && rec.sizeBytes !== expectedSizeBytes) ||
           (expectedFileName && rec.fileName !== expectedFileName)
         ) {
@@ -97,6 +103,7 @@ export async function putCachedEbook(
       const tx = db.transaction(STORE_NAME, "readwrite");
       tx.objectStore(STORE_NAME).put({
         ...record,
+        bookId: cacheKeyFor(record.bookId, record.format),
         data: record.data.slice(0),
         cachedAt: Date.now()
       } satisfies CachedEbookRecord);
@@ -123,7 +130,10 @@ export async function deleteCachedEbook(bookId: string): Promise<void> {
     };
     try {
       const tx = db.transaction(STORE_NAME, "readwrite");
-      tx.objectStore(STORE_NAME).delete(bookId);
+      const store = tx.objectStore(STORE_NAME);
+      store.delete(bookId);
+      store.delete(cacheKeyFor(bookId, "epub"));
+      store.delete(cacheKeyFor(bookId, "pdf"));
       tx.oncomplete = finish;
       tx.onerror = finish;
       tx.onabort = finish;
@@ -344,13 +354,14 @@ export async function loadEbookWithCache(opts: {
   const cached = await getCachedEbook(
     opts.bookId,
     opts.fileName,
-    opts.sizeBytes
+    opts.sizeBytes,
+    opts.format
   );
   if (cached) {
     return { buffer: cached, fromCache: true };
   }
 
-  const url = `/api/books/${encodeURIComponent(opts.bookId)}/ebook`;
+  const url = `/api/books/${encodeURIComponent(opts.bookId)}/ebook?format=${encodeURIComponent(opts.format)}`;
   const retryDelays = opts.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
   let buffer: ArrayBuffer;
 

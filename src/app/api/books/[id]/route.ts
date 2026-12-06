@@ -56,6 +56,7 @@ const patchBookSchema = z.object({
   startedAt: z.string().nullable().optional(),
   finishedAt: z.string().nullable().optional(),
   ebookBookmark: z.string().max(500).nullable().optional(),
+  sourcePdfBookmark: z.string().max(500).nullable().optional(),
   logSession: z.boolean().optional()
 });
 
@@ -88,6 +89,7 @@ export async function PATCH(
       startedAt,
       finishedAt,
       ebookBookmark,
+      sourcePdfBookmark,
       ...rest
     } = parsed.data;
     const snapshot = await getLibrarySnapshot(auth.user.id);
@@ -151,6 +153,9 @@ export async function PATCH(
       ...(finishedAt !== undefined ? { finishedAt: finishedAt ?? undefined } : {}),
       ...(ebookBookmark !== undefined
         ? { ebookBookmark: ebookBookmark ?? undefined }
+        : {}),
+      ...(sourcePdfBookmark !== undefined
+        ? { sourcePdfBookmark: sourcePdfBookmark ?? undefined }
         : {})
     };
 

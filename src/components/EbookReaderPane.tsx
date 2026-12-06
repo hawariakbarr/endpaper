@@ -37,6 +37,9 @@ import type {
   Book,
   BookQuote,
   EbookAttachJobSnapshot,
+  EbookFormat,
+  PdfConversionJobSnapshot,
+  PdfConversionMode,
   PdfNormalizedRect,
   ReaderAnnotation
 } from "@/types/library";
@@ -265,6 +268,13 @@ interface EbookReaderPaneProps {
   downloadClockNow?: number;
   onCancelDownloadJob?: (job: EbookAttachJobSnapshot) => void;
   cancellingDownloadJob?: boolean;
+  hasSourcePdf?: boolean;
+  viewingFormat?: EbookFormat;
+  onSwitchFormat?: (format: EbookFormat) => void;
+  pdfConversionEnabled?: boolean;
+  activeConversionJob?: PdfConversionJobSnapshot | null;
+  onStartConversion?: (mode: PdfConversionMode) => void;
+  onCancelConversion?: () => void;
 }
 
 const READER_THEMES: Record<
@@ -393,7 +403,14 @@ export function EbookReaderPane({
   activeDownloadJob,
   downloadClockNow,
   onCancelDownloadJob,
-  cancellingDownloadJob
+  cancellingDownloadJob,
+  hasSourcePdf = false,
+  viewingFormat,
+  onSwitchFormat,
+  pdfConversionEnabled = false,
+  activeConversionJob = null,
+  onStartConversion,
+  onCancelConversion
 }: EbookReaderPaneProps) {
   const [readerPrefs, setReaderPrefs] = useState<ReaderPrefs>(() =>
     loadReaderPrefs(book.id, defaultTheme)
@@ -3411,6 +3428,59 @@ export function EbookReaderPane({
                   </span>
                 </span>
 
+                {hasSourcePdf && onSwitchFormat && (
+                  <div
+                    role="group"
+                    aria-label="Switch reading format"
+                    className="inline-flex shrink-0 items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSwitchFormat("epub")}
+                      className={`lbl rounded-full px-2 py-0.5 text-[10px] transition-colors ${
+                        (viewingFormat ?? book.ebookFormat) === "epub"
+                          ? "bg-[var(--ink)] text-[var(--sheet)]"
+                          : "text-[var(--muted)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      EPUB
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSwitchFormat("pdf")}
+                      className={`lbl rounded-full px-2 py-0.5 text-[10px] transition-colors ${
+                        (viewingFormat ?? book.ebookFormat) === "pdf"
+                          ? "bg-[var(--ink)] text-[var(--sheet)]"
+                          : "text-[var(--muted)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      Source PDF
+                    </button>
+                  </div>
+                )}
+
+                {!hasSourcePdf &&
+                  book.ebookFormat === "pdf" &&
+                  pdfConversionEnabled &&
+                  onStartConversion &&
+                  (!activeConversionJob ||
+                    activeConversionJob.status === "failed" ||
+                    activeConversionJob.status === "canceled") && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onStartConversion(
+                          book.genre === "Manga and Comics" ? "image" : "auto"
+                        )
+                      }
+                      className="lbl hidden shrink-0 rounded-full border border-[var(--sage)]/40 bg-[var(--sage-soft)] px-2.5 py-1 text-[10.5px] text-[var(--sage)] hover:bg-[var(--sage)] hover:text-white @min-[640px]:inline-flex"
+                    >
+                      {book.genre === "Manga and Comics"
+                        ? "Convert to Image EPUB"
+                        : "Convert to EPUB"}
+                    </button>
+                  )}
+
                 {chapterLabel && (
                   <span className="hidden max-w-[180px] truncate text-xs text-[var(--muted)] @min-[1320px]:inline">
                     {chapterLabel}
@@ -3895,7 +3965,29 @@ export function EbookReaderPane({
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {!hasSourcePdf &&
+                      book.ebookFormat === "pdf" &&
+                      pdfConversionEnabled &&
+                      onStartConversion &&
+                      (!activeConversionJob ||
+                        activeConversionJob.status === "failed" ||
+                        activeConversionJob.status === "canceled") && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileSettingsOpen(false);
+                            onStartConversion(
+                              book.genre === "Manga and Comics" ? "image" : "auto"
+                            );
+                          }}
+                          className="lbl box-btn h-9 px-3 text-[10.5px]"
+                        >
+                          {book.genre === "Manga and Comics"
+                            ? "Convert to Image EPUB"
+                            : "Convert to EPUB"}
+                        </button>
+                      )}
                     <button
                       type="button"
                       disabled={uploading}
@@ -3928,6 +4020,61 @@ export function EbookReaderPane({
             )}
           </div>
           )}
+          {activeConversionJob &&
+            activeConversionJob.status !== "completed" &&
+            activeConversionJob.status !== "canceled" && (
+              <div
+                data-testid="pdf-conversion-banner"
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--ink)]"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="lbl shrink-0 rounded-full bg-[var(--sage-soft)] px-2 py-0.5 text-[10px] text-[var(--sage)]">
+                    PDF → EPUB
+                  </span>
+                  <span className="truncate text-[11.5px]">
+                    {activeConversionJob.message}
+                  </span>
+                  {activeConversionJob.progressTotal > 0 &&
+                    activeConversionJob.status !== "failed" && (
+                      <span className="lbl shrink-0 text-[10.5px] text-[var(--muted)]">
+                        {Math.min(
+                          100,
+                          Math.round(
+                            (activeConversionJob.progressCurrent /
+                              activeConversionJob.progressTotal) *
+                              100
+                          )
+                        )}
+                        %
+                      </span>
+                    )}
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {activeConversionJob.status === "failed" &&
+                    onStartConversion && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onStartConversion(activeConversionJob.mode)
+                        }
+                        className="lbl rounded-full border border-[var(--sage)] px-2.5 py-0.5 text-[10px] text-[var(--sage)] hover:bg-[var(--sage)] hover:text-white"
+                      >
+                        Retry
+                      </button>
+                    )}
+                  {activeConversionJob.status !== "failed" &&
+                    onCancelConversion && (
+                      <button
+                        type="button"
+                        onClick={onCancelConversion}
+                        className="lbl rounded-full border border-[var(--hairline)] px-2.5 py-0.5 text-[10px] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Reader Viewport */}

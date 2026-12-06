@@ -132,6 +132,9 @@ function createMultiTenantDomainTablesSql(suffix = ""): string {
       ebook_size_bytes INTEGER,
       ebook_bookmark TEXT,
       ebook_source_label TEXT,
+      source_pdf_file_name TEXT,
+      source_pdf_size_bytes INTEGER,
+      source_pdf_bookmark TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -363,10 +366,48 @@ function migrateLegacySingleTenantIfNeeded(db: DatabaseSync): void {
   }
 }
 
+function applyIncrementalSchemaMigrations(db: DatabaseSync): void {
+  if (!hasColumn(db, "books", "source_pdf_file_name")) {
+    db.exec("ALTER TABLE books ADD COLUMN source_pdf_file_name TEXT;");
+  }
+  if (!hasColumn(db, "books", "source_pdf_size_bytes")) {
+    db.exec("ALTER TABLE books ADD COLUMN source_pdf_size_bytes INTEGER;");
+  }
+  if (!hasColumn(db, "books", "source_pdf_bookmark")) {
+    db.exec("ALTER TABLE books ADD COLUMN source_pdf_bookmark TEXT;");
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ebook_conversion_jobs (
+      id TEXT PRIMARY KEY,
+      book_id TEXT NOT NULL,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      remote_job_id TEXT,
+      mode TEXT NOT NULL DEFAULT 'auto',
+      status TEXT NOT NULL,
+      phase TEXT,
+      progress_current INTEGER NOT NULL DEFAULT 0,
+      progress_total INTEGER NOT NULL DEFAULT 0,
+      detected_type TEXT,
+      message TEXT NOT NULL,
+      error_code TEXT,
+      error_message TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      finished_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_conversion_jobs_book
+      ON ebook_conversion_jobs(book_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_conversion_jobs_user_status
+      ON ebook_conversion_jobs(user_id, status, updated_at);
+  `);
+}
+
 function initSchema(db: DatabaseSync): void {
   initAuthSchema(db);
   migrateLegacySingleTenantIfNeeded(db);
   db.exec(createMultiTenantDomainTablesSql(""));
+  applyIncrementalSchemaMigrations(db);
   createDomainIndexes(db);
   ensureOwnerUser(db);
 }
@@ -446,6 +487,14 @@ export function readStoreFromSqlite(
     ebookBookmark: r.ebook_bookmark != null ? String(r.ebook_bookmark) : undefined,
     ebookSourceLabel:
       r.ebook_source_label != null ? String(r.ebook_source_label) : undefined,
+    sourcePdfFileName:
+      r.source_pdf_file_name != null ? String(r.source_pdf_file_name) : undefined,
+    sourcePdfSizeBytes:
+      r.source_pdf_size_bytes != null
+        ? Number(r.source_pdf_size_bytes)
+        : undefined,
+    sourcePdfBookmark:
+      r.source_pdf_bookmark != null ? String(r.source_pdf_bookmark) : undefined,
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at)
   }));
@@ -605,9 +654,10 @@ function insertStoreData(
       is_birthday_edition, birthday_story_meta, progress_mode, current_page,
       percent_complete, rating, started_at, finished_at, source, ebook_format,
       ebook_file_name, ebook_size_bytes, ebook_bookmark, ebook_source_label,
+      source_pdf_file_name, source_pdf_size_bytes, source_pdf_bookmark,
       created_at, updated_at
     ) VALUES (
-      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     )
   `);
 
@@ -647,6 +697,9 @@ function insertStoreData(
       book.ebookSizeBytes ?? null,
       book.ebookBookmark ?? null,
       book.ebookSourceLabel ?? null,
+      book.sourcePdfFileName ?? null,
+      book.sourcePdfSizeBytes ?? null,
+      book.sourcePdfBookmark ?? null,
       book.createdAt,
       book.updatedAt
     );

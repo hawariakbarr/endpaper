@@ -17,8 +17,13 @@ import {
   sanitizeAttachFileName,
   startRemoteAttachJob
 } from "@/lib/ebook-attach-jobs";
+import {
+  cancelPdfConversionForBook,
+  isPdfConversionEnabled,
+  startPdfConversionJob
+} from "@/lib/ebook-conversion";
 import { getLibrarySnapshot, updateBook } from "@/lib/storage";
-import type { EbookFormat } from "@/types/library";
+import type { EbookFormat, PdfConversionMode } from "@/types/library";
 
 // Allow time for server-side remote ebook fetches (including WeLib slow_download countdown)
 export const maxDuration = 60;
@@ -35,7 +40,9 @@ const remoteAttachSchema = z
     format: z.enum(["epub", "pdf"]),
     sourceLabel: z.string().max(120).optional(),
     fileName: z.string().max(180).optional(),
-    language: z.string().max(16).optional()
+    language: z.string().max(16).optional(),
+    autoConvert: z.boolean().optional(),
+    conversionMode: z.enum(["auto", "text", "ocr", "image"]).optional()
   })
   .refine(
     (data) =>
@@ -92,7 +99,8 @@ export async function GET(
   if (!book) {
     return NextResponse.json({ error: "Book not found." }, { status: 404 });
   }
-  const jobId = new URL(request.url).searchParams.get("jobId");
+  const url = new URL(request.url);
+  const jobId = url.searchParams.get("jobId");
   if (jobId) {
     const job = getRemoteAttachJob(jobId, id, auth.user.id);
     if (!job) {
@@ -106,14 +114,37 @@ export async function GET(
       { status: 200, headers: { "Cache-Control": "no-store" } }
     );
   }
-  if (!book.ebookFormat) {
+  const requestedFormatParam = url.searchParams.get("format");
+  const targetFormat: EbookFormat | undefined =
+    requestedFormatParam === "epub" || requestedFormatParam === "pdf"
+      ? requestedFormatParam
+      : book.ebookFormat;
+
+  if (!targetFormat) {
     return NextResponse.json(
       { error: "No EPUB or PDF file attached to this book." },
       { status: 404 }
     );
   }
 
-  const stored = await readEbookFile(id, book.ebookFormat);
+  if (
+    targetFormat === "pdf" &&
+    book.ebookFormat !== "pdf" &&
+    !book.sourcePdfFileName
+  ) {
+    return NextResponse.json(
+      { error: "No PDF file attached to this book." },
+      { status: 404 }
+    );
+  }
+  if (targetFormat === "epub" && book.ebookFormat !== "epub") {
+    return NextResponse.json(
+      { error: "No EPUB file attached to this book." },
+      { status: 404 }
+    );
+  }
+
+  const stored = await readEbookFile(id, targetFormat);
   if (!stored) {
     return NextResponse.json(
       { error: "Stored ebook file could not be found." },
@@ -122,10 +153,14 @@ export async function GET(
   }
 
   const contentType =
-    book.ebookFormat === "epub" ? "application/epub+zip" : "application/pdf";
+    targetFormat === "epub" ? "application/epub+zip" : "application/pdf";
   const total = stored.sizeBytes;
-  const etag = `"${id}-${book.ebookFormat}-${total}-${book.updatedAt}"`;
+  const etag = `"${id}-${targetFormat}-${total}-${book.updatedAt}"`;
   const rangeHeader = request.headers.get("range");
+  const downloadFileName =
+    targetFormat === "pdf" && book.ebookFormat !== "pdf"
+      ? book.sourcePdfFileName || book.title
+      : book.ebookFileName || book.title;
 
   if (!rangeHeader && request.headers.get("if-none-match") === etag) {
     return new NextResponse(null, {
@@ -169,7 +204,7 @@ export async function GET(
       "Accept-Ranges": "bytes",
       ETag: etag,
       "X-Content-Type-Options": "nosniff",
-      "Content-Disposition": `inline; filename="${sanitizeAttachFileName(book.ebookFileName || book.title, book.ebookFormat)}"`,
+      "Content-Disposition": `inline; filename="${sanitizeAttachFileName(downloadFileName, targetFormat)}"`,
       "Cache-Control": "private, no-cache"
     }
   });
@@ -195,6 +230,8 @@ export async function POST(
     let fileName: string;
     let sourceLabel: string;
     let attachedLanguage: string | undefined;
+    let uploadAutoConvert = false;
+    let uploadConversionMode: PdfConversionMode = "auto";
 
     if (contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
@@ -225,6 +262,17 @@ export async function POST(
       buffer = Buffer.from(await file.arrayBuffer());
       fileName = sanitizeAttachFileName(file.name || book.title, format);
       sourceLabel = "Personal Upload";
+      const rawAutoConvert = String(formData.get("autoConvert") || "").toLowerCase();
+      uploadAutoConvert = rawAutoConvert === "true" || rawAutoConvert === "1";
+      const rawMode = String(formData.get("conversionMode") || "");
+      if (
+        rawMode === "auto" ||
+        rawMode === "text" ||
+        rawMode === "ocr" ||
+        rawMode === "image"
+      ) {
+        uploadConversionMode = rawMode;
+      }
     } else {
       const raw = await request.json();
       if (
@@ -279,7 +327,9 @@ export async function POST(
           sourceRef: parsed.data.sourceRef!,
           requestedFileName: parsed.data.fileName,
           sourceLabel: parsed.data.sourceLabel,
-          language: parsed.data.language
+          language: parsed.data.language,
+          autoConvert: parsed.data.autoConvert,
+          conversionMode: parsed.data.conversionMode
         });
         return NextResponse.json({ job }, { status: 202 });
       } else {
@@ -310,12 +360,15 @@ export async function POST(
           configuredOpdsUrl: snapshot.settings.opdsUrl,
           requestedFileName: parsed.data.fileName,
           sourceLabel: parsed.data.sourceLabel || "Open-Access Library",
-          language: parsed.data.language
+          language: parsed.data.language,
+          autoConvert: parsed.data.autoConvert,
+          conversionMode: parsed.data.conversionMode
         });
         return NextResponse.json({ job }, { status: 202 });
       }
     }
 
+    await cancelPdfConversionForBook(id, auth.user.id).catch(() => undefined);
     const { sizeBytes } = await saveEbookFile(id, format, buffer);
     const updated = await updateBook(
       id,
@@ -325,13 +378,29 @@ export async function POST(
         ebookSizeBytes: sizeBytes,
         ebookBookmark: undefined,
         ebookSourceLabel: sourceLabel,
+        sourcePdfFileName: undefined,
+        sourcePdfSizeBytes: undefined,
+        sourcePdfBookmark: undefined,
         format: book.format === "physical" ? "both" : book.format,
         ...(attachedLanguage ? { language: attachedLanguage } : {})
       },
       auth.user.id
     );
 
-    return NextResponse.json({ book: updated }, { status: 201 });
+    let conversionJob = null;
+    if (format === "pdf" && uploadAutoConvert && isPdfConversionEnabled()) {
+      conversionJob = await startPdfConversionJob({
+        bookId: id,
+        userId: auth.user.id,
+        mode: uploadConversionMode,
+        manual: false
+      }).catch(() => null);
+    }
+
+    return NextResponse.json(
+      { book: updated, ...(conversionJob ? { conversionJob } : {}) },
+      { status: 201 }
+    );
   } catch (err) {
     const mapped = mapAttachError(err);
     return NextResponse.json({ error: mapped.message }, { status: mapped.status });
@@ -364,6 +433,7 @@ export async function DELETE(
       { status: 200, headers: { "Cache-Control": "no-store" } }
     );
   }
+  await cancelPdfConversionForBook(id, auth.user.id).catch(() => undefined);
   await deleteEbookFile(id);
   const updated = await updateBook(
     id,
@@ -372,7 +442,10 @@ export async function DELETE(
       ebookFileName: undefined,
       ebookSizeBytes: undefined,
       ebookBookmark: undefined,
-      ebookSourceLabel: undefined
+      ebookSourceLabel: undefined,
+      sourcePdfFileName: undefined,
+      sourcePdfSizeBytes: undefined,
+      sourcePdfBookmark: undefined
     },
     auth.user.id
   );

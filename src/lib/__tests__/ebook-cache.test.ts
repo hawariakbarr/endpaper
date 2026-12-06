@@ -203,4 +203,44 @@ describe("loadEbookWithCache (Chunked Range Reader Seam)", () => {
     ).rejects.toThrow("Stored ebook file could not be found.");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("passes ?format=epub or ?format=pdf to the ebook endpoint for dual-format books", async () => {
+    const requestedUrls: string[] = [];
+    const epubPayload = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4]);
+    const pdfPayload = makeDeterministicPayload(64);
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      const isPdf = url.includes("format=pdf");
+      return new Response(
+        Buffer.from(isPdf ? pdfPayload : epubPayload),
+        {
+          status: 200,
+          headers: {
+            "Content-Type": isPdf ? "application/pdf" : "application/epub+zip"
+          }
+        }
+      );
+    }) as typeof fetch;
+
+    await loadEbookWithCache({
+      bookId: "dual-book-1",
+      format: "epub",
+      fileName: "dual.epub",
+      sizeBytes: epubPayload.byteLength,
+      retryDelaysMs: [0]
+    });
+    await loadEbookWithCache({
+      bookId: "dual-book-1",
+      format: "pdf",
+      fileName: "dual.pdf",
+      sizeBytes: pdfPayload.byteLength,
+      retryDelaysMs: [0]
+    });
+
+    expect(requestedUrls).toEqual([
+      "/api/books/dual-book-1/ebook?format=epub",
+      "/api/books/dual-book-1/ebook?format=pdf"
+    ]);
+  });
 });

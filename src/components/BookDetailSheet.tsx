@@ -30,7 +30,10 @@ import type {
   BookStatus,
   Collection,
   EbookAttachJobSnapshot,
+  EbookFormat,
   JournalPage,
+  PdfConversionJobSnapshot,
+  PdfConversionMode,
   PdfNormalizedRect,
   ProgressMode,
   ReaderAnnotation
@@ -116,6 +119,10 @@ interface BookDetailSheetProps {
   downloadClockNow?: number;
   onCancelDownloadJob?: (job: EbookAttachJobSnapshot) => void;
   cancellingDownloadJob?: boolean;
+  pdfConversionEnabled?: boolean;
+  activeConversionJob?: PdfConversionJobSnapshot | null;
+  onStartConversion?: (bookId: string, mode: PdfConversionMode) => void;
+  onCancelConversion?: (bookId: string) => void;
 }
 
 type ReadingTimerState =
@@ -159,8 +166,16 @@ export function BookDetailSheet({
   activeDownloadJob,
   downloadClockNow,
   onCancelDownloadJob,
-  cancellingDownloadJob
+  cancellingDownloadJob,
+  pdfConversionEnabled = false,
+  activeConversionJob = null,
+  onStartConversion,
+  onCancelConversion
 }: BookDetailSheetProps) {
+  const [viewingFormat, setViewingFormat] = useState<EbookFormat | null>(null);
+  useEffect(() => {
+    setViewingFormat(null);
+  }, [book?.id]);
   const [activeView, setActiveView] = useState<
     "story" | "read" | "notes" | "journal" | "overview"
   >("journal");
@@ -915,10 +930,16 @@ export function BookDetailSheet({
           ? "reading"
           : book.status;
 
+    const isViewingSourcePdf =
+      viewingFormat === "pdf" &&
+      Boolean(book.sourcePdfFileName && book.ebookFormat === "epub");
+
     // Optimistically update bookmark in parent snapshot so rapid Read -> Journal -> Read switches resume cleanly
     onBookUpdated({
       ...book,
-      ebookBookmark: update.bookmark,
+      ...(isViewingSourcePdf
+        ? { sourcePdfBookmark: update.bookmark }
+        : { ebookBookmark: update.bookmark }),
       percentComplete: nextPct,
       currentPage: nextPage,
       ...(update.pageCount && !book.pageCount
@@ -928,7 +949,9 @@ export function BookDetailSheet({
     });
 
     await patchBook({
-      ebookBookmark: update.bookmark,
+      ...(isViewingSourcePdf
+        ? { sourcePdfBookmark: update.bookmark }
+        : { ebookBookmark: update.bookmark }),
       percentComplete: nextPct,
       currentPage: nextPage,
       ...(update.pageCount && !book.pageCount
@@ -1290,43 +1313,79 @@ export function BookDetailSheet({
                   : "h-full min-h-0"
               }
             >
-              <EbookReaderPane
-                book={book}
-                defaultTheme={theme}
-                splitView={effectiveSplitView}
-                focusMode={focusMode}
-                timerRunning={timerState.phase === "running"}
-                onToggleSplitView={() => setSplitView((v) => !v)}
-                onToggleFocusMode={() => setFocusMode((v) => !v)}
-                onKindleModeChange={setKindleModeActive}
-                onCloseSheet={handleCloseSheet}
-                onStartTimer={() =>
-                  setTimerState((prev) =>
-                    prev.phase === "running"
-                      ? prev
-                      : {
-                          phase: "running",
-                          startedAtMs: Date.now(),
-                          accumulatedMs:
-                            prev.phase === "paused" ? prev.accumulatedMs : 0
-                        }
-                  )
-                }
-                onBookUpdated={onBookUpdated}
-                onProgressSync={(u) => void handleReaderProgressSync(u)}
-                onSaveQuote={handleSaveReaderQuote}
-                savedQuotes={bookQuotes}
-                annotations={annotations}
-                onUpsertAnnotation={onUpsertAnnotation}
-                onUpdateAnnotation={onUpdateAnnotation}
-                onDeleteAnnotation={onDeleteAnnotation}
-                pendingJumpAnnotation={pendingJumpAnnotation}
-                onJumpAnnotationHandled={() => setPendingJumpAnnotation(null)}
-                activeDownloadJob={activeDownloadJob}
-                downloadClockNow={downloadClockNow}
-                onCancelDownloadJob={onCancelDownloadJob}
-                cancellingDownloadJob={cancellingDownloadJob}
-              />
+              {(() => {
+                const hasSourcePdf = Boolean(
+                  book.sourcePdfFileName && book.ebookFormat === "epub"
+                );
+                const resolvedViewFormat: EbookFormat | undefined =
+                  viewingFormat === "pdf" && hasSourcePdf
+                    ? "pdf"
+                    : book.ebookFormat;
+                const readerBook: Book =
+                  resolvedViewFormat === "pdf" && hasSourcePdf
+                    ? {
+                        ...book,
+                        ebookFormat: "pdf",
+                        ebookFileName: book.sourcePdfFileName,
+                        ebookSizeBytes: book.sourcePdfSizeBytes,
+                        ebookBookmark: book.sourcePdfBookmark
+                      }
+                    : book;
+                return (
+                  <EbookReaderPane
+                    book={readerBook}
+                    defaultTheme={theme}
+                    splitView={effectiveSplitView}
+                    focusMode={focusMode}
+                    timerRunning={timerState.phase === "running"}
+                    onToggleSplitView={() => setSplitView((v) => !v)}
+                    onToggleFocusMode={() => setFocusMode((v) => !v)}
+                    onKindleModeChange={setKindleModeActive}
+                    onCloseSheet={handleCloseSheet}
+                    onStartTimer={() =>
+                      setTimerState((prev) =>
+                        prev.phase === "running"
+                          ? prev
+                          : {
+                              phase: "running",
+                              startedAtMs: Date.now(),
+                              accumulatedMs:
+                                prev.phase === "paused" ? prev.accumulatedMs : 0
+                            }
+                      )
+                    }
+                    onBookUpdated={onBookUpdated}
+                    onProgressSync={(u) => void handleReaderProgressSync(u)}
+                    onSaveQuote={handleSaveReaderQuote}
+                    savedQuotes={bookQuotes}
+                    annotations={annotations}
+                    onUpsertAnnotation={onUpsertAnnotation}
+                    onUpdateAnnotation={onUpdateAnnotation}
+                    onDeleteAnnotation={onDeleteAnnotation}
+                    pendingJumpAnnotation={pendingJumpAnnotation}
+                    onJumpAnnotationHandled={() => setPendingJumpAnnotation(null)}
+                    activeDownloadJob={activeDownloadJob}
+                    downloadClockNow={downloadClockNow}
+                    onCancelDownloadJob={onCancelDownloadJob}
+                    cancellingDownloadJob={cancellingDownloadJob}
+                    hasSourcePdf={hasSourcePdf}
+                    viewingFormat={resolvedViewFormat}
+                    onSwitchFormat={(fmt) => setViewingFormat(fmt)}
+                    pdfConversionEnabled={pdfConversionEnabled}
+                    activeConversionJob={activeConversionJob}
+                    onStartConversion={
+                      onStartConversion
+                        ? (mode) => onStartConversion(book.id, mode)
+                        : undefined
+                    }
+                    onCancelConversion={
+                      onCancelConversion
+                        ? () => onCancelConversion(book.id)
+                        : undefined
+                    }
+                  />
+                );
+              })()}
             </div>
 
             {effectiveSplitView && localPage && (

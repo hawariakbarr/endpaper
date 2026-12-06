@@ -24,6 +24,8 @@ import type {
   EbookAttachJobSnapshot,
   JournalPage,
   LibrarySnapshot,
+  PdfConversionJobSnapshot,
+  PdfConversionMode,
   PdfNormalizedRect,
   ShelfScope,
   ShelfTabId
@@ -81,6 +83,10 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
   const [downloadJobs, setDownloadJobs] = useState<EbookAttachJobSnapshot[]>(
     []
   );
+  const [conversionJobs, setConversionJobs] = useState<
+    PdfConversionJobSnapshot[]
+  >([]);
+  const appliedCompletedConversionIdsRef = useRef<Set<string>>(new Set());
   const downloadJobsRef = useRef<EbookAttachJobSnapshot[]>([]);
   downloadJobsRef.current = downloadJobs;
   const [attachClockNow, setAttachClockNow] = useState(() => Date.now());
@@ -168,6 +174,128 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
     }, 1000);
     return () => window.clearInterval(tickTimer);
   }, [hasActiveDownloadJobs]);
+
+  const refreshConversionJobs = useCallback(async () => {
+    if (!snapshot.pdfConversionEnabled) return;
+    try {
+      const res = await fetch("/api/books/conversions", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json().catch(() => ({}))) as {
+        jobs?: PdfConversionJobSnapshot[];
+      };
+      if (!Array.isArray(data.jobs)) return;
+      const completedBooks = new Map<string, Book>();
+      for (const job of data.jobs) {
+        if (
+          job.status === "completed" &&
+          job.book &&
+          !appliedCompletedConversionIdsRef.current.has(job.id)
+        ) {
+          appliedCompletedConversionIdsRef.current.add(job.id);
+          completedBooks.set(job.book.id, job.book);
+        }
+      }
+      if (completedBooks.size > 0) {
+        setSnapshot((prev) => ({
+          ...prev,
+          books: prev.books.map((b) => completedBooks.get(b.id) ?? b)
+        }));
+      }
+      setConversionJobs(data.jobs);
+    } catch {
+      // ignore transient poll errors
+    }
+  }, [snapshot.pdfConversionEnabled]);
+
+  const hasActiveConversionJobs = useMemo(
+    () =>
+      conversionJobs.some(
+        (j) =>
+          j.status !== "completed" &&
+          j.status !== "failed" &&
+          j.status !== "canceled"
+      ),
+    [conversionJobs]
+  );
+
+  useEffect(() => {
+    if (!snapshot.pdfConversionEnabled) return;
+    void refreshConversionJobs();
+  }, [snapshot.pdfConversionEnabled, refreshConversionJobs]);
+
+  const completedPdfDownloadsCount = useMemo(
+    () =>
+      downloadJobs.filter(
+        (j) => j.status === "completed" && j.book?.ebookFormat === "pdf"
+      ).length,
+    [downloadJobs]
+  );
+
+  useEffect(() => {
+    if (!snapshot.pdfConversionEnabled || completedPdfDownloadsCount === 0) {
+      return;
+    }
+    void refreshConversionJobs();
+  }, [
+    snapshot.pdfConversionEnabled,
+    completedPdfDownloadsCount,
+    refreshConversionJobs
+  ]);
+
+  useEffect(() => {
+    if (!hasActiveConversionJobs) return;
+    const timer = window.setInterval(() => {
+      void refreshConversionJobs();
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveConversionJobs, refreshConversionJobs]);
+
+  const handleStartConversion = useCallback(
+    async (bookId: string, mode: PdfConversionMode) => {
+      try {
+        const res = await fetch(
+          `/api/books/${encodeURIComponent(bookId)}/ebook/convert`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode })
+          }
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          job?: PdfConversionJobSnapshot;
+        };
+        if (data.job) {
+          setConversionJobs((prev) => [
+            data.job!,
+            ...prev.filter((j) => j.bookId !== bookId)
+          ]);
+        }
+      } catch {
+        // ignore network error
+      }
+    },
+    []
+  );
+
+  const handleCancelConversion = useCallback(async (bookId: string) => {
+    try {
+      const res = await fetch(
+        `/api/books/${encodeURIComponent(bookId)}/ebook/convert`,
+        { method: "DELETE" }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        job?: PdfConversionJobSnapshot | null;
+      };
+      if (data.job) {
+        setConversionJobs((prev) => [
+          data.job!,
+          ...prev.filter((j) => j.bookId !== bookId)
+        ]);
+      }
+    } catch {
+      // ignore network error
+    }
+  }, []);
 
   // Rehydrate active and unexpired terminal Ebook Downloads on initial mount
   useEffect(() => {
@@ -1130,6 +1258,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
       <AddBookModal
         open={showAddModal}
         aiConfigured={snapshot.aiConfigured}
+        pdfConversionEnabled={snapshot.pdfConversionEnabled}
         collections={snapshot.collections}
         opdsUrl={snapshot.settings.opdsUrl}
         onUpdateOpdsUrl={handleUpdateOpdsUrl}
@@ -1150,9 +1279,13 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
             ...prev,
             books: prev.books.map((b) => (b.id === updated.id ? updated : b))
           }));
+          if (updated.ebookFormat === "pdf") {
+            void refreshConversionJobs();
+          }
         }}
         onContinueAttachInBackground={handleContinueAttachInBackground}
         onForegroundAttachStarted={handleForegroundAttachStarted}
+        onConversionQueued={() => void refreshConversionJobs()}
         onKindleImported={refreshSnapshot}
       />
 
@@ -1251,6 +1384,16 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
             ? cancellingJobIds.has(activeBookDownloadJob.id)
             : false
         }
+        pdfConversionEnabled={snapshot.pdfConversionEnabled}
+        activeConversionJob={
+          activeBook
+            ? (conversionJobs.find((j) => j.bookId === activeBook.id) ?? null)
+            : null
+        }
+        onStartConversion={(bookId, mode) =>
+          void handleStartConversion(bookId, mode)
+        }
+        onCancelConversion={(bookId) => void handleCancelConversion(bookId)}
       />
     </div>
   );

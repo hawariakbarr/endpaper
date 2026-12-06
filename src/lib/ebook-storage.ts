@@ -32,7 +32,9 @@ export function parseSizeStringToBytes(
   return Math.round(value);
 }
 
-const EBOOKS_DIR = path.join(process.cwd(), ".data", "ebooks");
+function getEbooksDir(): string {
+  return path.join(process.cwd(), ".data", "ebooks");
+}
 const EBOOKS_BUCKET = "ebooks";
 
 const LEGAL_EBOOK_HOSTS = new Set([
@@ -416,7 +418,8 @@ export async function fetchApprovedRemoteBuffer(
 export async function saveEbookFile(
   bookId: string,
   format: EbookFormat,
-  buffer: Buffer
+  buffer: Buffer,
+  options?: { preserveOtherFormat?: boolean }
 ): Promise<{ sizeBytes: number }> {
   if (buffer.length === 0) {
     throw new Error("Ebook file is empty.");
@@ -434,6 +437,7 @@ export async function saveEbookFile(
   const fileName = `${slug}.${format}`;
   const otherFormat: EbookFormat = format === "epub" ? "pdf" : "epub";
   const otherFileName = `${slug}.${otherFormat}`;
+  const preserveOther = Boolean(options?.preserveOtherFormat);
 
   const supabase = getSupabaseAdmin();
   if (supabase) {
@@ -448,21 +452,26 @@ export async function saveEbookFile(
     if (error) {
       throw new Error(`Supabase ebook upload failed: ${error.message}`);
     }
-    await supabase.storage
-      .from(EBOOKS_BUCKET)
-      .remove([otherFileName])
-      .catch(() => undefined);
+    if (!preserveOther) {
+      await supabase.storage
+        .from(EBOOKS_BUCKET)
+        .remove([otherFileName])
+        .catch(() => undefined);
+    }
     return { sizeBytes: buffer.length };
   }
 
-  await fs.mkdir(EBOOKS_DIR, { recursive: true });
-  const targetPath = path.join(EBOOKS_DIR, fileName);
+  const ebooksDir = getEbooksDir();
+  await fs.mkdir(ebooksDir, { recursive: true });
+  const targetPath = path.join(ebooksDir, fileName);
   const tempPath = `${targetPath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
   await fs.writeFile(tempPath, buffer);
   await fs.rename(tempPath, targetPath);
-  await fs
-    .unlink(path.join(EBOOKS_DIR, otherFileName))
-    .catch(() => undefined);
+  if (!preserveOther) {
+    await fs
+      .unlink(path.join(ebooksDir, otherFileName))
+      .catch(() => undefined);
+  }
 
   return { sizeBytes: buffer.length };
 }
@@ -486,7 +495,7 @@ export async function readEbookFile(
   }
 
   try {
-    const targetPath = path.join(EBOOKS_DIR, fileName);
+    const targetPath = path.join(getEbooksDir(), fileName);
     const buffer = await fs.readFile(targetPath);
     return { buffer, sizeBytes: buffer.length };
   } catch {
@@ -512,7 +521,8 @@ export async function deleteEbookFile(bookId: string): Promise<void> {
     return;
   }
 
+  const ebooksDir = getEbooksDir();
   await Promise.all(
-    files.map((f) => fs.unlink(path.join(EBOOKS_DIR, f)).catch(() => undefined))
+    files.map((f) => fs.unlink(path.join(ebooksDir, f)).catch(() => undefined))
   );
 }

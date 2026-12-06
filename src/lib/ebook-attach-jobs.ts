@@ -29,13 +29,19 @@ import {
   parseLibgenSourceRef,
   resolveLibgenBuffer
 } from "@/lib/ebook-sources/libgen";
+import {
+  cancelPdfConversionForBook,
+  isPdfConversionEnabled,
+  startPdfConversionJob
+} from "@/lib/ebook-conversion";
 import { updateBook } from "@/lib/storage";
 import type {
   Book,
   BookFormat,
   EbookAttachJobSnapshot,
   EbookAttachJobSource,
-  EbookFormat
+  EbookFormat,
+  PdfConversionMode
 } from "@/types/library";
 
 const JOB_TTL_MS = 15 * 60 * 1000;
@@ -159,6 +165,8 @@ export interface StartRemoteAttachJobParams {
   requestedFileName?: string;
   sourceLabel?: string;
   language?: string;
+  autoConvert?: boolean;
+  conversionMode?: PdfConversionMode;
   deps?: {
     resolveZlib?: typeof resolveZlibBuffer;
     resolveWelib?: typeof resolveWelibBuffer;
@@ -411,6 +419,12 @@ export function startRemoteAttachJob(
               ? "Z-Library"
               : "Open-Access Library");
 
+      if (!params.deps?.saveFile) {
+        await cancelPdfConversionForBook(params.bookId, params.userId).catch(
+          () => undefined
+        );
+      }
+
       const { sizeBytes } = await saveFileFn(
         params.bookId,
         format,
@@ -427,6 +441,9 @@ export function startRemoteAttachJob(
           ebookSizeBytes: sizeBytes,
           ebookBookmark: undefined,
           ebookSourceLabel: sourceLabel,
+          sourcePdfFileName: undefined,
+          sourcePdfSizeBytes: undefined,
+          sourcePdfBookmark: undefined,
           format: params.bookFormat === "physical" ? "both" : params.bookFormat,
           ...(params.language ? { language: params.language } : {})
         },
@@ -443,6 +460,21 @@ export function startRemoteAttachJob(
           message: "Book no longer exists on the shelf."
         });
         return;
+      }
+
+      // Automatically queue PDF-to-EPUB conversion for downloaded PDFs when configured
+      if (
+        format === "pdf" &&
+        params.autoConvert !== false &&
+        !params.deps?.saveFile &&
+        isPdfConversionEnabled()
+      ) {
+        void startPdfConversionJob({
+          bookId: params.bookId,
+          userId: params.userId,
+          mode: params.conversionMode ?? "auto",
+          manual: false
+        }).catch(() => undefined);
       }
 
       patchJob({
