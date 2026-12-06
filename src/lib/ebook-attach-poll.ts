@@ -1,8 +1,21 @@
-import type { EbookAttachJobSnapshot } from "@/types/library";
+import type {
+  EbookAttachJobSnapshot,
+  EbookAttachJobStage
+} from "@/types/library";
 
-const INITIAL_POLL_DELAY_MS = 1500;
-const POLL_INTERVAL_MS = 2000;
-const MAX_POLL_ATTEMPTS = 90;
+const FAST_POLL_INTERVAL_MS = 500;
+const SLOW_POLL_INTERVAL_MS = 1500;
+const MAX_POLL_DURATION_MS = 180_000;
+
+/**
+ * Returns the adaptive polling interval: 500ms while bytes are actively
+ * streaming or saving, and 1500ms while queued or waiting on countdowns.
+ */
+export function getNextPollDelayMs(status: EbookAttachJobStage): number {
+  return status === "downloading" || status === "saving"
+    ? FAST_POLL_INTERVAL_MS
+    : SLOW_POLL_INTERVAL_MS;
+}
 
 export function formatAttachJobStatus(
   job: EbookAttachJobSnapshot,
@@ -17,6 +30,9 @@ export function formatAttachJobStatus(
       ? `Waiting for WeLib countdown (~${remaining}s remaining)...`
       : "Countdown finished, requesting download link...";
   }
+  if (job.status === "cancelled") {
+    return job.message || "Download cancelled.";
+  }
   return job.message || "Fetching ebook...";
 }
 
@@ -24,14 +40,16 @@ export interface AttachJobPollCallbacks {
   onUpdate: (job: EbookAttachJobSnapshot) => void;
   onCompleted: (job: EbookAttachJobSnapshot) => void;
   onFailed: (message: string) => void;
+  onCancelled?: (job: EbookAttachJobSnapshot) => void;
   timeoutMessage: string;
   fallbackErrorMessage: string;
+  initialStatus?: EbookAttachJobStage;
 }
 
 /**
  * Polls GET /api/books/[bookId]/ebook?jobId=... until the server-side attach job
- * reaches a terminal state (completed or failed) or times out. Returns a cancel
- * function safe to call from React useEffect cleanup.
+ * reaches a terminal state (completed, failed, or cancelled) or times out.
+ * Returns a cancel function safe to call from React useEffect cleanup.
  */
 export function startAttachJobPoll(
   bookId: string,
@@ -39,13 +57,18 @@ export function startAttachJobPoll(
   callbacks: AttachJobPollCallbacks
 ): () => void {
   let cancelled = false;
-  let pollCount = 0;
   let timer: number | null = null;
+  let currentDelayMs = getNextPollDelayMs(callbacks.initialStatus ?? "queued");
+  const deadline = Date.now() + MAX_POLL_DURATION_MS;
+
+  const scheduleNext = (delayMs: number) => {
+    if (cancelled) return;
+    timer = window.setTimeout(() => void poll(), delayMs);
+  };
 
   const poll = async () => {
     if (cancelled) return;
-    pollCount++;
-    if (pollCount > MAX_POLL_ATTEMPTS) {
+    if (Date.now() > deadline) {
       callbacks.onFailed(callbacks.timeoutMessage);
       return;
     }
@@ -58,10 +81,8 @@ export function startAttachJobPoll(
       if (cancelled) return;
       if (!res.ok) {
         if (res.status >= 500 || res.status === 429 || res.status === 408) {
-          // Transient proxy/upstream poll error: retry on next interval
-          if (!cancelled) {
-            timer = window.setTimeout(() => void poll(), POLL_INTERVAL_MS);
-          }
+          // Transient proxy/upstream poll error: retry on current cadence
+          scheduleNext(currentDelayMs);
           return;
         }
         const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -87,18 +108,25 @@ export function startAttachJobPoll(
         callbacks.onFailed(latest.error || callbacks.fallbackErrorMessage);
         return;
       }
+      if (latest.status === "cancelled") {
+        if (callbacks.onCancelled) {
+          callbacks.onCancelled(latest);
+        } else {
+          callbacks.onFailed(latest.message || "Download cancelled.");
+        }
+        return;
+      }
 
+      currentDelayMs = getNextPollDelayMs(latest.status);
       callbacks.onUpdate(latest);
     } catch {
-      // Transient client poll error: retry on next interval
+      // Transient client poll error: retry on current cadence
     }
 
-    if (!cancelled) {
-      timer = window.setTimeout(() => void poll(), POLL_INTERVAL_MS);
-    }
+    scheduleNext(currentDelayMs);
   };
 
-  timer = window.setTimeout(() => void poll(), INITIAL_POLL_DELAY_MS);
+  scheduleNext(currentDelayMs);
   return () => {
     cancelled = true;
     if (timer !== null) {

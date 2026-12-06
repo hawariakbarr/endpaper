@@ -17,7 +17,7 @@ const CDN_TIMEOUT_MS = 60_000;
 const DEFAULT_STALL_TIMEOUT_MS = 25_000;
 const DEFAULT_BODY_TIMEOUT_MS = 120_000;
 const DEFAULT_MIN_THROTTLE_PROBE_MS = 10_000;
-const DEFAULT_PROGRESS_INTERVAL_MS = 400;
+const DEFAULT_PROGRESS_INTERVAL_MS = 200;
 const THROTTLE_CHECK_MIN_BYTES = 4 * 1024 * 1024;
 const PREFERRED_MAX_EPUB_BYTES = 8 * 1024 * 1024;
 const SIZE_LIMIT_ERROR_MESSAGE = REMOTE_EBOOK_SIZE_ERROR;
@@ -341,20 +341,24 @@ async function readResponseBytesBounded(
 
   const startedAt = Date.now();
   let lastProgressAt = 0;
+  let lastEmittedBytes = -1;
   const chunks: Buffer[] = [];
   let total = 0;
 
   const emitProgress = (force = false) => {
     if (!onProgress) return;
+    if (force && total === lastEmittedBytes) return;
     const now = Date.now();
     if (
       !force &&
       progressIntervalMs > 0 &&
+      lastProgressAt > 0 &&
       now - lastProgressAt < progressIntervalMs
     ) {
       return;
     }
     lastProgressAt = now;
+    lastEmittedBytes = total;
     const elapsedSec = Math.max((now - startedAt) / 1000, 0.001);
     onProgress({
       receivedBytes: total,

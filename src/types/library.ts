@@ -93,14 +93,27 @@ export type EbookAttachJobStage =
   | "downloading"
   | "saving"
   | "completed"
-  | "failed";
+  | "failed"
+  | "cancelled";
+
+export type EbookAttachJobSource =
+  | "zlib"
+  | "welib"
+  | "libgen"
+  | "remote_url";
 
 export interface EbookAttachJobSnapshot {
   id: string;
   bookId: string;
-  source: "zlib" | "welib" | "libgen";
+  userId?: string;
+  bookTitle: string;
+  source: EbookAttachJobSource;
   status: EbookAttachJobStage;
   message: string;
+  receivedBytes: number;
+  totalBytes?: number | null;
+  percent?: number | null;
+  speedBytesPerSec: number;
   waitSeconds?: number;
   countdownEndsAt?: number;
   book?: Book;

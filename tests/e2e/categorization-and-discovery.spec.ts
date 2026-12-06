@@ -486,7 +486,7 @@ test.describe.serial("Bookshelf Categorization & Legal Discovery E2E", () => {
       );
       await dialog.getByRole("button", { name: /add to shelf/i }).click();
       expect((await createBookRes).status()).toBe(201);
-      expect((await attachEbookRes).status()).toBe(201);
+      expect((await attachEbookRes).status()).toBe(202);
       await expect(dialog).toBeHidden();
 
       // Open the new book from Index and verify the downloaded OPDS EPUB opens in the built-in reader

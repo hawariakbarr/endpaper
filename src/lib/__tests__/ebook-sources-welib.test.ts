@@ -339,11 +339,15 @@ describe("WeLib client", () => {
       expect(result.format).toBe("epub");
       expect(result.buffer.equals(fakeEpub)).toBe(true);
       expect(sleeps).toEqual([32_000]);
-      expect(stages).toEqual([
+      expect(stages.slice(0, 3)).toEqual([
         { stage: "fetching_token" },
         { stage: "waiting_countdown", waitSeconds: 32 },
         { stage: "downloading" }
       ]);
+      expect(stages[stages.length - 1]).toMatchObject({
+        stage: "downloading",
+        receivedBytes: fakeEpub.length
+      });
       // Request 0 = /md5, Request 1 = slow_download #1 (carries fresh download_token + Referer)
       expect(requests[0].url).toBe("https://welib.gl/md5/86aa9e675263d9b2a9400d56ae0565a9");
       expect(requests[1].cookie).toContain("download_token=FRESHTOKEN99");
