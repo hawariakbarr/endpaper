@@ -15,3 +15,5 @@ coverage/
 *.tsbuildinfo
 next-env.d.ts
 .DS_Store
+services/pdf2epub/lib/epubcheck/
+services/pdf2epub/lib/epubcheck.jar

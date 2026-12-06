@@ -1,0 +1,12 @@
+[Unit]
+Description=Ex Libris Mila pdf2epub Artifact Retention & Orphan Sweeper
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/opt/ex-libris-mila/services/pdf2epub
+EnvironmentFile=-/opt/ex-libris-mila/services/pdf2epub/.env
+ExecStart=/opt/ex-libris-mila/services/pdf2epub/.venv/bin/python -m app.cleanup
+MemoryMax=256M
+Nice=15
+OOMScoreAdjust=500

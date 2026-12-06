@@ -1,0 +1,20 @@
+[Unit]
+Description=Ex Libris Mila pdf2epub Serial Conversion Worker
+After=network.target pdf2epub-api.service
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/ex-libris-mila/services/pdf2epub
+EnvironmentFile=-/opt/ex-libris-mila/services/pdf2epub/.env
+ExecStart=/opt/ex-libris-mila/services/pdf2epub/.venv/bin/python -m app.worker
+MemoryHigh=1400M
+MemoryMax=1800M
+CPUQuota=140%
+Nice=10
+OOMScoreAdjust=500
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

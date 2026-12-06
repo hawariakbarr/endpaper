@@ -1,0 +1,18 @@
+[Unit]
+Description=Ex Libris Mila pdf2epub HTTP API
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/ex-libris-mila/services/pdf2epub
+EnvironmentFile=-/opt/ex-libris-mila/services/pdf2epub/.env
+ExecStart=/opt/ex-libris-mila/services/pdf2epub/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8080 --workers 1 --limit-concurrency 20
+MemoryMax=300M
+CPUQuota=40%
+OOMScoreAdjust=300
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

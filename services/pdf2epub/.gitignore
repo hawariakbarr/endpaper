@@ -1,0 +1,8 @@
+.venv/
+data/
+lib/epubcheck/
+lib/epubcheck.jar
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
