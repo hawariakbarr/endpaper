@@ -32,6 +32,7 @@ interface DownloadTrayProps {
   onRetryJob: (job: EbookAttachJobSnapshot) => void;
   onOpenBook: (bookId: string, jobId: string) => void;
   onDismissJob: (jobId: string) => void;
+  onClearFinished?: () => void;
 }
 
 /**
@@ -46,13 +47,15 @@ export function DownloadTray({
   onCancelJob,
   onRetryJob,
   onOpenBook,
-  onDismissJob
+  onDismissJob,
+  onClearFinished
 }: DownloadTrayProps) {
   const [collapsed, setCollapsed] = useState(false);
 
   if (jobs.length === 0) return null;
 
   const activeJobs = jobs.filter((job) => !isTerminalAttachStatus(job.status));
+  const finishedCount = jobs.length - activeJobs.length;
   const completedCount = jobs.filter((j) => j.status === "completed").length;
   const failedCount = jobs.filter((j) => j.status === "failed").length;
   const topActive = activeJobs[0];
@@ -131,16 +134,29 @@ export function DownloadTray({
               : `${jobs.length} recent`}
           </span>
         </div>
-        <button
-          type="button"
-          data-testid="download-tray-toggle"
-          aria-expanded={true}
-          aria-label="Collapse download tray"
-          onClick={() => setCollapsed(true)}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)]"
-        >
-          <CaretDown size={13} weight="bold" />
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {finishedCount > 0 && onClearFinished && (
+            <button
+              type="button"
+              data-testid="download-tray-clear"
+              aria-label="Clear finished downloads"
+              onClick={onClearFinished}
+              className="lbl rounded-full px-2 py-1 text-[10px] text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+            >
+              Clear
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid="download-tray-toggle"
+            aria-expanded={true}
+            aria-label="Collapse download tray"
+            onClick={() => setCollapsed(true)}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+          >
+            <CaretDown size={13} weight="bold" />
+          </button>
+        </div>
       </div>
 
       {/* Scrollable list of tracked Book downloads */}

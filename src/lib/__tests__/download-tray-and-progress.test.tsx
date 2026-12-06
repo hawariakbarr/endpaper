@@ -101,4 +101,45 @@ describe("DownloadProgressBar and DownloadTray controls", () => {
       'data-testid="download-tray-dismiss-book-cancelled"'
     );
   });
+
+  it("renders Clear button in DownloadTray header only when finished items exist", () => {
+    const activeJob = makeJob({
+      id: "job-active",
+      bookId: "book-active",
+      bookTitle: "Active Book",
+      status: "downloading"
+    });
+    const completedJob = makeJob({
+      id: "job-done",
+      bookId: "book-done",
+      bookTitle: "Done Book",
+      status: "completed"
+    });
+
+    const activeOnlyHtml = renderToStaticMarkup(
+      <DownloadTray
+        jobs={[activeJob]}
+        clockNow={1_700_000_000_000}
+        onCancelJob={vi.fn()}
+        onRetryJob={vi.fn()}
+        onOpenBook={vi.fn()}
+        onDismissJob={vi.fn()}
+        onClearFinished={vi.fn()}
+      />
+    );
+    expect(activeOnlyHtml).not.toContain('data-testid="download-tray-clear"');
+
+    const withFinishedHtml = renderToStaticMarkup(
+      <DownloadTray
+        jobs={[activeJob, completedJob]}
+        clockNow={1_700_000_000_000}
+        onCancelJob={vi.fn()}
+        onRetryJob={vi.fn()}
+        onOpenBook={vi.fn()}
+        onDismissJob={vi.fn()}
+        onClearFinished={vi.fn()}
+      />
+    );
+    expect(withFinishedHtml).toContain('data-testid="download-tray-clear"');
+  });
 });

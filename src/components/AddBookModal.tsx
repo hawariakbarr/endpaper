@@ -68,6 +68,7 @@ interface AddBookModalProps {
     bookTitle: string
   ) => void;
   onForegroundAttachStarted?: (jobId: string) => void;
+  onForegroundAttachFinished?: (jobId: string) => void;
   onConversionQueued?: () => void;
   onKindleImported: () => Promise<void>;
 }
@@ -87,6 +88,7 @@ export function AddBookModal({
   onBookUpdated,
   onContinueAttachInBackground,
   onForegroundAttachStarted,
+  onForegroundAttachFinished,
   onConversionQueued,
   onKindleImported
 }: AddBookModalProps) {
@@ -220,6 +222,8 @@ export function AddBookModal({
   const closeCleanlyRef = useRef<() => void>(() => {});
   const onBookUpdatedRef = useRef(onBookUpdated);
   onBookUpdatedRef.current = onBookUpdated;
+  const onForegroundAttachFinishedRef = useRef(onForegroundAttachFinished);
+  onForegroundAttachFinishedRef.current = onForegroundAttachFinished;
 
   const availableLanguages = useMemo(() => {
     const seen = new Set<string>();
@@ -270,16 +274,19 @@ export function AddBookModal({
           prev && prev.job.id === latest.id ? { ...prev, job: latest } : prev
         ),
       onCompleted: (latest) => {
+        onForegroundAttachFinishedRef.current?.(latest.id);
         if (latest.book) onBookUpdatedRef.current?.(latest.book);
         closeCleanlyRef.current();
       },
       onCancelled: (latest) => {
+        onForegroundAttachFinishedRef.current?.(latest.id);
         setCancellingAttach(false);
         setActiveAttachJob((prev) =>
           prev && prev.job.id === latest.id ? { ...prev, job: latest } : prev
         );
       },
       onFailed: (message) => {
+        onForegroundAttachFinishedRef.current?.(initialJob.id);
         setActiveAttachJob(null);
         setDraft(null);
         setError(message);

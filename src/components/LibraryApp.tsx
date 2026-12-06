@@ -56,6 +56,41 @@ interface LibraryAppProps {
   currentUser?: AuthenticatedUser | null;
 }
 
+const DISMISSED_JOBS_STORAGE_PREFIX = "endpaper:dismissed-download-jobs:";
+const MAX_STORED_DISMISSED_JOBS = 100;
+
+function dismissedJobsStorageKey(userId?: string): string {
+  return `${DISMISSED_JOBS_STORAGE_PREFIX}${userId || "default"}`;
+}
+
+function loadDismissedJobIds(userId?: string): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = window.localStorage.getItem(dismissedJobsStorageKey(userId));
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(
+      parsed.filter((v): v is string => typeof v === "string" && v.length > 0)
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function saveDismissedJobIds(ids: Set<string>, userId?: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const trimmed = Array.from(ids).slice(-MAX_STORED_DISMISSED_JOBS);
+    window.localStorage.setItem(
+      dismissedJobsStorageKey(userId),
+      JSON.stringify(trimmed)
+    );
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
+}
+
 export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
   const [activeUser, setActiveUser] = useState<AuthenticatedUser | null>(
     currentUser ?? null
@@ -301,6 +336,9 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
 
   // Rehydrate active and unexpired terminal Ebook Downloads on initial mount
   useEffect(() => {
+    for (const id of loadDismissedJobIds(activeUser?.id)) {
+      dismissedJobIdsRef.current.add(id);
+    }
     let cancelled = false;
     const rehydrate = async () => {
       try {
@@ -319,7 +357,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
     return () => {
       cancelled = true;
     };
-  }, [applyPolledJobs]);
+  }, [activeUser?.id, applyPolledJobs]);
 
   // Adaptive batch polling (500ms downloading/saving, 1500ms queued/countdown)
   useEffect(() => {
@@ -338,14 +376,65 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
     return () => stop();
   }, [hasActiveDownloadJobs, applyPolledJobs]);
 
+  const persistDismissedJobs = useCallback(
+    (jobIds: string[], options?: { clearAllOnServer?: boolean }) => {
+      const uniqueIds = Array.from(new Set(jobIds.filter(Boolean)));
+      if (uniqueIds.length === 0 && !options?.clearAllOnServer) return;
+
+      for (const id of uniqueIds) {
+        dismissedJobIdsRef.current.add(id);
+      }
+      saveDismissedJobIds(dismissedJobIdsRef.current, activeUser?.id);
+
+      if (uniqueIds.length > 0) {
+        const dropSet = new Set(uniqueIds);
+        setDownloadJobs((prev) => prev.filter((j) => !dropSet.has(j.id)));
+      }
+
+      if (options?.clearAllOnServer) {
+        void fetch("/api/books/downloads", {
+          method: "DELETE",
+          keepalive: true,
+          cache: "no-store"
+        }).catch(() => {});
+      } else if (uniqueIds.length === 1) {
+        void fetch(
+          `/api/books/downloads?jobId=${encodeURIComponent(uniqueIds[0])}`,
+          {
+            method: "DELETE",
+            keepalive: true,
+            cache: "no-store"
+          }
+        ).catch(() => {});
+      } else if (uniqueIds.length > 1) {
+        void fetch("/api/books/downloads", {
+          method: "DELETE",
+          keepalive: true,
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jobIds: uniqueIds })
+        }).catch(() => {});
+      }
+    },
+    [activeUser?.id]
+  );
+
   const handleForegroundAttachStarted = useCallback((jobId: string) => {
     dismissedJobIdsRef.current.add(jobId);
     setDownloadJobs((prev) => prev.filter((j) => j.id !== jobId));
   }, []);
 
+  const handleForegroundAttachFinished = useCallback(
+    (jobId: string) => {
+      persistDismissedJobs([jobId]);
+    },
+    [persistDismissedJobs]
+  );
+
   const handleContinueAttachInBackground = useCallback(
     (job: EbookAttachJobSnapshot, bookTitle: string) => {
       dismissedJobIdsRef.current.delete(job.id);
+      saveDismissedJobIds(dismissedJobIdsRef.current, activeUser?.id);
       localAddedAtRef.current.set(job.id, Date.now());
       setAttachClockNow(Date.now());
       const normalized: EbookAttachJobSnapshot = {
@@ -358,7 +447,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
         return next;
       });
     },
-    []
+    [activeUser?.id]
   );
 
   const handleCancelDownloadJob = useCallback(
@@ -417,6 +506,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
           const retriedJob = data.job;
           dismissedJobIdsRef.current.add(job.id);
           dismissedJobIdsRef.current.delete(retriedJob.id);
+          saveDismissedJobIds(dismissedJobIdsRef.current, activeUser?.id);
           localAddedAtRef.current.set(retriedJob.id, Date.now());
           setAttachClockNow(Date.now());
           setDownloadJobs((prev) => {
@@ -442,22 +532,44 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
         });
       }
     },
-    []
+    [activeUser?.id]
   );
 
-  const handleDismissDownloadJob = useCallback((jobId: string) => {
-    dismissedJobIdsRef.current.add(jobId);
-    setDownloadJobs((prev) => prev.filter((j) => j.id !== jobId));
-  }, []);
+  const handleDismissDownloadJob = useCallback(
+    (jobId: string) => {
+      persistDismissedJobs([jobId]);
+    },
+    [persistDismissedJobs]
+  );
+
+  const handleClearFinishedDownloadJobs = useCallback(() => {
+    const finishedIds = downloadJobsRef.current
+      .filter((j) => isTerminalAttachStatus(j.status))
+      .map((j) => j.id);
+    persistDismissedJobs(finishedIds, { clearAllOnServer: true });
+  }, [persistDismissedJobs]);
 
   const handleOpenDownloadedBook = useCallback(
     (bookId: string, jobId: string) => {
-      dismissedJobIdsRef.current.add(jobId);
-      setDownloadJobs((prev) => prev.filter((j) => j.id !== jobId));
+      persistDismissedJobs([jobId]);
       setOpenBookState({ bookId, initialView: "read" });
     },
-    []
+    [persistDismissedJobs]
   );
+
+  // Auto-dismiss finished download notices when that book is opened from anywhere
+  useEffect(() => {
+    const openedBookId = openBookState?.bookId;
+    if (!openedBookId) return;
+    const finishedIds = downloadJobsRef.current
+      .filter(
+        (j) => j.bookId === openedBookId && isTerminalAttachStatus(j.status)
+      )
+      .map((j) => j.id);
+    if (finishedIds.length > 0) {
+      persistDismissedJobs(finishedIds);
+    }
+  }, [openBookState?.bookId, persistDismissedJobs]);
 
   // Sync theme attribute onto <html>
   useEffect(() => {
@@ -1287,6 +1399,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
         }}
         onContinueAttachInBackground={handleContinueAttachInBackground}
         onForegroundAttachStarted={handleForegroundAttachStarted}
+        onForegroundAttachFinished={handleForegroundAttachFinished}
         onConversionQueued={() => void refreshConversionJobs()}
         onKindleImported={refreshSnapshot}
       />
@@ -1301,6 +1414,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
         onRetryJob={(job) => void handleRetryDownloadJob(job)}
         onOpenBook={handleOpenDownloadedBook}
         onDismissJob={handleDismissDownloadJob}
+        onClearFinished={handleClearFinishedDownloadJobs}
       />
 
       <QuickJumpModal

@@ -50,6 +50,7 @@ interface StoredAttachJobRecord {
   snapshot: EbookAttachJobSnapshot;
   abortController: AbortController;
   retryParams: StartRemoteAttachJobParams;
+  dismissed?: boolean;
 }
 
 interface JobRegistry {
@@ -549,13 +550,56 @@ export function listRemoteAttachJobsForUser(
   pruneExpiredJobs(registry);
   const matching: EbookAttachJobSnapshot[] = [];
   for (const record of registry.jobs.values()) {
-    if (record.snapshot.userId === userId) {
+    if (record.snapshot.userId === userId && !record.dismissed) {
       matching.push({ ...record.snapshot });
     }
   }
   matching.reverse();
   matching.sort((a, b) => b.createdAt - a.createdAt);
   return matching;
+}
+
+/**
+ * Marks terminal Ebook Download jobs belonging to `userId` as dismissed so they
+ * no longer reappear in `listRemoteAttachJobsForUser` across page reloads or tabs.
+ * Active (non-terminal) jobs are never dismissed.
+ */
+export function dismissRemoteAttachJobsForUser(
+  userId: string,
+  jobIds?: string[]
+): string[] {
+  const registry = getRegistry();
+  pruneExpiredJobs(registry);
+  const dismissedIds: string[] = [];
+
+  if (jobIds !== undefined) {
+    const requested = new Set(jobIds);
+    for (const id of requested) {
+      const record = registry.jobs.get(id);
+      if (
+        record &&
+        record.snapshot.userId === userId &&
+        isTerminalStatus(record.snapshot.status) &&
+        !record.dismissed
+      ) {
+        record.dismissed = true;
+        dismissedIds.push(id);
+      }
+    }
+    return dismissedIds;
+  }
+
+  for (const [id, record] of registry.jobs.entries()) {
+    if (
+      record.snapshot.userId === userId &&
+      isTerminalStatus(record.snapshot.status) &&
+      !record.dismissed
+    ) {
+      record.dismissed = true;
+      dismissedIds.push(id);
+    }
+  }
+  return dismissedIds;
 }
 
 /**
@@ -617,6 +661,7 @@ export function retryRemoteAttachJob(
     );
   }
 
+  record.dismissed = true;
   const base = record.retryParams;
   return startRemoteAttachJob({
     ...base,

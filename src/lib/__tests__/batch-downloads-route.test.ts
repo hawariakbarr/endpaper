@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextResponse } from "next/server";
 import {
   cancelRemoteAttachJob,
+  dismissRemoteAttachJobsForUser,
   listRemoteAttachJobsForUser,
   resetAttachJobsForTests,
+  retryRemoteAttachJob,
   startRemoteAttachJob
 } from "@/lib/ebook-attach-jobs";
 import type { Book } from "@/types/library";
@@ -23,7 +25,10 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 import { requireSessionUser } from "@/lib/auth";
-import { GET as downloadsRouteGET } from "@/app/api/books/downloads/route";
+import {
+  DELETE as downloadsRouteDELETE,
+  GET as downloadsRouteGET
+} from "@/app/api/books/downloads/route";
 
 function makeBook(id: string, title = `Book ${id}`): Book {
   return {
@@ -307,5 +312,202 @@ describe("Batch downloads registry listing & GET /api/books/downloads", () => {
     expect(afterExpiry.map((j) => j.id)).toEqual([activeJob.id]);
 
     releaseActive();
+  });
+
+  it("DELETE /api/books/downloads dismisses terminal jobs for the owning user only and keeps active downloads", async () => {
+    let releaseActive!: () => void;
+    const holdActive = new Promise<void>((r) => {
+      releaseActive = r;
+    });
+
+    const completedJob = startRemoteAttachJob({
+      bookId: "book-done",
+      userId: "user-a",
+      bookTitle: "Done Book",
+      bookFormat: "physical",
+      source: "remote_url",
+      sourceRef: "https://standardebooks.org/ebooks/done.epub",
+      format: "epub",
+      deps: {
+        fetchRemoteUrl: async () => Buffer.from("PK\x03\x04done"),
+        saveFile: async (_id, _fmt, buf) => ({ sizeBytes: buf.length }),
+        updateBook: async (id, patch) => ({
+          ...makeBook(id, "Done Book"),
+          ...patch
+        })
+      }
+    });
+
+    const otherUserDoneJob = startRemoteAttachJob({
+      bookId: "book-b-done",
+      userId: "user-b",
+      bookTitle: "User B Book",
+      bookFormat: "physical",
+      source: "remote_url",
+      sourceRef: "https://standardebooks.org/ebooks/b-done.epub",
+      format: "epub",
+      deps: {
+        fetchRemoteUrl: async () => Buffer.from("PK\x03\x04bdone"),
+        saveFile: async (_id, _fmt, buf) => ({ sizeBytes: buf.length }),
+        updateBook: async (id, patch) => ({
+          ...makeBook(id, "User B Book"),
+          ...patch
+        })
+      }
+    });
+
+    const activeJob = startRemoteAttachJob({
+      bookId: "book-active-dismiss",
+      userId: "user-a",
+      bookTitle: "Still Downloading",
+      bookFormat: "physical",
+      source: "remote_url",
+      sourceRef: "https://standardebooks.org/ebooks/still.epub",
+      format: "epub",
+      deps: {
+        fetchRemoteUrl: async () => {
+          await holdActive;
+          return Buffer.from("PK\x03\x04active");
+        },
+        saveFile: async (_id, _fmt, buf) => ({ sizeBytes: buf.length }),
+        updateBook: async (id, patch) => ({
+          ...makeBook(id, "Still Downloading"),
+          ...patch
+        })
+      }
+    });
+
+    await vi.waitFor(() => {
+      expect(
+        listRemoteAttachJobsForUser("user-a").find(
+          (j) => j.id === completedJob.id
+        )?.status
+      ).toBe("completed");
+      expect(
+        listRemoteAttachJobsForUser("user-b").find(
+          (j) => j.id === otherUserDoneJob.id
+        )?.status
+      ).toBe("completed");
+    });
+
+    // Attempting to dismiss another user's job or an active job is a no-op
+    const crossUserRes = await downloadsRouteDELETE(
+      new Request(
+        `http://localhost/api/books/downloads?jobId=${encodeURIComponent(otherUserDoneJob.id)}`,
+        { method: "DELETE" }
+      )
+    );
+    expect(crossUserRes.status).toBe(200);
+    expect((await crossUserRes.json()).dismissedIds).toEqual([]);
+    expect(listRemoteAttachJobsForUser("user-b").map((j) => j.id)).toContain(
+      otherUserDoneJob.id
+    );
+
+    const activeRes = await downloadsRouteDELETE(
+      new Request(
+        `http://localhost/api/books/downloads?jobId=${encodeURIComponent(activeJob.id)}`,
+        { method: "DELETE" }
+      )
+    );
+    expect((await activeRes.json()).dismissedIds).toEqual([]);
+
+    // Dismissing user-a's completed job removes it from GET /api/books/downloads
+    const dismissRes = await downloadsRouteDELETE(
+      new Request(
+        `http://localhost/api/books/downloads?jobId=${encodeURIComponent(completedJob.id)}`,
+        { method: "DELETE" }
+      )
+    );
+    expect(dismissRes.status).toBe(200);
+    expect((await dismissRes.json()).dismissedIds).toEqual([completedJob.id]);
+
+    const afterDismissRes = await downloadsRouteGET(
+      new Request("http://localhost/api/books/downloads")
+    );
+    const afterDismissData = (await afterDismissRes.json()) as {
+      jobs: Array<{ id: string }>;
+    };
+    expect(afterDismissData.jobs.map((j) => j.id)).toEqual([activeJob.id]);
+
+    // Clear all terminal jobs via DELETE with no jobId preserves activeJob
+    const failedJob = startRemoteAttachJob({
+      bookId: "book-fail-clear",
+      userId: "user-a",
+      bookTitle: "Failed Clear Book",
+      bookFormat: "physical",
+      source: "remote_url",
+      sourceRef: "https://standardebooks.org/ebooks/fail.epub",
+      format: "epub",
+      deps: {
+        fetchRemoteUrl: async () => {
+          throw new Error("Network failure");
+        }
+      }
+    });
+    await vi.waitFor(() => {
+      expect(
+        listRemoteAttachJobsForUser("user-a").find((j) => j.id === failedJob.id)
+          ?.status
+      ).toBe("failed");
+    });
+
+    const clearAllRes = await downloadsRouteDELETE(
+      new Request("http://localhost/api/books/downloads", { method: "DELETE" })
+    );
+    expect(clearAllRes.status).toBe(200);
+    expect((await clearAllRes.json()).dismissedIds).toEqual([failedJob.id]);
+    expect(listRemoteAttachJobsForUser("user-a").map((j) => j.id)).toEqual([
+      activeJob.id
+    ]);
+
+    releaseActive();
+  });
+
+  it("retryRemoteAttachJob automatically dismisses the superseded failed job", async () => {
+    let shouldFail = true;
+    const firstJob = startRemoteAttachJob({
+      bookId: "book-retry-dismiss",
+      userId: "user-a",
+      bookTitle: "Retry Book",
+      bookFormat: "physical",
+      source: "remote_url",
+      sourceRef: "https://standardebooks.org/ebooks/retry.epub",
+      format: "epub",
+      deps: {
+        fetchRemoteUrl: async () => {
+          if (shouldFail) throw new Error("Temporary error");
+          return Buffer.from("PK\x03\x04retried");
+        },
+        saveFile: async (_id, _fmt, buf) => ({ sizeBytes: buf.length }),
+        updateBook: async (id, patch) => ({
+          ...makeBook(id, "Retry Book"),
+          ...patch
+        })
+      }
+    });
+
+    await vi.waitFor(() => {
+      expect(
+        listRemoteAttachJobsForUser("user-a").find((j) => j.id === firstJob.id)
+          ?.status
+      ).toBe("failed");
+    });
+
+    shouldFail = false;
+    const retried = retryRemoteAttachJob(
+      firstJob.id,
+      "book-retry-dismiss",
+      "user-a"
+    );
+    expect(retried).not.toBeNull();
+
+    await vi.waitFor(() => {
+      const jobs = listRemoteAttachJobsForUser("user-a");
+      expect(jobs.map((j) => j.id)).toEqual([retried!.id]);
+      expect(jobs[0].status).toBe("completed");
+    });
+
+    // Idempotent second dismiss returns empty array
+    expect(dismissRemoteAttachJobsForUser("user-a", [firstJob.id])).toEqual([]);
   });
 });
