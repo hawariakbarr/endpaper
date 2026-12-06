@@ -93,6 +93,10 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
   const dismissedJobIdsRef = useRef<Set<string>>(new Set());
   const appliedCompletedJobIdsRef = useRef<Set<string>>(new Set());
   const localAddedAtRef = useRef<Map<string, number>>(new Map());
+  const knownBookIdsRef = useRef<Set<string>>(
+    new Set(initialSnapshot.books.map((b) => b.id))
+  );
+  knownBookIdsRef.current = new Set(snapshot.books.map((b) => b.id));
 
   const hasActiveDownloadJobs = useMemo(
     () => downloadJobs.some((job) => !isTerminalAttachStatus(job.status)),
@@ -102,7 +106,9 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
   const applyPolledJobs = useCallback((incoming: EbookAttachJobSnapshot[]) => {
     const now = Date.now();
     const filtered = incoming.filter(
-      (job) => !dismissedJobIdsRef.current.has(job.id)
+      (job) =>
+        knownBookIdsRef.current.has(job.bookId) &&
+        !dismissedJobIdsRef.current.has(job.id)
     );
 
     // Immediately merge newly completed books into snapshot.books once per job
@@ -1130,6 +1136,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
         onCreateCollection={handleCreateCollection}
         onClose={() => setShowAddModal(false)}
         onBookCreated={(book) => {
+          knownBookIdsRef.current.add(book.id);
           setSnapshot((prev) => ({
             ...prev,
             books: [...prev.books, book]
@@ -1207,6 +1214,8 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
           }));
         }}
         onBookDeleted={(bookId) => {
+          knownBookIdsRef.current.delete(bookId);
+          setDownloadJobs((prev) => prev.filter((j) => j.bookId !== bookId));
           setSnapshot((prev) => ({
             ...prev,
             books: prev.books.filter((b) => b.id !== bookId),

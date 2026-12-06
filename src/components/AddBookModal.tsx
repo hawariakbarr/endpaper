@@ -807,19 +807,19 @@ export function AddBookModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-book-heading"
-      className="fixed inset-0 z-[75] flex items-center justify-center bg-black/25 p-3 backdrop-blur-xs sm:p-6"
+      className="fixed inset-0 z-[75] flex items-center justify-center bg-black/25 p-3 backdrop-blur-xs sm:p-6 [@media(max-height:500px)]:p-2"
       onClick={(e) => {
         if (e.target === e.currentTarget) resetAndClose();
       }}
     >
-      <div className="stationery-card flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden">
+      <div className="stationery-card flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden [@media(max-height:500px)]:max-h-[95dvh]">
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3.5 sm:px-6 sm:py-4">
+        <div className="flex items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3.5 sm:px-6 sm:py-4 [@media(max-height:500px)]:py-2">
           <div className="min-w-0">
             <span className="lbl text-[var(--cobalt)]">Catalog Intake</span>
             <h2
               id="add-book-heading"
-              className="serif mt-1 text-xl font-normal tracking-[-0.02em] sm:text-2xl"
+              className="serif mt-1 text-xl font-normal tracking-[-0.02em] sm:text-2xl [@media(max-height:500px)]:mt-0.5 [@media(max-height:500px)]:text-lg"
             >
               Add a book to Mila&apos;s shelf
             </h2>
@@ -836,7 +836,7 @@ export function AddBookModal({
         </div>
 
         {/* Mode selector tabs */}
-        {!draft && (
+        {!draft && !activeAttachJob && !localUpload && (
           <div className="tabs-scroll flex overflow-x-auto border-b border-[var(--hairline)] px-3 pt-2.5 sm:px-6 sm:pt-3">
             {(
               [
@@ -899,7 +899,7 @@ export function AddBookModal({
         )}
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 [@media(max-height:500px)]:p-3">
           {error && (
             <div
               role="alert"
@@ -931,24 +931,24 @@ export function AddBookModal({
             });
 
             return (
-              <div className="space-y-5 py-6 text-center">
+              <div className="space-y-5 py-6 text-center [@media(max-height:500px)]:space-y-2.5 [@media(max-height:500px)]:py-1">
                 <span className="lbl text-[var(--cobalt)]">
                   {isCancelled
                     ? "BOOK SAVED · DOWNLOAD CANCELLED"
                     : "BOOK SAVED · ATTACHING EBOOK"}
                 </span>
-                <div className="space-y-1">
-                  <h3 className="serif text-2xl font-normal text-[var(--ink)]">
+                <div className="space-y-1 [@media(max-height:500px)]:space-y-0.5">
+                  <h3 className="serif text-2xl font-normal text-[var(--ink)] [@media(max-height:500px)]:text-lg">
                     {activeAttachJob.book.title}
                   </h3>
                   {activeAttachJob.sourceLabel && (
-                    <p className="text-xs text-[var(--muted)]">
+                    <p className="text-xs text-[var(--muted)] [@media(max-height:500px)]:hidden">
                       {activeAttachJob.sourceLabel}
                     </p>
                   )}
                 </div>
 
-                <div className="mx-auto max-w-md space-y-2.5 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-4 text-left">
+                <div className="mx-auto max-w-md space-y-2.5 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-4 text-left [@media(max-height:500px)]:space-y-1.5 [@media(max-height:500px)]:p-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span
                       data-testid="attach-job-stage"
@@ -1000,19 +1000,19 @@ export function AddBookModal({
                   </p>
                 </div>
 
-                <div className="mx-auto max-w-xs border-t border-[var(--hairline)] pt-4">
+                <div className="mx-auto max-w-xs border-t border-[var(--hairline)] pt-4 [@media(max-height:500px)]:hidden">
                   <p className="text-xs text-[var(--muted)]">
                     {isCancelled
                       ? "Book saved to shelf without an ebook file. You can attach one later from the Read tab."
                       : "The book is already on your shelf. You can wait here or keep browsing while the server finishes attaching the file."}
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2 [@media(max-height:500px)]:pt-0.5">
                   {isCancelled ? (
                     <button
                       type="button"
                       onClick={closeCleanly}
-                      className="lbl box-btn box-btn-solid h-10 px-5"
+                      className="lbl box-btn box-btn-solid h-10 px-5 [@media(max-height:500px)]:h-9"
                     >
                       Close
                     </button>
@@ -1022,7 +1022,7 @@ export function AddBookModal({
                         type="button"
                         onClick={handleCancelAttachJob}
                         disabled={cancellingAttach}
-                        className="lbl box-btn h-10 px-5 border-[var(--danger)]/40 text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-50"
+                        className="lbl box-btn h-10 px-5 border-[var(--danger)]/40 text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-50 [@media(max-height:500px)]:h-9"
                       >
                         {cancellingAttach ? "Cancelling..." : "Cancel"}
                       </button>
@@ -1030,7 +1030,7 @@ export function AddBookModal({
                         type="button"
                         onClick={resetAndClose}
                         disabled={cancellingAttach}
-                        className="lbl box-btn box-btn-solid h-10 px-5 disabled:opacity-50"
+                        className="lbl box-btn box-btn-solid h-10 px-5 disabled:opacity-50 [@media(max-height:500px)]:h-9"
                       >
                         Finish in background
                       </button>
