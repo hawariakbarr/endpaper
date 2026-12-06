@@ -482,6 +482,26 @@ export function getRemoteAttachJob(
 }
 
 /**
+ * Lists all active and unexpired terminal Ebook Download jobs belonging to `userId`,
+ * pruning expired terminal jobs first and sorting newest first by `createdAt`.
+ */
+export function listRemoteAttachJobsForUser(
+  userId: string
+): EbookAttachJobSnapshot[] {
+  const registry = getRegistry();
+  pruneExpiredJobs(registry);
+  const matching: EbookAttachJobSnapshot[] = [];
+  for (const record of registry.jobs.values()) {
+    if (record.snapshot.userId === userId) {
+      matching.push({ ...record.snapshot });
+    }
+  }
+  matching.reverse();
+  matching.sort((a, b) => b.createdAt - a.createdAt);
+  return matching;
+}
+
+/**
  * Cancels an active Ebook Download job belonging to `bookId` and `userId`,
  * aborting its underlying AbortController and transitioning it cleanly to "cancelled".
  */

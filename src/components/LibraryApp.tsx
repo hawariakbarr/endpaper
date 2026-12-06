@@ -38,13 +38,14 @@ import { BrandMarkIcon } from "@/components/BrandMarkIcon";
 import { IndexCatalogView } from "@/components/IndexCatalogView";
 import { BookDetailSheet } from "@/components/BookDetailSheet";
 import { AddBookModal } from "@/components/AddBookModal";
+import { DownloadTray } from "@/components/DownloadTray";
 import { QuickJumpModal } from "@/components/QuickJumpModal";
 import { BirthdayLetterModal } from "@/components/BirthdayLetterModal";
 import { ReadingWrapUpModal } from "@/components/ReadingWrapUpModal";
 import { AccountModal } from "@/components/AccountModal";
 import {
-  formatAttachJobStatus,
-  startAttachJobPoll
+  isTerminalAttachStatus,
+  startBatchDownloadsPoll
 } from "@/lib/ebook-attach-poll";
 import { deleteCachedEbook } from "@/lib/ebook-cache";
 
@@ -77,88 +78,247 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
   const [showBirthdayLetter, setShowBirthdayLetter] = useState(
     isOwner && !initialSnapshot.settings.birthdayLetterSeen
   );
-  const [backgroundAttachJobs, setBackgroundAttachJobs] = useState<
-    Array<{ job: EbookAttachJobSnapshot; bookTitle: string }>
-  >([]);
+  const [downloadJobs, setDownloadJobs] = useState<EbookAttachJobSnapshot[]>(
+    []
+  );
+  const downloadJobsRef = useRef<EbookAttachJobSnapshot[]>([]);
+  downloadJobsRef.current = downloadJobs;
   const [attachClockNow, setAttachClockNow] = useState(() => Date.now());
-  const [attachNotice, setAttachNotice] = useState<{
-    kind: "success" | "error";
-    bookId: string;
-    text: string;
-  } | null>(null);
-  const pollCancelsRef = useRef<Map<string, () => void>>(new Map());
+  const [cancellingJobIds, setCancellingJobIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [retryingJobIds, setRetryingJobIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const dismissedJobIdsRef = useRef<Set<string>>(new Set());
+  const appliedCompletedJobIdsRef = useRef<Set<string>>(new Set());
+  const localAddedAtRef = useRef<Map<string, number>>(new Map());
 
-  // Tick live countdown banner while any background attach job is running
+  const hasActiveDownloadJobs = useMemo(
+    () => downloadJobs.some((job) => !isTerminalAttachStatus(job.status)),
+    [downloadJobs]
+  );
+
+  const applyPolledJobs = useCallback((incoming: EbookAttachJobSnapshot[]) => {
+    const now = Date.now();
+    const filtered = incoming.filter(
+      (job) => !dismissedJobIdsRef.current.has(job.id)
+    );
+
+    // Immediately merge newly completed books into snapshot.books once per job
+    const newlyCompletedBooks = new Map<string, Book>();
+    for (const job of filtered) {
+      if (
+        job.status === "completed" &&
+        job.book &&
+        !appliedCompletedJobIdsRef.current.has(job.id)
+      ) {
+        appliedCompletedJobIdsRef.current.add(job.id);
+        newlyCompletedBooks.set(job.book.id, job.book);
+      }
+    }
+    if (newlyCompletedBooks.size > 0) {
+      setSnapshot((prev) => {
+        const nextBooks = prev.books.map((existing) => {
+          const updated = newlyCompletedBooks.get(existing.id);
+          if (!updated) return existing;
+          if (!existing.ebookFormat || updated.updatedAt >= existing.updatedAt) {
+            return updated;
+          }
+          return existing;
+        });
+        for (const [bookId, updated] of newlyCompletedBooks.entries()) {
+          if (!prev.books.some((b) => b.id === bookId)) {
+            nextBooks.push(updated);
+          }
+        }
+        return { ...prev, books: nextBooks };
+      });
+    }
+
+    setDownloadJobs((prev) => {
+      const seen = new Set(filtered.map((j) => j.id));
+      const merged = [...filtered];
+      // Preserve recently backgrounded non-terminal jobs if a poll was already in flight
+      for (const existing of prev) {
+        if (seen.has(existing.id) || dismissedJobIdsRef.current.has(existing.id)) {
+          continue;
+        }
+        const addedAt = localAddedAtRef.current.get(existing.id) ?? 0;
+        if (!isTerminalAttachStatus(existing.status) && now - addedAt < 3000) {
+          merged.push(existing);
+        }
+      }
+      merged.sort((a, b) => b.createdAt - a.createdAt);
+      return merged;
+    });
+  }, []);
+
+  // Tick live countdown display while any background download job is active
   useEffect(() => {
-    if (backgroundAttachJobs.length === 0) return;
+    if (!hasActiveDownloadJobs) return;
     const tickTimer = window.setInterval(() => {
       setAttachClockNow(Date.now());
     }, 1000);
     return () => window.clearInterval(tickTimer);
-  }, [backgroundAttachJobs.length]);
+  }, [hasActiveDownloadJobs]);
 
-  // Clean up all background job pollers on unmount
+  // Rehydrate active and unexpired terminal Ebook Downloads on initial mount
   useEffect(() => {
-    const cancels = pollCancelsRef.current;
-    return () => {
-      for (const cancel of cancels.values()) cancel();
-      cancels.clear();
+    let cancelled = false;
+    const rehydrate = async () => {
+      try {
+        const res = await fetch("/api/books/downloads", { cache: "no-store" });
+        if (cancelled || !res.ok) return;
+        const data = (await res.json().catch(() => ({}))) as {
+          jobs?: EbookAttachJobSnapshot[];
+        };
+        if (cancelled || !Array.isArray(data.jobs)) return;
+        applyPolledJobs(data.jobs);
+      } catch {
+        // Ignore transient initial rehydration error
+      }
     };
+    void rehydrate();
+    return () => {
+      cancelled = true;
+    };
+  }, [applyPolledJobs]);
+
+  // Adaptive batch polling (500ms downloading/saving, 1500ms queued/countdown)
+  useEffect(() => {
+    if (!hasActiveDownloadJobs) return;
+    const stop = startBatchDownloadsPoll(
+      {
+        onJobs: (jobs) => {
+          applyPolledJobs(jobs);
+        }
+      },
+      {
+        immediate: false,
+        initialJobs: downloadJobsRef.current
+      }
+    );
+    return () => stop();
+  }, [hasActiveDownloadJobs, applyPolledJobs]);
+
+  const handleForegroundAttachStarted = useCallback((jobId: string) => {
+    dismissedJobIdsRef.current.add(jobId);
+    setDownloadJobs((prev) => prev.filter((j) => j.id !== jobId));
   }, []);
 
   const handleContinueAttachInBackground = useCallback(
     (job: EbookAttachJobSnapshot, bookTitle: string) => {
-      setAttachNotice(null);
+      dismissedJobIdsRef.current.delete(job.id);
+      localAddedAtRef.current.set(job.id, Date.now());
       setAttachClockNow(Date.now());
-      setBackgroundAttachJobs((prev) => [
-        ...prev.filter((entry) => entry.job.id !== job.id),
-        { job, bookTitle }
-      ]);
+      const normalized: EbookAttachJobSnapshot = {
+        ...job,
+        bookTitle: job.bookTitle || bookTitle
+      };
+      setDownloadJobs((prev) => {
+        const next = [normalized, ...prev.filter((j) => j.id !== job.id)];
+        next.sort((a, b) => b.createdAt - a.createdAt);
+        return next;
+      });
+    },
+    []
+  );
 
-      pollCancelsRef.current.get(job.id)?.();
-      const cancel = startAttachJobPoll(job.bookId, job.id, {
-        onUpdate: (latest) => {
-          setBackgroundAttachJobs((prev) =>
-            prev.map((entry) =>
-              entry.job.id === job.id ? { job: latest, bookTitle } : entry
+  const handleCancelDownloadJob = useCallback(
+    async (job: EbookAttachJobSnapshot) => {
+      setCancellingJobIds((prev) => {
+        const next = new Set(prev);
+        next.add(job.id);
+        return next;
+      });
+      try {
+        const res = await fetch(
+          `/api/books/${encodeURIComponent(job.bookId)}/ebook?jobId=${encodeURIComponent(job.id)}`,
+          { method: "DELETE", cache: "no-store" }
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          job?: EbookAttachJobSnapshot;
+        };
+        if (res.ok && data.job) {
+          const cancelledJob = data.job;
+          setDownloadJobs((prev) =>
+            prev.map((j) => (j.id === cancelledJob.id ? cancelledJob : j))
+          );
+        }
+      } finally {
+        setCancellingJobIds((prev) => {
+          const next = new Set(prev);
+          next.delete(job.id);
+          return next;
+        });
+      }
+    },
+    []
+  );
+
+  const handleRetryDownloadJob = useCallback(
+    async (job: EbookAttachJobSnapshot) => {
+      setRetryingJobIds((prev) => {
+        const next = new Set(prev);
+        next.add(job.id);
+        return next;
+      });
+      try {
+        const res = await fetch(
+          `/api/books/${encodeURIComponent(job.bookId)}/ebook`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ retryJobId: job.id })
+          }
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          job?: EbookAttachJobSnapshot;
+          error?: string;
+        };
+        if (res.ok && data.job) {
+          const retriedJob = data.job;
+          dismissedJobIdsRef.current.add(job.id);
+          dismissedJobIdsRef.current.delete(retriedJob.id);
+          localAddedAtRef.current.set(retriedJob.id, Date.now());
+          setAttachClockNow(Date.now());
+          setDownloadJobs((prev) => {
+            const next = [
+              retriedJob,
+              ...prev.filter((j) => j.id !== job.id && j.id !== retriedJob.id)
+            ];
+            next.sort((a, b) => b.createdAt - a.createdAt);
+            return next;
+          });
+        } else if (data.error) {
+          setDownloadJobs((prev) =>
+            prev.map((j) =>
+              j.id === job.id ? { ...j, error: data.error, message: data.error! } : j
             )
           );
-        },
-        onCompleted: (latest) => {
-          pollCancelsRef.current.delete(job.id);
-          setBackgroundAttachJobs((prev) =>
-            prev.filter((entry) => entry.job.id !== job.id)
-          );
-          if (latest.book) {
-            const updatedBook = latest.book;
-            setSnapshot((prev) => ({
-              ...prev,
-              books: prev.books.map((b) =>
-                b.id === updatedBook.id ? updatedBook : b
-              )
-            }));
-            setAttachNotice({
-              kind: "success",
-              bookId: updatedBook.id,
-              text: `Ebook ready for "${updatedBook.title}".`
-            });
-          }
-        },
-        onFailed: (message) => {
-          pollCancelsRef.current.delete(job.id);
-          setBackgroundAttachJobs((prev) =>
-            prev.filter((entry) => entry.job.id !== job.id)
-          );
-          setAttachNotice({
-            kind: "error",
-            bookId: job.bookId,
-            text: message
-          });
-        },
-        timeoutMessage: `Timed out attaching ebook for "${bookTitle}". You can retry from the Read tab.`,
-        fallbackErrorMessage: `Could not attach ebook for "${bookTitle}". You can attach a file from the Read tab.`
-      });
-      pollCancelsRef.current.set(job.id, cancel);
+        }
+      } finally {
+        setRetryingJobIds((prev) => {
+          const next = new Set(prev);
+          next.delete(job.id);
+          return next;
+        });
+      }
+    },
+    []
+  );
+
+  const handleDismissDownloadJob = useCallback((jobId: string) => {
+    dismissedJobIdsRef.current.add(jobId);
+    setDownloadJobs((prev) => prev.filter((j) => j.id !== jobId));
+  }, []);
+
+  const handleOpenDownloadedBook = useCallback(
+    (bookId: string, jobId: string) => {
+      dismissedJobIdsRef.current.add(jobId);
+      setDownloadJobs((prev) => prev.filter((j) => j.id !== jobId));
+      setOpenBookState({ bookId, initialView: "read" });
     },
     []
   );
@@ -331,6 +491,16 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
         : [],
     [snapshot.readerAnnotations, activeBook]
   );
+
+  const activeBookDownloadJob = useMemo(() => {
+    if (!activeBook) return null;
+    return (
+      downloadJobs.find(
+        (job) =>
+          job.bookId === activeBook.id && !isTerminalAttachStatus(job.status)
+      ) ?? null
+    );
+  }, [activeBook, downloadJobs]);
 
   const handleUpsertAnnotation = useCallback(
     async (
@@ -975,52 +1145,21 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
           }));
         }}
         onContinueAttachInBackground={handleContinueAttachInBackground}
+        onForegroundAttachStarted={handleForegroundAttachStarted}
         onKindleImported={refreshSnapshot}
       />
 
-      {/* Quiet Background Ebook Attach Status Banner */}
-      {(backgroundAttachJobs.length > 0 || attachNotice) && (
-        <div
-          role="status"
-          className="fixed right-4 bottom-20 z-[65] flex max-w-sm items-center gap-3 border border-[var(--hairline)] bg-[var(--sheet)] px-4 py-3 text-xs shadow-md md:bottom-5"
-        >
-          <span
-            className={`min-w-0 flex-1 ${
-              attachNotice && backgroundAttachJobs.length === 0
-                ? attachNotice.kind === "error"
-                  ? "text-[var(--danger)]"
-                  : "text-[var(--sage)]"
-                : "text-[var(--ink)]"
-            }`}
-          >
-            {backgroundAttachJobs.length > 0
-              ? `${backgroundAttachJobs[0].bookTitle}: ${formatAttachJobStatus(backgroundAttachJobs[0].job, attachClockNow)}${backgroundAttachJobs.length > 1 ? ` (+${backgroundAttachJobs.length - 1} more)` : ""}`
-              : attachNotice?.text}
-          </span>
-          {backgroundAttachJobs.length === 0 && attachNotice?.kind === "success" && (
-            <button
-              type="button"
-              onClick={() => {
-                setOpenBookState({ bookId: attachNotice.bookId });
-                setAttachNotice(null);
-              }}
-              className="lbl box-btn box-btn-solid shrink-0 px-2.5 py-1 text-[10px]"
-            >
-              Open
-            </button>
-          )}
-          {backgroundAttachJobs.length === 0 && attachNotice && (
-            <button
-              type="button"
-              onClick={() => setAttachNotice(null)}
-              aria-label="Dismiss ebook notification"
-              className="lbl shrink-0 text-[var(--muted)] hover:text-[var(--ink)]"
-            >
-              ×
-            </button>
-          )}
-        </div>
-      )}
+      {/* Collapsible Floating Background Download Tray */}
+      <DownloadTray
+        jobs={downloadJobs}
+        clockNow={attachClockNow}
+        cancellingJobIds={cancellingJobIds}
+        retryingJobIds={retryingJobIds}
+        onCancelJob={(job) => void handleCancelDownloadJob(job)}
+        onRetryJob={(job) => void handleRetryDownloadJob(job)}
+        onOpenBook={handleOpenDownloadedBook}
+        onDismissJob={handleDismissDownloadJob}
+      />
 
       <QuickJumpModal
         open={showQuickJump}
@@ -1095,6 +1234,14 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
           }));
         }}
         onSessionLogged={refreshSnapshot}
+        activeDownloadJob={activeBookDownloadJob}
+        downloadClockNow={attachClockNow}
+        onCancelDownloadJob={(job) => void handleCancelDownloadJob(job)}
+        cancellingDownloadJob={
+          activeBookDownloadJob
+            ? cancellingJobIds.has(activeBookDownloadJob.id)
+            : false
+        }
       />
     </div>
   );

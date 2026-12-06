@@ -14,6 +14,7 @@ import {
   GET as ebookGet,
   POST as ebookPost
 } from "@/app/api/books/[id]/ebook/route";
+import { GET as downloadsGet } from "@/app/api/books/downloads/route";
 import { POST as annotationsPost } from "@/app/api/books/[id]/annotations/route";
 import {
   DELETE as annotationDelete,
@@ -424,6 +425,31 @@ describe("API ownership & cross-user isolation", () => {
       );
       expect(asyncPostRes.status).toBe(202);
       const { job: jobA } = (await asyncPostRes.json()) as { job: { id: string } };
+      // Batch downloads endpoint returns jobA for User A, never for User B, and 401 when unauthenticated
+      const downloadsUnauthRes = await downloadsGet(
+        new Request("http://localhost:3000/api/books/downloads")
+      );
+      expect(downloadsUnauthRes.status).toBe(401);
+      const downloadsARes = await downloadsGet(
+        new Request("http://localhost:3000/api/books/downloads", {
+          headers: { cookie: cookieA }
+        })
+      );
+      expect(downloadsARes.status).toBe(200);
+      const downloadsAData = (await downloadsARes.json()) as {
+        jobs: Array<{ id: string }>;
+      };
+      expect(downloadsAData.jobs.some((j) => j.id === jobA.id)).toBe(true);
+      const downloadsBRes = await downloadsGet(
+        new Request("http://localhost:3000/api/books/downloads", {
+          headers: { cookie: cookieB }
+        })
+      );
+      expect(downloadsBRes.status).toBe(200);
+      const downloadsBData = (await downloadsBRes.json()) as {
+        jobs: Array<{ id: string }>;
+      };
+      expect(downloadsBData.jobs).toEqual([]);
       expect(
         (
           await ebookGet(
