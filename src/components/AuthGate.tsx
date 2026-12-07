@@ -624,7 +624,7 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
               <p className="lbl text-[var(--cobalt)]">Check your inbox</p>
               <p className="serif mt-2 text-sm text-[var(--ink)]">
                 We sent a verification link to{" "}
-                <span className="font-medium">{pendingEmail}</span>.
+                <span className="font-medium [overflow-wrap:anywhere]">{pendingEmail}</span>.
               </p>
               <p className="mt-1.5 text-xs text-[var(--muted)]">
                 Click the link in that email within 24 hours to verify your

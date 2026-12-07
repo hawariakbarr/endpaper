@@ -216,7 +216,7 @@ export function DownloadTray({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span
                   data-testid={`download-tray-metrics-${job.bookId}`}
-                  className={`min-w-0 flex-1 text-[11px] leading-snug ${
+                  className={`min-w-0 flex-1 text-[11px] leading-snug [overflow-wrap:anywhere] ${
                     job.status === "failed"
                       ? "text-[var(--danger)]"
                       : job.status === "completed"

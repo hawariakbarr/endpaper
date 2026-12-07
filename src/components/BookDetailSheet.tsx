@@ -1105,7 +1105,7 @@ export function BookDetailSheet({
           data-testid="book-detail-header"
           className="flex shrink-0 items-center justify-between gap-1.5 border-b border-[var(--hairline)] bg-[var(--sheet)] px-2 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 sm:gap-3 sm:px-7 sm:pt-[max(0.75rem,env(safe-area-inset-top))] sm:pb-3"
         >
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3 md:min-w-0 md:shrink">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3 md:min-w-0 md:flex-1 md:overflow-hidden">
             <button
               type="button"
               onClick={handleCloseSheet}
@@ -1116,14 +1116,18 @@ export function BookDetailSheet({
               <span className="hidden min-[380px]:inline">Shelf</span>
             </button>
 
-            <div className="hidden min-w-0 md:block">
+            <div className="hidden min-w-0 flex-1 md:block">
               <h2
                 id="book-detail-title"
+                title={book.title}
                 className="serif truncate text-lg leading-none font-normal text-[var(--ink)]"
               >
                 {book.title}
               </h2>
-              <p className="lbl mt-1 text-[10.5px] text-[var(--muted)]">
+              <p
+                title={book.authors.join(", ")}
+                className="lbl mt-1 truncate text-[10.5px] text-[var(--muted)]"
+              >
                 {book.authors.join(", ")}
               </p>
             </div>
@@ -1294,7 +1298,7 @@ export function BookDetailSheet({
         className={
           activeView === "read"
             ? "min-h-0 flex-1 overflow-hidden"
-            : "flex-1 overflow-y-auto"
+            : "flex-1 overflow-x-hidden overflow-y-auto"
         }
       >
         {activeView === "story" && book.isBirthdayEdition ? (
@@ -1318,8 +1322,8 @@ export function BookDetailSheet({
             <div
               className={
                 effectiveSplitView
-                  ? "h-full min-h-0 border-r border-[var(--hairline)]"
-                  : "h-full min-h-0"
+                  ? "h-full min-h-0 min-w-0 border-r border-[var(--hairline)]"
+                  : "h-full min-h-0 min-w-0"
               }
             >
               {(() => {
@@ -1406,7 +1410,7 @@ export function BookDetailSheet({
             {effectiveSplitView && localPage && (
               <div
                 data-testid="split-journal-pane"
-                className="hidden h-full min-h-0 overflow-y-auto bg-[var(--paper)]/60 p-4 sm:p-5 lg:block"
+                className="hidden h-full min-h-0 min-w-0 overflow-x-hidden overflow-y-auto bg-[var(--paper)]/60 p-4 sm:p-5 lg:block"
               >
                 <div className="mb-3 flex items-center justify-between">
                   <span className="lbl text-[var(--cobalt)]">
@@ -1667,12 +1671,12 @@ export function BookDetailSheet({
             )}
 
             {lastSessionToast && (
-              <div className="mb-4 flex items-center justify-between border border-[var(--hairline)] bg-[var(--surface)] px-3.5 py-2 text-xs text-[var(--ink)]">
-                <span>{lastSessionToast}</span>
+              <div className="mb-4 flex items-center justify-between gap-2 border border-[var(--hairline)] bg-[var(--surface)] px-3.5 py-2 text-xs text-[var(--ink)]">
+                <span className="min-w-0 [overflow-wrap:anywhere]">{lastSessionToast}</span>
                 <button
                   type="button"
                   onClick={() => setLastSessionToast(null)}
-                  className="lbl text-[9.5px] text-[var(--muted)] hover:text-[var(--ink)]"
+                  className="lbl shrink-0 text-[9.5px] text-[var(--muted)] hover:text-[var(--ink)]"
                 >
                   DISMISS
                 </button>
@@ -1742,8 +1746,8 @@ export function BookDetailSheet({
           </div>
         ) : (
           /* Editorial Book Overview & Progress Sheet (inspired by is-she-birthday-again-) */
-          <div className="mx-auto grid max-w-5xl gap-10 px-6 py-10 md:grid-cols-[1.15fr_0.85fr] md:items-start">
-            <div className="space-y-6">
+          <div className="mx-auto grid max-w-5xl gap-10 px-6 py-10 md:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] md:items-start">
+            <div className="min-w-0 space-y-6">
               {editingDetails && editDraft ? (
                 <form
                   data-testid="edit-book-details-form"
@@ -1937,30 +1941,33 @@ export function BookDetailSheet({
                 </form>
               ) : (
                 <>
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="lbl text-[var(--cobalt)]">
+                      <span className="lbl min-w-0 flex-1 whitespace-normal text-[var(--cobalt)] [overflow-wrap:anywhere]">
                         {book.authors.join(", ")}
                       </span>
                       <button
                         type="button"
                         data-testid="edit-book-details-btn"
                         onClick={startEditingDetails}
-                        className="lbl box-btn h-8 px-3 text-[10.5px]"
+                        className="lbl box-btn h-8 shrink-0 px-3 text-[10.5px]"
                       >
                         <PencilSimple size={13} />
                         EDIT DETAILS
                       </button>
                     </div>
-                    <h1 className="serif mt-2 text-4xl leading-[1.03] font-normal tracking-[-0.025em] sm:text-6xl">
+                    <h1
+                      data-testid="book-overview-title"
+                      className="serif mt-2 text-4xl leading-[1.03] font-normal tracking-[-0.025em] [overflow-wrap:anywhere] sm:text-6xl"
+                    >
                       {book.title}
                     </h1>
                     {book.subtitle && (
-                      <p className="serif mt-2 text-lg text-[var(--muted)]">
+                      <p className="serif mt-2 text-lg text-[var(--muted)] [overflow-wrap:anywhere]">
                         {book.subtitle}
                       </p>
                     )}
-                    <p className="lbl mt-3 text-[var(--muted)]">
+                    <p className="lbl mt-3 whitespace-normal text-[var(--muted)] [overflow-wrap:anywhere]">
                       {[
                         book.publishedYear,
                         book.pageCount ? `${book.pageCount} PAGES` : null,
@@ -1978,7 +1985,7 @@ export function BookDetailSheet({
                     </p>
                   </div>
 
-                  <p className="serif text-[17px] leading-[1.6] text-[var(--ink)]">
+                  <p className="serif text-[17px] leading-[1.6] text-[var(--ink)] [overflow-wrap:anywhere]">
                     {book.synopsis}
                   </p>
                 </>
@@ -2222,7 +2229,7 @@ export function BookDetailSheet({
             </div>
 
             {/* Right Column: Cover with SVG Ink-Bleed Mask Reveal + Archival Fallback (and cover editor in edit mode) */}
-            <div className="flex flex-col items-center gap-4">
+            <div className="flex min-w-0 flex-col items-center gap-4">
               <div className="relative aspect-[2/3] w-full max-w-[320px] overflow-hidden border border-[var(--hairline)]">
                 <BookCoverGraphic
                   book={

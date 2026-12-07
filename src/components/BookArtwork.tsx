@@ -174,20 +174,22 @@ export function BookCoverGraphic({
       )}
 
       <div
-        className={`relative z-10 my-auto flex flex-col items-start ${
+        className={`relative z-10 my-auto flex min-w-0 flex-col items-start ${
           compact ? "gap-0.5 px-0.5" : "gap-2.5 px-1"
         }`}
       >
         <h3
-          className={`serif text-left font-normal tracking-[-0.02em] ${
-            compact ? "line-clamp-3 text-[9.5px] leading-[1.12]" : "leading-[1.06]"
+          className={`serif w-full text-left font-normal tracking-[-0.02em] [overflow-wrap:anywhere] ${
+            compact
+              ? "line-clamp-3 text-[9.5px] leading-[1.12]"
+              : "line-clamp-4 leading-[1.06]"
           }`}
           style={compact ? undefined : { fontSize: "clamp(18px, 2.2vw, 27px)" }}
         >
           {book.title}
         </h3>
         {!compact && book.subtitle && (
-          <p className="lbl text-[8.5px] leading-snug whitespace-normal opacity-75">
+          <p className="lbl line-clamp-2 w-full text-[8.5px] leading-snug whitespace-normal [overflow-wrap:anywhere] opacity-75">
             {book.subtitle}
           </p>
         )}

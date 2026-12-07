@@ -321,7 +321,7 @@ function WrapUpBookThumb({
             ENDPAPER
           </span>
           <p
-            className={`serif relative z-10 line-clamp-3 text-left leading-[1.1] italic ${
+            className={`serif relative z-10 line-clamp-3 w-full text-left leading-[1.1] italic [overflow-wrap:anywhere] ${
               compact ? "text-[9px]" : "text-[10.5px] sm:text-xs"
             }`}
           >
@@ -2149,7 +2149,7 @@ function StorySlideContent({
             style={{ borderColor: palette.hairline }}
           >
             <span
-              className="mono text-[9px] font-semibold tracking-[0.14em] uppercase"
+              className="mono shrink-0 text-[9px] font-semibold tracking-[0.14em] uppercase"
               style={{ color: palette.muted }}
             >
               {kindLabel}
@@ -2165,13 +2165,13 @@ function StorySlideContent({
           </div>
 
           {line ? (
-            <div className="my-auto py-3">
-              <p className="serif line-clamp-6 text-base leading-relaxed italic sm:text-[17px]">
+            <div className="my-auto min-w-0 py-3">
+              <p className="serif line-clamp-6 text-base leading-relaxed italic [overflow-wrap:anywhere] sm:text-[17px]">
                 “{line.text}”
               </p>
               {line.notePreview && (
                 <p
-                  className="serif mt-2.5 line-clamp-2 rounded-lg border-l-2 px-2.5 py-1.5 text-xs"
+                  className="serif mt-2.5 line-clamp-2 rounded-lg border-l-2 px-2.5 py-1.5 text-xs [overflow-wrap:anywhere]"
                   style={{
                     backgroundColor: palette.surface,
                     borderColor: palette.accent,
@@ -2887,26 +2887,26 @@ function OverviewReport({
                 key={line.id}
                 className="flex min-w-0 flex-col justify-between rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3.5"
               >
-                <div>
-                  <p className="serif line-clamp-4 text-sm leading-relaxed italic">
+                <div className="min-w-0">
+                  <p className="serif line-clamp-4 text-sm leading-relaxed italic [overflow-wrap:anywhere]">
                     “{line.text}”
                   </p>
                   {line.notePreview && (
-                    <p className="mt-2 border-l-2 border-[var(--accent)] pl-2 text-xs text-[var(--muted)]">
+                    <p className="mt-2 line-clamp-3 border-l-2 border-[var(--accent)] pl-2 text-xs text-[var(--muted)] [overflow-wrap:anywhere]">
                       {line.notePreview}
                     </p>
                   )}
                 </div>
-                <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--hairline)] pt-2">
+                <div className="mt-3 flex min-w-0 items-center justify-between gap-2 border-t border-[var(--hairline)] pt-2">
                   <button
                     type="button"
                     onClick={() => onOpenBook(line.bookId)}
-                    className="serif min-w-0 truncate text-left text-xs hover:text-[var(--accent)]"
+                    className="serif min-w-0 flex-1 truncate text-left text-xs hover:text-[var(--accent)]"
                   >
                     {line.bookTitle}
                   </button>
                   {line.location && (
-                    <span className="mono shrink-0 text-[10px] text-[var(--muted)]">
+                    <span className="mono max-w-[45%] shrink-0 truncate text-[10px] text-[var(--muted)]">
                       {line.location}
                     </span>
                   )}

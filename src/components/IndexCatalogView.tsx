@@ -407,7 +407,7 @@ export function IndexCatalogView({
                       });
                     }
                   }}
-                  className={`flex min-h-[58px] flex-col justify-between rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+                  className={`flex min-h-[58px] min-w-0 flex-col justify-between rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
                     selected
                       ? "border-[var(--ink)] bg-[var(--surface)] text-[var(--ink)]"
                       : "border-[var(--hairline)] bg-[var(--sheet)] text-[var(--ink)] hover:border-[var(--rule)] hover:bg-[var(--surface)]/60"
@@ -425,7 +425,10 @@ export function IndexCatalogView({
                       {count}
                     </span>
                   </div>
-                  <span className="serif mt-1.5 truncate text-base leading-tight">
+                  <span
+                    title={col.name}
+                    className="serif mt-1.5 w-full max-w-full truncate text-base leading-tight"
+                  >
                     {col.name}
                   </span>
                 </button>
@@ -640,7 +643,7 @@ export function IndexCatalogView({
                   data-testid="delete-collection-confirm"
                   className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--hairline)] pt-3"
                 >
-                  <p className="text-xs text-[var(--muted)]">
+                  <p className="min-w-0 text-xs text-[var(--muted)] [overflow-wrap:anywhere]">
                     Delete &ldquo;{activeCollection.name}&rdquo;? Your books and
                     journal notes stay safe on your shelf.
                   </p>
@@ -844,7 +847,7 @@ export function IndexCatalogView({
       {filtered.length === 0 ? (
         <div className="stationery-card mt-5 py-16 text-center">
           <p className="lbl text-[var(--muted)]">No matches</p>
-          <p className="serif mt-2 text-xl">
+          <p className="serif mt-2 px-4 text-xl [overflow-wrap:anywhere]">
             {query
               ? `No books or journal notes match "${query}".`
               : "No books match the current shelf filter."}
@@ -950,7 +953,7 @@ export function IndexCatalogView({
                     : ""
                 }`}
               >
-                <div className="flex min-w-0 items-center gap-4">
+                <div className="flex min-w-0 flex-1 items-center gap-4">
                   {selectMode && (
                     <input
                       type="checkbox"
@@ -974,16 +977,17 @@ export function IndexCatalogView({
                     <BookCoverGraphic book={book} compact />
                   </button>
 
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <button
                         type="button"
+                        title={book.title}
                         onClick={(e) => {
                           if (selectMode) return;
                           e.stopPropagation();
                           onOpenBook(book);
                         }}
-                        className="serif truncate text-left text-xl font-normal tracking-[-0.015em] hover:text-[var(--cobalt)]"
+                        className="serif line-clamp-2 max-w-full min-w-0 text-left text-xl leading-snug font-normal tracking-[-0.015em] [overflow-wrap:anywhere] hover:text-[var(--cobalt)]"
                       >
                         {book.title}
                       </button>
@@ -995,12 +999,15 @@ export function IndexCatalogView({
                         />
                       )}
                       {book.ebookFormat && (
-                        <span className="lbl rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10px] text-[var(--sage)]">
+                        <span className="lbl shrink-0 rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10px] text-[var(--sage)]">
                           {book.ebookFormat.toUpperCase()} ready
                         </span>
                       )}
                     </div>
-                    <p className="lbl mt-1 whitespace-normal text-[var(--muted)]">
+                    <p
+                      title={book.authors.join(", ")}
+                      className="lbl mt-1 max-w-full truncate text-[var(--muted)]"
+                    >
                       {book.authors.join(", ")}
                       {book.publishedYear ? ` / ${book.publishedYear}` : ""}
                       {genre ? ` / ${genre}` : ""}
@@ -1027,17 +1034,18 @@ export function IndexCatalogView({
                       {bookCols.slice(0, 2).map((col) => (
                         <span
                           key={col.id}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-2 py-0.5 text-[10.5px] text-[var(--ink)]"
+                          title={col.name}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-2 py-0.5 text-[10.5px] text-[var(--ink)]"
                         >
                           <span
-                            className="h-1.5 w-1.5 rounded-full"
+                            className="h-1.5 w-1.5 shrink-0 rounded-full"
                             style={{
                               backgroundColor:
                                 col.color || DEFAULT_COLLECTION_COLOR
                             }}
                             aria-hidden="true"
                           />
-                          {col.name}
+                          <span className="truncate">{col.name}</span>
                         </span>
                       ))}
                       {bookCols.length > 2 && (
@@ -1162,7 +1170,7 @@ export function IndexCatalogView({
                       });
                     }
                   }}
-                  className="stationery-input h-9 px-2.5 text-xs"
+                  className="stationery-input h-9 max-w-[200px] min-w-0 px-2.5 text-xs"
                 >
                   <option value="" disabled>
                     Add to collection...

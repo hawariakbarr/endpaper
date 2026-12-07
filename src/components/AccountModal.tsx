@@ -296,20 +296,22 @@ export function AccountModal({
             )}
             <dl className="space-y-3 text-sm">
               <div className="flex items-baseline justify-between gap-4 border-b border-[var(--hairline)] pb-2.5">
-                <dt className="lbl text-[var(--muted)]">Display Name</dt>
-                <dd className="font-medium text-[var(--ink)]">
+                <dt className="lbl shrink-0 text-[var(--muted)]">Display Name</dt>
+                <dd className="min-w-0 truncate text-right font-medium text-[var(--ink)]">
                   {user.displayName || user.username || "Reader"}
                 </dd>
               </div>
               <div className="flex items-baseline justify-between gap-4 border-b border-[var(--hairline)] pb-2.5">
-                <dt className="lbl text-[var(--muted)]">Username</dt>
-                <dd className="mono text-xs text-[var(--ink)]">
+                <dt className="lbl shrink-0 text-[var(--muted)]">Username</dt>
+                <dd className="mono min-w-0 truncate text-right text-xs text-[var(--ink)]">
                   {user.username ? `@${user.username}` : "Not set"}
                 </dd>
               </div>
               <div className="flex items-baseline justify-between gap-4 border-b border-[var(--hairline)] pb-2.5">
-                <dt className="lbl text-[var(--muted)]">Email</dt>
-                <dd className="truncate text-xs text-[var(--ink)]">{user.email}</dd>
+                <dt className="lbl shrink-0 text-[var(--muted)]">Email</dt>
+                <dd className="min-w-0 truncate text-right text-xs text-[var(--ink)]">
+                  {user.email}
+                </dd>
               </div>
               <div className="flex items-baseline justify-between gap-4 border-b border-[var(--hairline)] pb-2.5">
                 <dt className="lbl text-[var(--muted)]">Sign-In Method</dt>

@@ -370,9 +370,9 @@ export function BirthdayStoryStudio({
       )}
 
       {/* Main 2-column Studio Grid */}
-      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,360px)_1fr] lg:items-start">
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)] lg:items-start">
         {/* Left: Live 9:16 WYSIWYG Preview & Export Actions */}
-        <div className="flex flex-col items-center gap-3.5 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-4">
+        <div className="flex min-w-0 flex-col items-center gap-3.5 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-4">
           {/* Template Switcher */}
           <div
             className="flex w-full flex-wrap items-center justify-center gap-1 rounded-full border border-[var(--hairline)] bg-[var(--sheet)] p-1"
@@ -453,7 +453,7 @@ export function BirthdayStoryStudio({
         </div>
 
         {/* Right: Portrait Upload, Cloth Picker & Editable Details */}
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           {/* Portrait Cover & Framing */}
           <section className="rounded-2xl border border-[var(--hairline)] bg-[var(--sheet)] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -600,7 +600,7 @@ export function BirthdayStoryStudio({
                   value={title}
                   onChange={(e) => handleTitleChange(e.target.value)}
                   data-testid="birthday-title-input"
-                  className="stationery-input h-9 px-3 text-sm"
+                  className="stationery-input h-9 w-full min-w-0 px-3 text-sm"
                 />
               </label>
 
@@ -617,7 +617,7 @@ export function BirthdayStoryStudio({
                     updateMetaField("chapterNumber", e.target.value)
                   }
                   data-testid="birthday-chapter-input"
-                  className="stationery-input h-9 px-3 text-sm"
+                  className="stationery-input h-9 w-full min-w-0 px-3 text-sm"
                 />
               </label>
 
@@ -632,7 +632,7 @@ export function BirthdayStoryStudio({
                   onChange={(e) =>
                     updateMetaField("editionSubtitle", e.target.value)
                   }
-                  className="stationery-input h-9 px-3 text-sm"
+                  className="stationery-input h-9 w-full min-w-0 px-3 text-sm"
                 />
               </label>
 
@@ -645,7 +645,7 @@ export function BirthdayStoryStudio({
                   maxLength={120}
                   value={meta.byline}
                   onChange={(e) => updateMetaField("byline", e.target.value)}
-                  className="stationery-input h-9 px-3 text-sm"
+                  className="stationery-input h-9 w-full min-w-0 px-3 text-sm"
                 />
               </label>
             </div>
@@ -660,7 +660,7 @@ export function BirthdayStoryStudio({
                   maxLength={60}
                   value={meta.specDate}
                   onChange={(e) => updateMetaField("specDate", e.target.value)}
-                  className="stationery-input h-9 px-3 text-xs"
+                  className="stationery-input h-9 w-full min-w-0 px-3 text-xs"
                 />
               </label>
               <label className="flex flex-col gap-1">
@@ -674,7 +674,7 @@ export function BirthdayStoryStudio({
                   onChange={(e) =>
                     updateMetaField("specEdition", e.target.value)
                   }
-                  className="stationery-input h-9 px-3 text-xs"
+                  className="stationery-input h-9 w-full min-w-0 px-3 text-xs"
                 />
               </label>
               <label className="flex flex-col gap-1">
@@ -686,7 +686,7 @@ export function BirthdayStoryStudio({
                   maxLength={80}
                   value={meta.specGenre}
                   onChange={(e) => updateMetaField("specGenre", e.target.value)}
-                  className="stationery-input h-9 px-3 text-xs"
+                  className="stationery-input h-9 w-full min-w-0 px-3 text-xs"
                 />
               </label>
             </div>

@@ -744,7 +744,7 @@ export function ReadingLogModal({
                             {book?.title || "Book"}
                           </button>
                           {s.note && (
-                            <p className="text-xs text-[var(--muted)]">
+                            <p className="text-xs text-[var(--muted)] [overflow-wrap:anywhere]">
                               {s.note}
                             </p>
                           )}

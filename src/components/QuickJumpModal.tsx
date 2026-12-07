@@ -241,7 +241,7 @@ export function QuickJumpModal({
 
         <ul className="max-h-[60dvh] divide-y divide-[var(--hairline)] overflow-y-auto">
           {hits.length === 0 ? (
-            <li className="px-5 py-8 text-center text-sm text-[var(--muted)]">
+            <li className="px-5 py-8 text-center text-sm text-[var(--muted)] [overflow-wrap:anywhere]">
               No books, highlights, or journal entries match &ldquo;{query}&rdquo;.
             </li>
           ) : (
@@ -258,7 +258,7 @@ export function QuickJumpModal({
                   }}
                   className="flex min-w-0 flex-1 items-start gap-3 text-left"
                 >
-                  <span className="mt-1 text-[var(--cobalt)]">
+                  <span className="mt-1 shrink-0 text-[var(--cobalt)]">
                     {hit.kind === "pen_note" || hit.kind === "note" ? (
                       <NotePencil size={15} />
                     ) : hit.kind === "highlight" ? (
@@ -274,7 +274,7 @@ export function QuickJumpModal({
                       <span className="serif truncate text-base text-[var(--ink)]">
                         {hit.book.title}
                       </span>
-                      <span className="lbl text-[9px] text-[var(--muted)]">
+                      <span className="lbl shrink-0 text-[9px] text-[var(--muted)]">
                         {hit.kind.replace("_", " ")}
                       </span>
                     </div>

@@ -218,11 +218,11 @@ export function BookNotesTab({
     >
       {/* Header & Export Actions */}
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--hairline)] pb-5">
-        <div>
+        <div className="min-w-0 flex-1">
           <p className="lbl text-[10.5px] text-[var(--muted)]">
             Reading Highlights &amp; Margin Notes
           </p>
-          <h3 className="serif mt-1 text-2xl font-normal text-[var(--ink)]">
+          <h3 className="serif mt-1 text-2xl font-normal text-[var(--ink)] [overflow-wrap:anywhere]">
             {book.title}
           </h3>
           <p className="mono mt-1 text-xs text-[var(--muted)]">
@@ -400,10 +400,13 @@ export function BookNotesTab({
           {groups.map((group) => (
             <section key={group.key} data-testid="book-notes-group">
               <div className="mb-3 flex items-center justify-between gap-2 border-b border-[var(--hairline)] pb-1.5">
-                <h4 className="lbl text-[11px] font-semibold tracking-wider text-[var(--muted)]">
+                <h4
+                  title={group.label}
+                  className="lbl min-w-0 flex-1 truncate text-[11px] font-semibold tracking-wider text-[var(--muted)]"
+                >
                   {group.label}
                 </h4>
-                <span className="mono text-[10.5px] text-[var(--muted)]">
+                <span className="mono shrink-0 text-[10.5px] text-[var(--muted)]">
                   {group.items.length}{" "}
                   {group.items.length === 1 ? "mark" : "marks"}
                 </span>
@@ -429,7 +432,7 @@ export function BookNotesTab({
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0 flex-1">
                           <blockquote
-                            className="serif text-base leading-relaxed text-[var(--ink)]"
+                            className="serif text-base leading-relaxed text-[var(--ink)] [overflow-wrap:anywhere]"
                             style={
                               styleKind === "underline"
                                 ? {
@@ -444,7 +447,7 @@ export function BookNotesTab({
                             &ldquo;{ann.text}&rdquo;
                           </blockquote>
                           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10.5px] text-[var(--muted)]">
-                            <span className="mono">
+                            <span className="mono min-w-0 [overflow-wrap:anywhere]">
                               {ann.location ||
                                 (ann.pageNumber
                                   ? `Page ${ann.pageNumber}`
@@ -537,7 +540,7 @@ export function BookNotesTab({
                                 ) : (
                                   <div className="flex items-start justify-between gap-2">
                                     <div className="min-w-0 flex-1">
-                                      <p className="whitespace-pre-wrap text-xs leading-relaxed text-[var(--ink)] sm:text-sm">
+                                      <p className="whitespace-pre-wrap text-xs leading-relaxed text-[var(--ink)] [overflow-wrap:anywhere] sm:text-sm">
                                         {n.text}
                                       </p>
                                       <p className="mono mt-1 text-[10px] text-[var(--muted)]">

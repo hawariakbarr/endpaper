@@ -934,11 +934,11 @@ export function AddBookModal({
         )}
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 [@media(max-height:500px)]:p-3">
+        <div className="flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-4 sm:p-6 [@media(max-height:500px)]:p-3">
           {error && (
             <div
               role="alert"
-              className="mb-4 border border-[var(--danger)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger)]"
+              className="mb-4 border border-[var(--danger)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger)] [overflow-wrap:anywhere]"
             >
               {error}
             </div>
@@ -963,11 +963,11 @@ export function AddBookModal({
                     : "BOOK SAVED · ATTACHING EBOOK"}
                 </span>
                 <div className="space-y-1 [@media(max-height:500px)]:space-y-0.5">
-                  <h3 className="serif text-2xl font-normal text-[var(--ink)] [@media(max-height:500px)]:text-lg">
+                  <h3 className="serif text-2xl font-normal text-[var(--ink)] [overflow-wrap:anywhere] [@media(max-height:500px)]:text-lg">
                     {activeAttachJob.book.title}
                   </h3>
                   {activeAttachJob.sourceLabel && (
-                    <p className="text-xs text-[var(--muted)] [@media(max-height:500px)]:hidden">
+                    <p className="text-xs text-[var(--muted)] [overflow-wrap:anywhere] [@media(max-height:500px)]:hidden">
                       {activeAttachJob.sourceLabel}
                     </p>
                   )}
@@ -1005,7 +1005,7 @@ export function AddBookModal({
 
                   <p
                     data-testid="attach-job-status"
-                    className="text-xs text-[var(--muted)]"
+                    className="text-xs text-[var(--muted)] [overflow-wrap:anywhere]"
                   >
                     {formatAttachJobStatus(job, clockNow)}
                   </p>
@@ -1056,12 +1056,12 @@ export function AddBookModal({
                 BOOK SAVED · UPLOADING EBOOK
               </span>
               <div className="space-y-1">
-                <h3 className="serif text-2xl font-normal text-[var(--ink)]">
+                <h3 className="serif text-2xl font-normal text-[var(--ink)] [overflow-wrap:anywhere]">
                   {localUpload.book.title}
                 </h3>
                 <p
                   title={localUpload.fileName}
-                  className="mx-auto max-w-md truncate text-xs text-[var(--muted)]"
+                  className="mx-auto max-w-full truncate text-xs text-[var(--muted)]"
                 >
                   {localUpload.fileName}
                 </p>
@@ -1098,9 +1098,9 @@ export function AddBookModal({
                 </button>
               </div>
 
-              <div className="grid gap-6 sm:grid-cols-[160px_1fr]">
+              <div className="grid gap-6 sm:grid-cols-[160px_minmax(0,1fr)]">
                 {/* Cover Preview + Manual Override */}
-                <div className="flex flex-col gap-3">
+                <div className="flex min-w-0 flex-col gap-3">
                   <div
                     className="relative aspect-[2/3] w-full overflow-hidden border border-[var(--hairline)]"
                     style={{ backgroundColor: draft.spineColor }}
@@ -1112,14 +1112,14 @@ export function AddBookModal({
                         className="h-full w-full object-cover"
                       />
                     ) : (
-                      <div className="flex h-full flex-col justify-between p-4 text-[#F4F2ED]">
+                      <div className="flex h-full min-w-0 flex-col justify-between p-4 text-[#F4F2ED]">
                         <span className="lbl text-[8px] opacity-75">
                           CLOTH EDITION
                         </span>
-                        <span className="serif text-lg leading-tight">
+                        <span className="serif line-clamp-4 text-lg leading-tight [overflow-wrap:anywhere]">
                           {draft.title || "Untitled"}
                         </span>
-                        <span className="lbl text-[8px] opacity-75">
+                        <span className="lbl max-w-full truncate text-[8px] opacity-75">
                           {draft.authors || "Author"}
                         </span>
                       </div>
@@ -1173,7 +1173,7 @@ export function AddBookModal({
                 </div>
 
                 {/* Metadata Form */}
-                <div className="grid gap-3.5">
+                <div className="grid min-w-0 gap-3.5">
                   <div>
                     <label className="lbl block text-[var(--muted)]">
                       TITLE *
@@ -1381,10 +1381,12 @@ export function AddBookModal({
                   {pendingLocalEbook && (
                     <div className="space-y-2">
                       <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--sage-soft)] px-4 py-3 text-xs text-[var(--sage)]">
-                        <span className="flex items-center gap-2 font-medium">
-                          <BookOpenText size={16} />
-                          Attach {pendingLocalEbook.name} to Mila&apos;s built-in
-                          reader
+                        <span className="flex min-w-0 flex-1 items-center gap-2 font-medium [overflow-wrap:anywhere]">
+                          <BookOpenText size={16} className="shrink-0" />
+                          <span className="min-w-0">
+                            Attach {pendingLocalEbook.name} to Mila&apos;s built-in
+                            reader
+                          </span>
                         </span>
                         <input
                           type="checkbox"
@@ -1395,7 +1397,7 @@ export function AddBookModal({
                               attachLocalEbook: e.target.checked
                             })
                           }
-                          className="accent-[var(--sage)]"
+                          className="shrink-0 accent-[var(--sage)]"
                         />
                       </label>
                       {pdfConversionEnabled &&
@@ -1479,13 +1481,14 @@ export function AddBookModal({
                               <button
                                 key={m.downloadUrl}
                                 type="button"
+                                title={m.label}
                                 onClick={() =>
                                   setDraft({
                                     ...draft,
                                     selectedRemoteEbook: active ? null : m
                                   })
                                 }
-                                className={`lbl rounded-full border px-3 py-1.5 text-[11px] transition-colors ${
+                                className={`lbl max-w-full rounded-full border px-3 py-1.5 text-left text-[11px] whitespace-normal transition-colors [overflow-wrap:anywhere] ${
                                   active
                                     ? "border-transparent bg-[var(--sage)] text-white"
                                     : "border-[var(--sage)]/30 bg-[var(--sheet)] text-[var(--sage)]"
@@ -1723,7 +1726,7 @@ export function AddBookModal({
                       key={item.id}
                       className="flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:justify-between"
                     >
-                      <div className="flex min-w-0 gap-4">
+                      <div className="flex min-w-0 flex-1 gap-4">
                         <div className="h-24 w-16 shrink-0 overflow-hidden border border-[var(--hairline)] bg-[var(--paper)]">
                           {item.coverUrl ? (
                             <img
@@ -1737,20 +1740,20 @@ export function AddBookModal({
                             </div>
                           )}
                         </div>
-                        <div className="min-w-0">
-                          <h3 className="serif text-lg leading-snug font-normal">
+                        <div className="min-w-0 flex-1">
+                          <h3 className="serif text-lg leading-snug font-normal [overflow-wrap:anywhere]">
                             {item.title}
                           </h3>
-                          <p className="lbl mt-0.5 text-[var(--cobalt)]">
+                          <p className="lbl mt-0.5 whitespace-normal text-[var(--cobalt)] [overflow-wrap:anywhere]">
                             {item.authors.join(", ")}
                             {item.publishedYear ? ` / ${item.publishedYear}` : ""}
                             {item.pageCount ? ` / ${item.pageCount}P` : ""}
                           </p>
-                          <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[var(--muted)]">
+                          <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[var(--muted)] [overflow-wrap:anywhere]">
                             {item.synopsis}
                           </p>
                           {item.confidenceNote && (
-                            <p className="mt-1.5 text-[11px] italic text-[var(--cobalt)]">
+                            <p className="mt-1.5 text-[11px] italic text-[var(--cobalt)] [overflow-wrap:anywhere]">
                               {item.confidenceNote}
                             </p>
                           )}
@@ -1759,10 +1762,11 @@ export function AddBookModal({
                               {item.ebookMatches.map((m) => (
                                 <span
                                   key={m.downloadUrl}
-                                  className="lbl inline-flex items-center gap-1 rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10px] text-[var(--sage)]"
+                                  title={m.label}
+                                  className="lbl inline-flex max-w-full items-center gap-1 rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10px] text-[var(--sage)]"
                                 >
-                                  <BookOpenText size={11} />
-                                  {m.label}
+                                  <BookOpenText size={11} className="shrink-0" />
+                                  <span className="truncate">{m.label}</span>
                                 </span>
                               ))}
                             </div>
@@ -1831,11 +1835,11 @@ export function AddBookModal({
                         key={item.downloadUrl}
                         className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
                       >
-                        <div className="min-w-0">
-                          <h3 className="serif text-lg leading-snug font-normal text-[var(--ink)]">
+                        <div className="min-w-0 flex-1">
+                          <h3 className="serif text-lg leading-snug font-normal text-[var(--ink)] [overflow-wrap:anywhere]">
                             {item.title || "Untitled"}
                           </h3>
-                          <p className="lbl mt-0.5 text-[var(--cobalt)]">
+                          <p className="lbl mt-0.5 whitespace-normal text-[var(--cobalt)] [overflow-wrap:anywhere]">
                             {(item.authors && item.authors.length > 0
                               ? item.authors
                               : ["Unknown Author"]
@@ -1844,15 +1848,20 @@ export function AddBookModal({
                             {langName ? ` / ${langName.toUpperCase()}` : ""}
                           </p>
                           {item.synopsis && (
-                            <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[var(--muted)]">
+                            <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[var(--muted)] [overflow-wrap:anywhere]">
                               {item.synopsis}
                             </p>
                           )}
                           <div className="mt-2 flex flex-wrap gap-1.5">
-                            <span className="lbl inline-flex items-center gap-1 rounded-full bg-[var(--sage-soft)] px-2.5 py-0.5 text-[10px] text-[var(--sage)]">
-                              <BookOpenText size={11} />
-                              {item.label}
-                              {langName ? ` · ${langName}` : ""}
+                            <span
+                              title={item.label}
+                              className="lbl inline-flex max-w-full items-center gap-1 rounded-full bg-[var(--sage-soft)] px-2.5 py-0.5 text-[10px] text-[var(--sage)]"
+                            >
+                              <BookOpenText size={11} className="shrink-0" />
+                              <span className="truncate">
+                                {item.label}
+                                {langName ? ` · ${langName}` : ""}
+                              </span>
                             </span>
                           </div>
                         </div>
@@ -1985,15 +1994,18 @@ export function AddBookModal({
                             />
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="serif truncate text-base">
+                                <span
+                                  title={cb.title}
+                                  className="serif min-w-0 truncate text-base"
+                                >
                                   {cb.title}
                                 </span>
-                                <span className="lbl text-[9.5px] text-[var(--cobalt)]">
+                                <span className="lbl shrink-0 text-[9.5px] text-[var(--cobalt)]">
                                   {cb.status.replace(/_/g, " ")}
                                   {cb.rating ? ` · ${cb.rating}/5` : ""}
                                 </span>
                               </div>
-                              <p className="lbl mt-0.5 text-[var(--muted)]">
+                              <p className="lbl mt-0.5 whitespace-normal text-[var(--muted)] [overflow-wrap:anywhere]">
                                 {cb.authors.join(", ")}
                                 {cb.pageCount ? ` / ${cb.pageCount}P` : ""}
                                 {cb.review ? " / HAS REVIEW" : ""}
@@ -2047,18 +2059,18 @@ export function AddBookModal({
                               className="mt-1 accent-[var(--cobalt)]"
                             />
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="serif text-base">
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="serif min-w-0 flex-1 text-base [overflow-wrap:anywhere]">
                                   {kb.title}
                                 </span>
-                                <span className="mono text-xs text-[var(--cobalt)]">
+                                <span className="mono shrink-0 text-xs text-[var(--cobalt)]">
                                   {kb.highlights.length} highlights
                                 </span>
                               </div>
-                              <p className="lbl mt-0.5 text-[var(--muted)]">
+                              <p className="lbl mt-0.5 whitespace-normal text-[var(--muted)] [overflow-wrap:anywhere]">
                                 {kb.author}
                               </p>
-                              <p className="serif mt-2 line-clamp-2 italic text-xs text-[var(--muted)]">
+                              <p className="serif mt-2 line-clamp-2 italic text-xs text-[var(--muted)] [overflow-wrap:anywhere]">
                                 &ldquo;{kb.highlights[0]?.text}&rdquo;
                               </p>
                             </div>

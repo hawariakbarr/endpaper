@@ -3177,7 +3177,7 @@ export function EbookReaderPane({
                     <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--sage-soft)] text-[var(--sage)]">
                       <BookOpenText size={26} />
                     </div>
-                    <h3 className="serif mt-5 text-2xl font-normal text-[var(--ink)]">
+                    <h3 className="serif mt-5 max-w-full text-2xl font-normal text-[var(--ink)] [overflow-wrap:anywhere]">
                       Read {book.title} in your built-in reader
                     </h3>
                     <p className="mt-2 max-w-md text-sm leading-relaxed text-[var(--muted)]">
@@ -3189,7 +3189,7 @@ export function EbookReaderPane({
                     {error && (
                       <p
                         role="alert"
-                        className="mt-4 rounded-xl bg-[var(--danger-soft)] px-4 py-2 text-xs text-[var(--danger)]"
+                        className="mt-4 max-w-full rounded-xl bg-[var(--danger-soft)] px-4 py-2 text-xs text-[var(--danger)] [overflow-wrap:anywhere]"
                       >
                         {error}
                       </p>
@@ -3225,7 +3225,7 @@ export function EbookReaderPane({
                     <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--cobalt-soft,rgba(79,116,168,0.12))] text-[var(--cobalt)]">
                       <BookOpenText size={26} />
                     </div>
-                    <h3 className="serif mt-5 text-2xl font-normal text-[var(--ink)]">
+                    <h3 className="serif mt-5 max-w-full text-2xl font-normal text-[var(--ink)] [overflow-wrap:anywhere]">
                       Downloading {book.title}
                     </h3>
                     <p className="mt-2 max-w-md text-sm leading-relaxed text-[var(--muted)]">
@@ -3263,7 +3263,7 @@ export function EbookReaderPane({
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                         <p
                           data-testid="reader-download-status"
-                          className="min-w-0 flex-1 text-xs text-[var(--muted)]"
+                          className="min-w-0 flex-1 text-xs text-[var(--muted)] [overflow-wrap:anywhere]"
                         >
                           {formatAttachJobStatus(
                             activeDownloadJob,
@@ -3293,7 +3293,7 @@ export function EbookReaderPane({
                   <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--sage-soft)] text-[var(--sage)]">
                     <BookOpenText size={26} />
                   </div>
-                  <h3 className="serif mt-5 text-2xl font-normal text-[var(--ink)]">
+                  <h3 className="serif mt-5 max-w-full text-2xl font-normal text-[var(--ink)] [overflow-wrap:anywhere]">
                     Read {book.title} in your built-in reader
                   </h3>
                   <p className="mt-2 max-w-md text-sm leading-relaxed text-[var(--muted)]">
@@ -3306,7 +3306,7 @@ export function EbookReaderPane({
                   {error && (
                     <p
                       role="alert"
-                      className="mt-4 rounded-xl bg-[var(--danger-soft)] px-4 py-2 text-xs text-[var(--danger)]"
+                      className="mt-4 max-w-full rounded-xl bg-[var(--danger-soft)] px-4 py-2 text-xs text-[var(--danger)] [overflow-wrap:anywhere]"
                     >
                       {error}
                     </p>
@@ -4095,7 +4095,7 @@ export function EbookReaderPane({
                 data-testid="pdf-conversion-banner"
                 className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--ink)]"
               >
-                <div className="flex min-w-0 items-center gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
                   <span className="lbl shrink-0 rounded-full bg-[var(--sage-soft)] px-2 py-0.5 text-[10px] text-[var(--sage)]">
                     PDF → EPUB
                   </span>
@@ -4246,7 +4246,7 @@ export function EbookReaderPane({
                   </button>
                 </div>
 
-                <div className="flex-1 overflow-y-auto overscroll-contain p-3.5">
+                <div className="flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-3.5">
                   {drawerTab === "chapters" && tocItems.length > 0 && (
                     <ul className="space-y-1">
                       {tocItems.map((item, idx) => (
@@ -4257,7 +4257,7 @@ export function EbookReaderPane({
                               void epubRenditionRef.current?.display?.(item.href);
                               setTocOpen(false);
                             }}
-                            className="serif w-full rounded-lg px-2.5 py-2 text-left text-sm text-[var(--ink)] hover:bg-[var(--surface)]"
+                            className="serif w-full rounded-lg px-2.5 py-2 text-left text-sm text-[var(--ink)] [overflow-wrap:anywhere] hover:bg-[var(--surface)]"
                           >
                             {item.label}
                           </button>
@@ -4389,7 +4389,7 @@ export function EbookReaderPane({
                           <div className="space-y-4">
                             {drawerGroups.map((group) => (
                               <div key={group.key}>
-                                <p className="lbl mb-1.5 text-[9.5px] text-[var(--muted)]">
+                                <p className="lbl mb-1.5 max-w-full truncate text-[9.5px] text-[var(--muted)]">
                                   {group.label}
                                 </p>
                                 <ul className="space-y-2">
@@ -4408,7 +4408,7 @@ export function EbookReaderPane({
                                           borderLeft: `3px solid ${pal.swatch}`
                                         }}
                                       >
-                                        <p className="serif text-sm leading-relaxed text-[var(--ink)]">
+                                        <p className="serif text-sm leading-relaxed text-[var(--ink)] [overflow-wrap:anywhere]">
                                           &ldquo;{ann.text}&rdquo;
                                         </p>
                                         {drawerShowNotes && annNotes.length > 0 && (
@@ -4416,7 +4416,7 @@ export function EbookReaderPane({
                                             {annNotes.map((n) => (
                                               <li
                                                 key={n.id}
-                                                className="rounded-lg border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 py-2 text-xs leading-relaxed text-[var(--ink)]"
+                                                className="rounded-lg border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 py-2 text-xs leading-relaxed text-[var(--ink)] [overflow-wrap:anywhere]"
                                               >
                                                 {n.text}
                                               </li>
@@ -4597,7 +4597,7 @@ export function EbookReaderPane({
                                 key={q.id}
                                 className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3"
                               >
-                                <p className="serif text-sm leading-relaxed italic text-[var(--ink)]">
+                                <p className="serif text-sm leading-relaxed italic text-[var(--ink)] [overflow-wrap:anywhere]">
                                   &ldquo;{q.text}&rdquo;
                                 </p>
                                 <div className="mt-2 flex items-center justify-between gap-2">
@@ -4675,7 +4675,7 @@ export function EbookReaderPane({
                       {!inBookSearching &&
                         inBookSearchDone &&
                         inBookSearchHits.length === 0 && (
-                          <p className="py-4 text-center text-xs text-[var(--muted)]">
+                          <p className="py-4 text-center text-xs text-[var(--muted)] [overflow-wrap:anywhere]">
                             No passages matched &ldquo;{inBookSearchQuery.trim()}&rdquo;.
                           </p>
                         )}
@@ -4729,10 +4729,10 @@ export function EbookReaderPane({
                                         : "border-[var(--hairline)] bg-[var(--surface)] hover:border-[var(--cobalt)]"
                                     }`}
                                   >
-                                    <span className="lbl mb-1 block text-[9.5px] text-[var(--muted)]">
+                                    <span className="lbl mb-1 block max-w-full truncate text-[9.5px] text-[var(--muted)]">
                                       {hit.locationLabel}
                                     </span>
-                                    <span>
+                                    <span className="[overflow-wrap:anywhere]">
                                       {hit.before}
                                       {hit.match && (
                                         <mark className="rounded bg-[#F2C14E]/45 px-0.5 text-[var(--ink)]">
@@ -4806,13 +4806,13 @@ export function EbookReaderPane({
                       </form>
 
                       {dictionaryLoading && (
-                        <p className="py-4 text-center text-xs text-[var(--muted)]">
+                        <p className="py-4 text-center text-xs text-[var(--muted)] [overflow-wrap:anywhere]">
                           Looking up &ldquo;{dictionaryQuery.trim()}&rdquo;...
                         </p>
                       )}
 
                       {!dictionaryLoading && dictionaryError && (
-                        <p className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2.5 text-xs text-[var(--terracotta)]">
+                        <p className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2.5 text-xs text-[var(--terracotta)] [overflow-wrap:anywhere]">
                           {dictionaryError}
                         </p>
                       )}
@@ -4821,7 +4821,7 @@ export function EbookReaderPane({
                         !dictionaryError &&
                         dictionaryResult &&
                         !dictionaryResult.found && (
-                          <p className="py-4 text-center text-xs text-[var(--muted)]">
+                          <p className="py-4 text-center text-xs text-[var(--muted)] [overflow-wrap:anywhere]">
                             No definition found for &ldquo;{dictionaryResult.query}&rdquo;.
                           </p>
                         )}
@@ -4836,17 +4836,17 @@ export function EbookReaderPane({
                               <span className="lbl text-[9.5px] text-[var(--muted)]">
                                 Plain Meaning
                               </span>
-                              <p className="serif mt-1 text-xs leading-relaxed text-[var(--ink)]">
+                              <p className="serif mt-1 text-xs leading-relaxed text-[var(--ink)] [overflow-wrap:anywhere]">
                                 {dictionaryResult.sentenceExplanation.plainMeaning}
                               </p>
 
                               {dictionaryResult.sentenceExplanation
                                 .indonesianTranslation && (
-                                <div className="mt-2.5 rounded-lg border border-[var(--cobalt)]/30 bg-[var(--cobalt)]/8 px-2.5 py-1.5">
+                                <div className="mt-2.5 rounded-lg border border-[var(--cobalt)]/30 bg-[var(--cobalt)]/8 px-2.5 py-1.5 [overflow-wrap:anywhere]">
                                   <span className="lbl mr-1.5 text-[9px] text-[var(--cobalt)]">
                                     Indonesian
                                   </span>
-                                  <span className="serif text-xs font-medium text-[var(--ink)]">
+                                  <span className="serif text-xs font-medium text-[var(--ink)] [overflow-wrap:anywhere]">
                                     {
                                       dictionaryResult.sentenceExplanation
                                         .indonesianTranslation
@@ -4903,11 +4903,11 @@ export function EbookReaderPane({
                                         }}
                                         className="inline-flex max-w-full flex-col items-start rounded-lg border border-[var(--hairline)] bg-[var(--paper)] px-2.5 py-1.5 text-left transition-colors hover:border-[var(--cobalt)]"
                                       >
-                                        <span className="serif text-xs font-semibold text-[var(--ink)]">
+                                        <span className="serif max-w-full text-xs font-semibold text-[var(--ink)] [overflow-wrap:anywhere]">
                                           {kw.word}
                                         </span>
                                         {kw.meaning && (
-                                          <span className="line-clamp-2 text-[10.5px] leading-snug text-[var(--muted)]">
+                                          <span className="line-clamp-2 max-w-full text-[10.5px] leading-snug text-[var(--muted)] [overflow-wrap:anywhere]">
                                             {kw.meaning}
                                           </span>
                                         )}
@@ -4932,7 +4932,7 @@ export function EbookReaderPane({
                               <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0">
                                   <div className="flex flex-wrap items-baseline gap-2">
-                                    <h3 className="serif text-base font-semibold text-[var(--ink)]">
+                                    <h3 className="serif text-base font-semibold text-[var(--ink)] [overflow-wrap:anywhere]">
                                       {dictionaryResult.word}
                                     </h3>
                                     {dictionaryResult.phonetic && (
@@ -4960,7 +4960,7 @@ export function EbookReaderPane({
                                     <span className="lbl mr-1.5 text-[9px] text-[var(--cobalt)]">
                                       ID
                                     </span>
-                                    <span className="serif text-xs font-medium text-[var(--ink)]">
+                                    <span className="serif text-xs font-medium text-[var(--ink)] [overflow-wrap:anywhere]">
                                       {dictionaryResult.indonesianTranslation}
                                     </span>
                                   </div>
@@ -4999,7 +4999,7 @@ export function EbookReaderPane({
                                       {meaning.definitions.map((def, dIdx) => (
                                         <li
                                           key={dIdx}
-                                          className="serif text-xs leading-relaxed text-[var(--ink)]"
+                                          className="serif text-xs leading-relaxed text-[var(--ink)] [overflow-wrap:anywhere]"
                                         >
                                           <p>{def.definition}</p>
                                           {def.example && (
@@ -5063,7 +5063,7 @@ export function EbookReaderPane({
 
             {loading && (
               <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-1.5 bg-[var(--sheet)]/85 px-6 text-center">
-                <p className="serif text-base text-[var(--muted)]">
+                <p className="serif max-w-full text-base text-[var(--muted)] [overflow-wrap:anywhere]">
                   Opening {book.ebookFileName || book.title}...
                 </p>
                 {loadProgress && loadProgress.total > 0 && (
@@ -5296,7 +5296,7 @@ export function EbookReaderPane({
                         data-testid="pdf-selectable-text"
                         onMouseUp={handlePdfTextSelection}
                         onTouchEnd={handlePdfTextSelection}
-                        className="serif mt-2.5 select-text text-sm leading-relaxed"
+                        className="serif mt-2.5 select-text text-sm leading-relaxed [overflow-wrap:anywhere]"
                       >
                         {pdfPageText}
                       </p>
@@ -5642,7 +5642,7 @@ export function EbookReaderPane({
                 {selectedPassage ? (
                   <div className="flex flex-col gap-2 sm:gap-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="serif line-clamp-1 min-w-0 flex-1 text-xs italic text-[var(--ink)] sm:line-clamp-2">
+                      <p className="serif line-clamp-1 min-w-0 flex-1 text-xs italic text-[var(--ink)] [overflow-wrap:anywhere] sm:line-clamp-2">
                         &ldquo;{selectedPassage.text}&rdquo;
                       </p>
                       <button
@@ -5820,7 +5820,7 @@ export function EbookReaderPane({
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
-                            <p className="serif line-clamp-2 text-xs italic text-[var(--muted)]">
+                            <p className="serif line-clamp-2 text-xs italic text-[var(--muted)] [overflow-wrap:anywhere]">
                               &ldquo;{activeAnnotation.annotation.text}&rdquo;
                             </p>
                           </div>
@@ -5895,7 +5895,7 @@ export function EbookReaderPane({
                                   ) : (
                                     <div className="flex items-start justify-between gap-2">
                                       <div className="min-w-0 flex-1">
-                                        <p className="whitespace-pre-wrap leading-relaxed">
+                                        <p className="whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]">
                                           {noteItem.text}
                                         </p>
                                         <p className="mono mt-1 text-[9.5px] text-[var(--muted)]">

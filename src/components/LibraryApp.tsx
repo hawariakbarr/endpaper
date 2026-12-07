@@ -1024,7 +1024,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
       className={
         viewMode === "shelf"
           ? "relative h-[100dvh] w-full overflow-hidden bg-[var(--paper)]"
-          : "relative min-h-[100dvh] w-full bg-[var(--paper)]"
+          : "relative min-h-[100dvh] w-full overflow-x-hidden bg-[var(--paper)]"
       }
     >
       {/* Editorial Top Bar */}
@@ -1152,13 +1152,13 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
             <button
               type="button"
               onClick={() => setShowAccountModal(true)}
-              className="lbl box-btn hidden h-9 px-2.5 md:inline-flex"
+              className="lbl box-btn hidden h-9 max-w-[190px] px-2.5 md:inline-flex"
               aria-label="Account"
               data-testid="desktop-account-btn"
               title={currentUser.displayName || currentUser.email}
             >
-              <UserCircle size={16} />
-              <span className="hidden lg:inline">
+              <UserCircle size={16} className="shrink-0" />
+              <span className="hidden max-w-[140px] truncate lg:inline">
                 {currentUser.displayName || currentUser.username || "Account"}
               </span>
             </button>

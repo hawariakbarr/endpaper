@@ -731,13 +731,20 @@ export function Bookshelf3D({
             <div className="shelf-caption" aria-live="polite">
               <button
                 type="button"
-                className="group flex flex-col items-center gap-2 focus-visible:outline-2"
+                data-testid="shelf-caption-btn"
+                className="group flex w-full max-w-full min-w-0 flex-col items-center gap-2 focus-visible:outline-2"
                 onClick={() => onOpenBook(focusedBook)}
               >
-                <h1 className="shelf-cap-title transition-colors duration-200 group-hover:text-[var(--cobalt)]">
+                <h1
+                  title={focusedBook.title}
+                  className="shelf-cap-title transition-colors duration-200 group-hover:text-[var(--cobalt)]"
+                >
                   {focusedBook.title}
                 </h1>
-                <span className="lbl shelf-cap-author">
+                <span
+                  title={focusedBook.authors.join(", ")}
+                  className="lbl shelf-cap-author max-w-full truncate"
+                >
                   {focusedBook.authors.join(", ")}
                 </span>
                 <div className="lbl shelf-cap-meta">

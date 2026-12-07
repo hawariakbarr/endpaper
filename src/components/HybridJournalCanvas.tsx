@@ -1394,7 +1394,7 @@ export function HybridJournalCanvas({
                       onClick={() => setEditingNoteId(note.id)}
                       style={{ color: note.color }}
                       title="Tap to edit OCR text"
-                      className={`serif cursor-text whitespace-pre-wrap text-[15px] italic leading-snug ${
+                      className={`serif cursor-text whitespace-pre-wrap text-[15px] italic leading-snug [overflow-wrap:anywhere] ${
                         isEmptyNote ? "opacity-65" : ""
                       }`}
                     >
@@ -1484,11 +1484,11 @@ export function HybridJournalCanvas({
                 key={q.id}
                 className="group flex items-start justify-between gap-3 border-l-2 border-[var(--cobalt)] pl-3.5"
               >
-                <div>
-                  <p className="serif text-[15px] italic leading-relaxed text-[var(--ink)]">
+                <div className="min-w-0 flex-1">
+                  <p className="serif text-[15px] italic leading-relaxed text-[var(--ink)] [overflow-wrap:anywhere]">
                     &ldquo;{q.text}&rdquo;
                   </p>
-                  <p className="mono mt-1 text-[10.5px] text-[var(--muted)]">
+                  <p className="mono mt-1 text-[10.5px] text-[var(--muted)] [overflow-wrap:anywhere]">
                     {q.location ? `${q.location} · ` : ""}
                     {q.source.toUpperCase()}
                   </p>
