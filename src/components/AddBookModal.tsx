@@ -872,7 +872,7 @@ export function AddBookModal({
 
         {/* Mode selector tabs */}
         {!draft && !activeAttachJob && !localUpload && (
-          <div className="tabs-scroll flex shrink-0 overflow-x-auto border-b border-[var(--hairline)] px-3 pt-2.5 sm:px-6 sm:pt-3">
+          <div className="flex shrink-0 overflow-x-auto border-b border-[var(--hairline)] px-3 pt-2.5 [scrollbar-width:none] sm:px-6 sm:pt-3 [&::-webkit-scrollbar]:hidden">
             {(
               [
                 { id: "search", shortLabel: "Search", label: "AI & Title Search" },

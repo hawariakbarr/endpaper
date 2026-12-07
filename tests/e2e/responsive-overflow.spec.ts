@@ -392,6 +392,21 @@ test.describe.serial("Responsive Text Overflow & Long Metadata Regression", () =
         `${vp.name} AddBookModal candidate title vs SELECT`
       );
 
+      const uploadTabBtn = addDialog.getByRole("button", { name: /upload file/i });
+      await uploadTabBtn.click();
+      await expect(addDialog.getByText(/BROWSE FILES/i)).toBeVisible();
+      await assertNoHorizontalOverflow(page, `${vp.name} AddBookModal upload after search`);
+      await assertNoOverlap(
+        addDialog.locator("#add-book-heading"),
+        uploadTabBtn,
+        `${vp.name} AddBookModal header vs upload tab`
+      );
+      await assertNoOverlap(
+        uploadTabBtn,
+        addDialog.getByRole("button", { name: /BROWSE FILES/i }),
+        `${vp.name} AddBookModal upload tab vs dropzone`
+      );
+
       await addDialog.getByRole("button", { name: /manual/i }).click();
       await addDialog.locator("input[required]").first().fill(UNBROKEN_TITLE);
       await assertNoHorizontalOverflow(page, `${vp.name} AddBookModal manual draft`);
