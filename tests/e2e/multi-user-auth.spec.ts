@@ -305,4 +305,33 @@ test.describe.serial("Multi-User Auth, Isolation & Responsive E2E", () => {
 
     guard.assertClean();
   });
+
+  test("4. Updating display name updates header immediately without manual refresh", async ({
+    page
+  }) => {
+    const guard = attachRuntimeGuards(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+
+    await page.locator("#auth-identifier").fill("alice");
+    await page.locator("#auth-password").fill("AliceFinal789!");
+    await page.getByRole("button", { name: /^sign in$/i }).click();
+    await expect(page.getByTestId("bookshelf-3d")).toBeVisible({
+      timeout: 15_000
+    });
+
+    await openAccountModal(page);
+    await page.getByRole("button", { name: /^edit$/i }).click();
+    await page.locator("#account-display-name").fill("Alice Updated");
+    await page.getByRole("button", { name: /save profile/i }).click();
+
+    await expect(page.locator("[role='status']")).toContainText(/profile updated/i);
+    await expect(page.getByTestId("desktop-account-btn")).toContainText("Alice Updated");
+    await expect(page.getByTestId("desktop-account-btn")).toHaveAttribute(
+      "title",
+      "Alice Updated"
+    );
+
+    guard.assertClean();
+  });
 });

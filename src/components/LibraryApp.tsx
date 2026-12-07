@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   Books,
   EnvelopeSimple,
@@ -92,9 +93,13 @@ function saveDismissedJobIds(ids: Set<string>, userId?: string): void {
 }
 
 export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
+  const router = useRouter();
   const [activeUser, setActiveUser] = useState<AuthenticatedUser | null>(
     currentUser ?? null
   );
+  useEffect(() => {
+    setActiveUser(currentUser ?? null);
+  }, [currentUser]);
   const isOwner = Boolean(activeUser?.isOwner);
   const [snapshot, setSnapshot] = useState<LibrarySnapshot>(initialSnapshot);
   const [viewMode, setViewMode] = useState<"shelf" | "index">("shelf");
@@ -1063,7 +1068,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
               }
               className="lbl box-btn hidden md:inline-flex"
               title={
-                currentUser?.isOwner
+                isOwner
                   ? "Open Mila's permanent Personal Journal"
                   : "Open your Personal Journal"
               }
@@ -1148,18 +1153,18 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
             )}
           </button>
 
-          {currentUser && (
+          {activeUser && (
             <button
               type="button"
               onClick={() => setShowAccountModal(true)}
               className="lbl box-btn hidden h-9 max-w-[190px] px-2.5 md:inline-flex"
               aria-label="Account"
               data-testid="desktop-account-btn"
-              title={currentUser.displayName || currentUser.email}
+              title={activeUser.displayName || activeUser.email}
             >
               <UserCircle size={16} className="shrink-0" />
               <span className="hidden max-w-[140px] truncate lg:inline">
-                {currentUser.displayName || currentUser.username || "Account"}
+                {activeUser.displayName || activeUser.username || "Account"}
               </span>
             </button>
           )}
@@ -1267,7 +1272,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
             onClick={() => setOpenBookState({ bookId: personalJournalBook.id })}
             className="mobile-dock-btn"
             aria-label={
-              currentUser?.isOwner
+              isOwner
                 ? "Open Mila's journal"
                 : "Open Personal Journal"
             }
@@ -1319,7 +1324,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
           </button>
         )}
 
-        {currentUser && (
+        {activeUser && (
           <button
             type="button"
             onClick={() => setShowAccountModal(true)}
@@ -1360,12 +1365,16 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
           open={showAccountModal}
           onClose={() => setShowAccountModal(false)}
           user={activeUser}
-          onPasswordSet={() =>
+          onPasswordSet={() => {
             setActiveUser((prev) =>
               prev ? { ...prev, hasPassword: true } : prev
-            )
-          }
-          onProfileUpdated={(updated) => setActiveUser(updated)}
+            );
+            router.refresh();
+          }}
+          onProfileUpdated={(updated) => {
+            setActiveUser(updated);
+            router.refresh();
+          }}
         />
       )}
 
