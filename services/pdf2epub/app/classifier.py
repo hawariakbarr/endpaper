@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import pymupdf
+
 from app.models import DetectedType
 from app.subprocess_util import run_with_timeout
 
@@ -38,6 +40,7 @@ class ClassificationResult:
     title: str | None = None
     author: str | None = None
     producer: str | None = None
+    prefer_image_layout: bool = False
 
 
 def score_classification(font_count: int, alnum_per_page: float) -> DetectedType:
@@ -121,6 +124,83 @@ def count_alnum_chars(text: str) -> int:
     return len(re.findall(r"[A-Za-z0-9]", text))
 
 
+def _detect_illustrated_book(
+    pdf_path: Path,
+    *,
+    pages: int,
+    detected: DetectedType,
+) -> bool:
+    """Return True when a non-TEXT PDF is a sparse-text color picture book or comic.
+
+    Runs only for SCANNED/MIXED PDFs up to 120 pages so normal text novels and
+    grayscale scanned books stay on the reflowable path.
+    """
+    if detected == DetectedType.TEXT or pages <= 0 or pages > 120:
+        return False
+
+    try:
+        doc = pymupdf.open(str(pdf_path))
+    except Exception:  # noqa: BLE001
+        return False
+
+    try:
+        n = len(doc)
+        if n == 0:
+            return False
+        # Sample up to 6 evenly spaced pages for fast bbox image coverage
+        sample_indices = sorted(
+            {min(n - 1, int(round(i * (n - 1) / max(1, min(6, n) - 1)))) for i in range(min(6, n))}
+        )
+        full_img_pages = 0
+        for idx in sample_indices:
+            page = doc[idx]
+            page_area = max(1.0, page.rect.width * page.rect.height)
+            max_cov = 0.0
+            for info in page.get_image_info(xrefs=True):
+                rect = pymupdf.Rect(info["bbox"]) & page.rect
+                max_cov = max(max_cov, (rect.width * rect.height) / page_area)
+            if max_cov >= 0.60:
+                full_img_pages += 1
+
+        if (full_img_pages / len(sample_indices)) < 0.70:
+            return False
+
+        # Sample up to 3 interior pages at tiny 12 DPI to distinguish color picture
+        # books from B&W/grayscale scanned text novels.
+        if n <= 3:
+            color_indices = list(range(n))
+        else:
+            color_indices = sorted(
+                {max(0, min(n - 1, int(n * frac))) for frac in (0.25, 0.5, 0.75)}
+            )
+
+        color_ratios: list[float] = []
+        for idx in color_indices:
+            pix = doc[idx].get_pixmap(dpi=12, alpha=False)
+            samples = pix.samples
+            if not samples:
+                continue
+            rs, gs, bs = samples[0::3], samples[1::3], samples[2::3]
+            colorful = sum(
+                1 for r_, g_, b_ in zip(rs, gs, bs) if max(r_, g_, b_) - min(r_, g_, b_) > 25
+            )
+            color_ratios.append(colorful / max(1, len(rs)))
+
+        if not color_ratios:
+            return False
+        color_ratios.sort()
+        median_color = color_ratios[len(color_ratios) // 2]
+
+        if detected == DetectedType.MIXED:
+            return median_color >= 0.08
+        # SCANNED (no text layer): require stronger color density and <= 80 pages
+        return pages <= 80 and median_color >= 0.12
+    except Exception:  # noqa: BLE001
+        return False
+    finally:
+        doc.close()
+
+
 def classify_pdf(
     pdf_path: Path,
     *,
@@ -147,6 +227,9 @@ def classify_pdf(
     probe_text = text_res.stdout if text_res.returncode == 0 else ""
     score = count_alnum_chars(probe_text) / float(max(1, text_probe_pages))
     detected = score_classification(font_count, score)
+    prefer_image_layout = _detect_illustrated_book(
+        pdf_path, pages=info.pages, detected=detected
+    )
 
     return ClassificationResult(
         detected_type=detected,
@@ -156,4 +239,5 @@ def classify_pdf(
         title=info.title,
         author=info.author,
         producer=info.producer,
+        prefer_image_layout=prefer_image_layout,
     )

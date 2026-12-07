@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-import fitz
+import pymupdf as fitz
 
 from app.epub_builder import FixedLayoutPage, build_fixed_layout_epub
 from app.logging_util import log_job
@@ -18,6 +18,7 @@ def run_image_pipeline(
     *,
     dpi: int = 150,
     jpeg_quality: int = 80,
+    max_dim: int = 1600,
 ) -> Path:
     total_pages = ctx.classification.pages
     pages_dir = ctx.work_dir / "fxl_pages"
@@ -31,6 +32,10 @@ def run_image_pipeline(
         for page_num in range(1, total_pages + 1):
             ctx.check_canceled()
 
+            page_rect = doc[page_num - 1].rect
+            longest_pt = max(page_rect.width, page_rect.height, 1.0)
+            effective_dpi = max(72, min(dpi, int(round(max_dim * 72.0 / longest_pt))))
+
             prefix = pages_dir / f"p{page_num:05d}"
             rendered_jpgs: list[Path] = []
             try:
@@ -42,7 +47,7 @@ def run_image_pipeline(
                         "-l",
                         str(page_num),
                         "-r",
-                        str(dpi),
+                        str(effective_dpi),
                         "-jpeg",
                         "-jpegopt",
                         f"quality={jpeg_quality}",
@@ -54,11 +59,10 @@ def run_image_pipeline(
                 rendered_jpgs = sorted(pages_dir.glob(f"{prefix.name}*.jpg"))
                 if res.returncode == 0 and rendered_jpgs:
                     jpg_bytes = rendered_jpgs[0].read_bytes()
-                    page_rect = doc[page_num - 1].rect
-                    w = int(round(page_rect.width * dpi / 72.0))
-                    h = int(round(page_rect.height * dpi / 72.0))
+                    w = int(round(page_rect.width * effective_dpi / 72.0))
+                    h = int(round(page_rect.height * effective_dpi / 72.0))
                 else:
-                    pix = doc[page_num - 1].get_pixmap(dpi=dpi, alpha=False)
+                    pix = doc[page_num - 1].get_pixmap(dpi=effective_dpi, alpha=False)
                     jpg_bytes = pix.tobytes("jpeg", jpg_quality=jpeg_quality)
                     w, h = pix.width, pix.height
             finally:

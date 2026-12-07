@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-import fitz
+import pymupdf as fitz
 
 from app.classifier import count_alnum_chars
 from app.db import increment_ocr_pages_total
@@ -33,6 +33,9 @@ logger = logging.getLogger("pdf2epub.ocr_pdf")
 OCR_LANG_RE = re.compile(r"^[a-z]{2,3}(?:\+[a-z]{2,3})*$")
 
 
+MIN_OCR_MEAN_CONFIDENCE = 45.0
+
+
 @dataclass(frozen=True)
 class PageOcrResult:
     page_num: int
@@ -40,6 +43,65 @@ class PageOcrResult:
     used_ocr: bool
     ocr_failed: bool = False
     fallback_jpeg: bytes | None = None
+    mean_confidence: float | None = None
+    low_confidence_swapped: bool = False
+
+
+def _parse_tesseract_tsv(tsv_output: str) -> tuple[str, float | None]:
+    """Parse Tesseract TSV into paragraph-grouped text and mean word confidence."""
+    lines = tsv_output.splitlines()
+    if not lines or not lines[0].startswith("level\t"):
+        return strip_control_chars(tsv_output).strip(), None
+
+    paragraphs: dict[tuple[int, int], list[list[str]]] = {}
+    para_order: list[tuple[int, int]] = []
+    line_map: dict[tuple[int, int, int], list[str]] = {}
+    confs: list[float] = []
+
+    for row in lines[1:]:
+        cols = row.split("\t")
+        if len(cols) < 12:
+            continue
+        word = strip_control_chars(cols[11]).strip()
+        if not word:
+            continue
+        try:
+            block_num = int(cols[2])
+            par_num = int(cols[3])
+            line_num = int(cols[4])
+            conf = float(cols[10])
+        except ValueError:
+            continue
+        if conf >= 0:
+            confs.append(conf)
+        p_key = (block_num, par_num)
+        l_key = (block_num, par_num, line_num)
+        if p_key not in paragraphs:
+            paragraphs[p_key] = []
+            para_order.append(p_key)
+        if l_key not in line_map:
+            words_list: list[str] = []
+            line_map[l_key] = words_list
+            paragraphs[p_key].append(words_list)
+        line_map[l_key].append(word)
+
+    rendered_paras: list[str] = []
+    for p_key in para_order:
+        joined_lines: list[str] = []
+        for words in paragraphs[p_key]:
+            line_text = " ".join(words).strip()
+            if not line_text:
+                continue
+            if joined_lines and joined_lines[-1].endswith("-") and line_text[0].islower():
+                joined_lines[-1] = joined_lines[-1][:-1] + line_text
+            else:
+                joined_lines.append(line_text)
+        para_str = " ".join(joined_lines).strip()
+        if para_str:
+            rendered_paras.append(para_str)
+
+    mean_conf = round(sum(confs) / len(confs), 1) if confs else None
+    return "\n\n".join(rendered_paras), mean_conf
 
 
 def sanitize_ocr_lang(raw: str | None, default: str = "eng") -> str:
@@ -163,6 +225,7 @@ def _ocr_single_page(
                 "1",
                 "--psm",
                 "3",
+                "tsv",
             ],
             timeout_sec=timeout_sec,
             env={"OMP_THREAD_LIMIT": str(max(1, threads))},
@@ -170,10 +233,22 @@ def _ocr_single_page(
         if ocr_res.returncode != 0:
             return _failed_ocr_page(pdf_path, page_num)
 
-        text = strip_control_chars(ocr_res.stdout).strip()
+        text, mean_conf = _parse_tesseract_tsv(ocr_res.stdout)
         fallback_jpeg: bytes | None = None
+        low_confidence_swapped = False
+
+        # Swap garbled low-confidence OCR pages to clean page images instead of junk text
+        if (
+            mean_conf is not None
+            and mean_conf < MIN_OCR_MEAN_CONFIDENCE
+            and _page_has_visual_content(pdf_path, page_num)
+        ):
+            fallback_jpeg = _render_downscaled_page_jpeg(pdf_path, page_num)
+            if fallback_jpeg:
+                text = ""
+                low_confidence_swapped = True
         # Embed page image ONLY if page has <10 alnum chars AND real visual content (skip blank pages)
-        if not has_meaningful_text(text, min_alnum=10) and _page_has_visual_content(
+        elif not has_meaningful_text(text, min_alnum=10) and _page_has_visual_content(
             pdf_path, page_num
         ):
             fallback_jpeg = _render_downscaled_page_jpeg(pdf_path, page_num)
@@ -184,6 +259,8 @@ def _ocr_single_page(
             used_ocr=True,
             ocr_failed=False,
             fallback_jpeg=fallback_jpeg,
+            mean_confidence=mean_conf,
+            low_confidence_swapped=low_confidence_swapped,
         )
     except SubprocessTimeoutError:
         return _failed_ocr_page(pdf_path, page_num)

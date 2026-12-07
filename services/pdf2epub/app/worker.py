@@ -101,9 +101,16 @@ def run_stub_pipeline(settings: Settings, job: JobRecord) -> None:
     set_state(settings.db_path, job.id, JobState.DONE, progress_phase="done")
 
 
-def _resolve_effective_mode(requested: JobMode, detected: DetectedType) -> JobMode:
+def _resolve_effective_mode(
+    requested: JobMode,
+    detected: DetectedType,
+    *,
+    prefer_image_layout: bool = False,
+) -> JobMode:
     if requested != JobMode.AUTO:
         return requested
+    if prefer_image_layout:
+        return JobMode.IMAGE
     if detected == DetectedType.TEXT:
         return JobMode.TEXT
     return JobMode.OCR
@@ -130,7 +137,11 @@ def run_real_pipeline(settings: Settings, job: JobRecord) -> None:
     except InvalidPdfStructureError as exc:
         raise JobPipelineError(ErrorCode.INVALID_PDF, str(exc)) from exc
 
-    effective_mode = _resolve_effective_mode(job.mode, classification.detected_type)
+    effective_mode = _resolve_effective_mode(
+        job.mode,
+        classification.detected_type,
+        prefer_image_layout=classification.prefer_image_layout,
+    )
     work_dir = job_work_dir(settings, job.id)
     work_dir.mkdir(parents=True, exist_ok=True)
     staged_epub = work_dir / "book.epub"

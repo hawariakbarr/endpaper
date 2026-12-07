@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-import fitz
+import pymupdf as fitz
 from ebooklib import epub
 
 from app.subprocess_util import run_with_timeout
@@ -19,23 +19,44 @@ ALNUM_RE = re.compile(r"[A-Za-z0-9]")
 DEFAULT_STYLE_CSS = """
 body {
   font-family: Georgia, "Times New Roman", serif;
-  line-height: 1.5;
-  max-width: 40em;
-  margin: 1em auto;
-  padding: 0 1em;
+  line-height: 1.6;
+  margin: 0;
+  padding: 0;
 }
 h1, h2, h3 {
-  line-height: 1.25;
-  margin-top: 1.4em;
-  margin-bottom: 0.6em;
+  line-height: 1.3;
+  margin-top: 1.5em;
+  margin-bottom: 0.75em;
+  text-indent: 0;
+  page-break-after: avoid;
+  break-after: avoid;
+}
+h1 {
+  font-size: 1.45em;
+}
+h2 {
+  font-size: 1.18em;
 }
 p {
-  margin: 0.6em 0;
+  margin: 0.35em 0;
+  text-indent: 1.4em;
   text-align: left;
+}
+p.first {
+  text-indent: 0;
+}
+hr.scene-break {
+  border: 0;
+  margin: 1.4em auto;
+  width: 30%;
+  border-top: 1px solid currentColor;
+  opacity: 0.35;
 }
 figure {
   margin: 1.2em auto;
   text-align: center;
+  page-break-inside: avoid;
+  break-inside: avoid;
 }
 figure img {
   max-width: 100%;
@@ -45,6 +66,7 @@ figure img {
 }
 .ocr-note {
   font-style: italic;
+  text-indent: 0;
   color: #555;
 }
 """.strip()
@@ -76,8 +98,11 @@ class ChapterImage:
 
 @dataclass(frozen=True)
 class ChapterBlock:
-    kind: Literal["p", "h2"]
-    text: str
+    kind: Literal["p", "h2", "hr", "img"]
+    text: str = ""
+    html_content: str | None = None
+    image_filename: str | None = None
+    image_alt: str | None = None
 
 
 @dataclass(frozen=True)
@@ -257,18 +282,44 @@ def _render_chapter_xhtml(chapter: ChapterContent, lang: str) -> str:
     if chapter.page_note:
         parts.append(f'<p class="ocr-note">{sanitize_text(chapter.page_note)}</p>')
 
+    placed_images: set[str] = set()
+    is_opening_para = True
+
     if chapter.blocks:
         for blk in chapter.blocks:
-            if not blk.text.strip():
+            if blk.kind == "hr":
+                parts.append('<hr class="scene-break"/>')
+                is_opening_para = True
                 continue
-            tag = "h2" if blk.kind == "h2" else "p"
-            parts.append(f"<{tag}>{sanitize_text(blk.text)}</{tag}>")
+            if blk.kind == "img" and blk.image_filename:
+                placed_images.add(blk.image_filename)
+                safe_alt = sanitize_text(blk.image_alt or "Illustration")
+                parts.append(
+                    f'<figure><img src="images/{html.escape(blk.image_filename, quote=True)}" '
+                    f'alt="{safe_alt}"/></figure>'
+                )
+                is_opening_para = True
+                continue
+            if not blk.text.strip() and not (blk.html_content and blk.html_content.strip()):
+                continue
+            if blk.kind == "h2":
+                parts.append(f"<h2>{sanitize_text(blk.text)}</h2>")
+                is_opening_para = True
+            else:
+                inner = blk.html_content if blk.html_content is not None else sanitize_text(blk.text)
+                cls = ' class="first"' if is_opening_para else ""
+                parts.append(f"<p{cls}>{inner}</p>")
+                is_opening_para = False
     else:
         for para in chapter.paragraphs:
             if para.strip():
-                parts.append(f"<p>{sanitize_text(para)}</p>")
+                cls = ' class="first"' if is_opening_para else ""
+                parts.append(f"<p{cls}>{sanitize_text(para)}</p>")
+                is_opening_para = False
 
     for img in chapter.images:
+        if img.filename in placed_images:
+            continue
         safe_alt = sanitize_text(img.alt or "Illustration")
         parts.append(
             f'<figure><img src="images/{html.escape(img.filename, quote=True)}" '

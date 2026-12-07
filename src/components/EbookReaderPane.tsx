@@ -3729,6 +3729,29 @@ export function EbookReaderPane({
                     Split Journal
                   </button>
 
+                  {hasSourcePdf &&
+                    pdfConversionEnabled &&
+                    onStartConversion &&
+                    (!activeConversionJob ||
+                      activeConversionJob.status === "completed" ||
+                      activeConversionJob.status === "failed" ||
+                      activeConversionJob.status === "canceled") && (
+                      <button
+                        type="button"
+                        data-testid="reconvert-epub-button"
+                        onClick={() =>
+                          onStartConversion(
+                            book.genre === "Manga and Comics" ? "image" : "auto"
+                          )
+                        }
+                        className="lbl box-btn hidden h-8 px-2.5 text-[10.5px] @min-[1200px]:inline-flex"
+                        title="Re-convert EPUB from the saved Source PDF"
+                        aria-label="Re-convert EPUB from Source PDF"
+                      >
+                        Re-convert
+                      </button>
+                    )}
+
                   <button
                     type="button"
                     disabled={uploading}
@@ -4000,6 +4023,38 @@ export function EbookReaderPane({
                             ? "Convert to Image EPUB"
                             : "Convert to EPUB"}
                         </button>
+                      )}
+                    {hasSourcePdf &&
+                      pdfConversionEnabled &&
+                      onStartConversion &&
+                      (!activeConversionJob ||
+                        activeConversionJob.status === "completed" ||
+                        activeConversionJob.status === "failed" ||
+                        activeConversionJob.status === "canceled") && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMobileSettingsOpen(false);
+                              onStartConversion(
+                                book.genre === "Manga and Comics" ? "image" : "auto"
+                              );
+                            }}
+                            className="lbl box-btn h-9 px-3 text-[10.5px]"
+                          >
+                            Re-convert EPUB
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMobileSettingsOpen(false);
+                              onStartConversion("image");
+                            }}
+                            className="lbl box-btn h-9 px-3 text-[10.5px]"
+                          >
+                            Image EPUB
+                          </button>
+                        </>
                       )}
                     <button
                       type="button"
