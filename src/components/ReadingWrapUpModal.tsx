@@ -2156,7 +2156,7 @@ function StorySlideContent({
             </span>
             {line?.location && (
               <span
-                className="mono truncate text-[9px] tracking-[0.1em] uppercase"
+                className="mono max-w-[55%] truncate text-[9px] tracking-[0.1em] uppercase"
                 style={{ color: palette.muted }}
               >
                 {line.location}

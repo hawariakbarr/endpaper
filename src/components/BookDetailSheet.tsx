@@ -1134,7 +1134,10 @@ export function BookDetailSheet({
           </div>
 
           {/* Segmented Pill Toggle: Birthday Story / Read / Notes / Journal / Book & Progress */}
-          <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5 sm:gap-1 sm:p-1">
+          <div
+            data-testid="book-detail-tabs"
+            className="flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5 sm:gap-1 sm:p-1"
+          >
             {book.isBirthdayEdition && (
               <button
                 type="button"

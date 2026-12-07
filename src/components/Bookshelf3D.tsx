@@ -743,7 +743,7 @@ export function Bookshelf3D({
                 </h1>
                 <span
                   title={focusedBook.authors.join(", ")}
-                  className="lbl shelf-cap-author max-w-full truncate"
+                  className="lbl shelf-cap-author"
                 >
                   {focusedBook.authors.join(", ")}
                 </span>

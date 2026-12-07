@@ -929,7 +929,6 @@ g.endpaper-ul-noted[data-color="rose"] line {
 
   .shelf-cap-title {
     font-size: clamp(20px, 5.2vw, 28px);
-    -webkit-line-clamp: 2;
   }
 }
 

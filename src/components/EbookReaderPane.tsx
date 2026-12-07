@@ -4936,7 +4936,7 @@ export function EbookReaderPane({
                                       {dictionaryResult.word}
                                     </h3>
                                     {dictionaryResult.phonetic && (
-                                      <span className="mono text-[11px] text-[var(--muted)]">
+                                      <span className="mono text-[11px] text-[var(--muted)] [overflow-wrap:anywhere]">
                                         {dictionaryResult.phonetic}
                                       </span>
                                     )}

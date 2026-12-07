@@ -179,6 +179,7 @@ export function BookCoverGraphic({
         }`}
       >
         <h3
+          title={book.title}
           className={`serif w-full text-left font-normal tracking-[-0.02em] [overflow-wrap:anywhere] ${
             compact
               ? "line-clamp-3 text-[9.5px] leading-[1.12]"
@@ -189,7 +190,10 @@ export function BookCoverGraphic({
           {book.title}
         </h3>
         {!compact && book.subtitle && (
-          <p className="lbl line-clamp-2 w-full text-[8.5px] leading-snug whitespace-normal [overflow-wrap:anywhere] opacity-75">
+          <p
+            title={book.subtitle}
+            className="lbl line-clamp-2 w-full text-[8.5px] leading-snug whitespace-normal [overflow-wrap:anywhere] opacity-75"
+          >
             {book.subtitle}
           </p>
         )}
