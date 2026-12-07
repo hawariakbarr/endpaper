@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+from collections import Counter
+from dataclasses import dataclass
+from difflib import SequenceMatcher
 import logging
 import re
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 import pymupdf as fitz
 
-from app.classifier import count_alnum_chars
+from app.classifier import count_alnum_chars, is_garbled_text
 from app.db import increment_ocr_pages_total
 from app.epub_builder import (
     ChapterContent,
@@ -31,9 +33,22 @@ from app.subprocess_util import SubprocessTimeoutError, run_with_timeout
 logger = logging.getLogger("pdf2epub.ocr_pdf")
 
 OCR_LANG_RE = re.compile(r"^[a-z]{2,3}(?:\+[a-z]{2,3})*$")
-
-
 MIN_OCR_MEAN_CONFIDENCE = 45.0
+PAGE_COUNTER_RE = re.compile(
+    r"^(?:[-–—·•]\s*)?(?:\d{1,4}\s*/\s*\d{1,4}|page\s+\d{1,4}(?:\s+of\s+\d{1,4})?|\d{1,4})(?:\s*[-–—·•])?$",
+    re.IGNORECASE,
+)
+SENTENCE_END_CHARS = frozenset('.!?:…"”’\u00bb)')
+DIALOGUE_OPEN_CHARS = frozenset('“”‘„«—–-')
+BACKMATTER_TOC_PREFIXES = (
+    "about the author",
+    "other books",
+    "also by",
+    "acknowledgment",
+    "copyright",
+    "permissions",
+    "title page",
+)
 
 
 @dataclass(frozen=True)
@@ -173,9 +188,20 @@ def _try_native_text_page(
     if res.returncode != 0:
         return None
     text = strip_control_chars(res.stdout).strip()
-    if count_alnum_chars(text) >= 60:
+    if count_alnum_chars(text) >= 60 and not is_garbled_text(text):
         return text
     return None
+
+
+def _page_has_large_scan_image(page: fitz.Page) -> bool:
+    page_area = max(1.0, float(page.rect.width) * float(page.rect.height))
+    for img in page.get_images(full=True):
+        xref = int(img[0])
+        for rect in page.get_image_rects(xref):
+            clipped = rect & page.rect
+            if (clipped.width * clipped.height) / page_area >= 0.65:
+                return True
+    return False
 
 
 def _ocr_single_page(
@@ -187,37 +213,50 @@ def _ocr_single_page(
     lang: str,
     threads: int,
     timeout_sec: float,
+    vector_page: fitz.Page | None = None,
 ) -> PageOcrResult:
     pages_dir.mkdir(parents=True, exist_ok=True)
     prefix = pages_dir / f"p{page_num:05d}"
-    rendered_pngs: list[Path] = []
+    temp_images: list[Path] = []
 
     try:
-        render_res = run_with_timeout(
-            [
-                "pdftoppm",
-                "-f",
-                str(page_num),
-                "-l",
-                str(page_num),
-                "-r",
-                str(dpi),
-                "-gray",
-                "-png",
-                str(pdf_path),
-                str(prefix),
-            ],
-            timeout_sec=timeout_sec,
-        )
-        rendered_pngs = sorted(pages_dir.glob(f"{prefix.name}*.png"))
-        if render_res.returncode != 0 or not rendered_pngs:
-            return _failed_ocr_page(pdf_path, page_num)
+        image_input: Path | None = None
+        if vector_page is not None:
+            # Sharp embedded vector typography renders cleanly & faster via MuPDF PGM at <=220 DPI
+            vec_dpi = min(dpi, 220)
+            pix = vector_page.get_pixmap(dpi=vec_dpi, colorspace=fitz.csGRAY, alpha=False)
+            pgm_path = pages_dir / f"{prefix.name}.pgm"
+            pgm_path.write_bytes(
+                f"P5\n{pix.width} {pix.height}\n255\n".encode("ascii") + bytes(pix.samples)
+            )
+            temp_images = [pgm_path]
+            image_input = pgm_path
+        else:
+            render_res = run_with_timeout(
+                [
+                    "pdftoppm",
+                    "-f",
+                    str(page_num),
+                    "-l",
+                    str(page_num),
+                    "-r",
+                    str(dpi),
+                    "-gray",
+                    "-png",
+                    str(pdf_path),
+                    str(prefix),
+                ],
+                timeout_sec=timeout_sec,
+            )
+            temp_images = sorted(pages_dir.glob(f"{prefix.name}*.png"))
+            if render_res.returncode != 0 or not temp_images:
+                return _failed_ocr_page(pdf_path, page_num)
+            image_input = temp_images[0]
 
-        png_path = rendered_pngs[0]
         ocr_res = run_with_timeout(
             [
                 "tesseract",
-                str(png_path),
+                str(image_input),
                 "stdout",
                 "-l",
                 lang,
@@ -265,31 +304,197 @@ def _ocr_single_page(
     except SubprocessTimeoutError:
         return _failed_ocr_page(pdf_path, page_num)
     finally:
-        for png in rendered_pngs or list(pages_dir.glob(f"{prefix.name}*.png")):
-            png.unlink(missing_ok=True)
+        for img in temp_images or list(pages_dir.glob(f"{prefix.name}.*")):
+            img.unlink(missing_ok=True)
+
+
+def _split_ocr_paragraphs(raw_text: str) -> list[str]:
+    """Group OCR text into paragraphs separated by blank lines, joining line wraps."""
+    cleaned = strip_control_chars(raw_text).replace("\r\n", "\n").replace("\r", "\n")
+    paras: list[str] = []
+    buf: list[str] = []
+    for raw_ln in cleaned.split("\n"):
+        ln = raw_ln.strip()
+        if not ln:
+            if buf:
+                paras.append(" ".join(buf))
+                buf.clear()
+        else:
+            if buf and buf[-1].endswith("-") and ln[0].islower():
+                buf[-1] = buf[-1][:-1] + ln
+            else:
+                buf.append(ln)
+    if buf:
+        paras.append(" ".join(buf))
+    return paras
+
+
+def _normalize_ocr_noise_key(para: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"\d+", "", para)).strip().lower()
+
+
+def _detect_repeating_ocr_edges(
+    page_paras: dict[int, list[str]],
+    total_pages: int,
+) -> frozenset[str]:
+    if total_pages < 8:
+        return frozenset()
+    counts: Counter[str] = Counter()
+    for paras in page_paras.values():
+        if not paras:
+            continue
+        edges = {paras[0], paras[-1]}
+        seen: set[str] = set()
+        for edge in edges:
+            key = _normalize_ocr_noise_key(edge)
+            if 2 <= len(key) <= 60:
+                seen.add(key)
+        for key in seen:
+            counts[key] += 1
+    threshold = max(4, int(total_pages * 0.15))
+    return frozenset(k for k, c in counts.items() if c >= threshold)
+
+
+def _is_ocr_noise_para(para: str, repeating_edges: frozenset[str]) -> bool:
+    stripped = para.strip()
+    if not stripped:
+        return True
+    if PAGE_COUNTER_RE.match(stripped):
+        return True
+    return _normalize_ocr_noise_key(stripped) in repeating_edges
+
+
+def _format_contents_title(raw: str) -> str:
+    clean = re.sub(r"\s+", " ", raw).strip()
+    letters = [c for c in clean if c.isalpha()]
+    if letters and (sum(1 for c in letters if c.isupper()) / len(letters)) >= 0.85:
+        return clean.title()
+    return clean
+
+
+def _build_ocr_outline_map(
+    raw_toc: list[list],
+    page_paras: dict[int, list[str]],
+    repeating_edges: frozenset[str],
+    total_pages: int,
+) -> tuple[dict[int, str], set[int]]:
+    """Resolve chapter boundaries & titles from PDF outline + CONTENTS pages."""
+    outline_titles: dict[int, str] = {}
+    blank_outline_pages: list[int] = []
+    contents_page: int | None = None
+
+    for entry in raw_toc:
+        if len(entry) < 3 or int(entry[0]) != 1:
+            continue
+        pnum = int(entry[2])
+        if not (1 <= pnum <= total_pages):
+            continue
+        raw_title = strip_control_chars(str(entry[1])).strip()
+        clean_title = "" if is_garbled_text(raw_title) else re.sub(r"\s+", " ", raw_title)
+
+        if pnum not in outline_titles and pnum not in blank_outline_pages:
+            if clean_title:
+                outline_titles[pnum] = clean_title
+                if clean_title.lower() == "contents":
+                    contents_page = pnum
+            else:
+                blank_outline_pages.append(pnum)
+
+    # Resolve blank outline entries from OCR'd CONTENTS pages if available
+    if blank_outline_pages and contents_page is not None:
+        end_contents = min(
+            contents_page + 6,
+            min((p for p in blank_outline_pages if p > contents_page), default=contents_page + 6),
+        )
+        toc_candidates: list[str] = []
+        for pg in range(contents_page, end_contents):
+            for para in page_paras.get(pg, []):
+                if _is_ocr_noise_para(para, repeating_edges):
+                    continue
+                low = para.strip().lower()
+                if low == "contents" or any(low.startswith(pref) for pref in BACKMATTER_TOC_PREFIXES):
+                    continue
+                if len(para.strip()) <= 160:
+                    toc_candidates.append(_format_contents_title(para))
+
+        if len(toc_candidates) >= len(blank_outline_pages):
+            for idx, pg in enumerate(blank_outline_pages):
+                outline_titles[pg] = toc_candidates[idx]
+        else:
+            for idx, pg in enumerate(blank_outline_pages):
+                outline_titles[pg] = (
+                    toc_candidates[idx] if idx < len(toc_candidates) else f"Section {idx + 1}"
+                )
+    else:
+        for idx, pg in enumerate(blank_outline_pages):
+            outline_titles[pg] = f"Section {idx + 1}"
+
+    return outline_titles, set(blank_outline_pages)
+
+
+def _join_ocr_paragraphs(prev: str, next_para: str) -> str:
+    prev_s = prev.rstrip()
+    next_s = next_para.lstrip()
+    if prev_s.endswith("-") and not prev_s.endswith("--") and next_s and next_s[0].islower():
+        return prev_s[:-1] + next_s
+    return f"{prev_s} {next_s}"
+
+
+def _should_merge_cross_page(prev_para: str, next_para: str) -> bool:
+    if not prev_para or not next_para:
+        return False
+    prev_end = prev_para.rstrip()[-1]
+    if prev_end in SENTENCE_END_CHARS:
+        return False
+    if next_para[0] in DIALOGUE_OPEN_CHARS:
+        return False
+    if is_heading_candidate(next_para, followed_by_blank=True):
+        return False
+    return True
 
 
 def _assemble_ocr_chapters(
     page_results: list[PageOcrResult],
     *,
+    raw_toc: list[list] | None = None,
     pages_per_chapter: int = 25,
 ) -> list[ChapterContent]:
+    total_pages = len(page_results)
+    page_paras: dict[int, list[str]] = {
+        pr.page_num: _split_ocr_paragraphs(pr.text) if pr.text else []
+        for pr in page_results
+    }
+    repeating_edges = _detect_repeating_ocr_edges(page_paras, total_pages)
+    outline_titles, blank_outline_pages = _build_ocr_outline_map(
+        raw_toc or [], page_paras, repeating_edges, total_pages
+    )
+
     chapters: list[ChapterContent] = []
     current: ChapterContent | None = None
     pages_in_current = 0
+    can_merge_prev_para = False
 
     def ensure_chapter(default_title: str) -> ChapterContent:
-        nonlocal current, pages_in_current
+        nonlocal current, pages_in_current, can_merge_prev_para
         if current is None:
             current = ChapterContent(title=default_title)
             pages_in_current = 0
+            can_merge_prev_para = False
         return current
 
     for pr in page_results:
+        if pr.page_num in outline_titles:
+            if current is not None and (current.paragraphs or current.images):
+                chapters.append(current)
+            current = ChapterContent(title=outline_titles[pr.page_num])
+            pages_in_current = 0
+            can_merge_prev_para = False
+
         if pr.ocr_failed:
             ch = ensure_chapter(f"Section {len(chapters) + 1}")
             note = f"[OCR failed on print page {pr.page_num}; original scan embedded below.]"
             ch.paragraphs.append(note)
+            can_merge_prev_para = False
             if pr.fallback_jpeg:
                 ch.images.append(
                     ChapterImage(
@@ -313,43 +518,89 @@ def _assemble_ocr_chapters(
                         alt=f"Page {pr.page_num} illustration",
                     )
                 )
+                can_merge_prev_para = False
                 pages_in_current += 1
             continue
 
-        lines = [ln.strip() for ln in pr.text.replace("\r\n", "\n").split("\n")]
-        first_non_empty_idx = next((i for i, ln in enumerate(lines) if ln), None)
-        started_new_chapter = False
+        cleaned_paras = [
+            p
+            for p in page_paras.get(pr.page_num, [])
+            if not _is_ocr_noise_para(p, repeating_edges)
+        ]
+        if not cleaned_paras:
+            continue
 
-        if first_non_empty_idx is not None:
-            first_line = lines[first_non_empty_idx]
-            followed_by_blank = (first_non_empty_idx + 1 < len(lines)) and (
-                not lines[first_non_empty_idx + 1]
-            )
-            if is_heading_candidate(first_line, followed_by_blank=followed_by_blank):
+        # On stylized blank-outline title pages matched from CONTENTS, drop fuzzy duplicate
+        # title fragments while preserving any genuine body prose paragraphs on that page.
+        if pr.page_num in blank_outline_pages and current is not None:
+            title_low = current.title.lower()
+            filtered_paras: list[str] = []
+            for p in cleaned_paras:
+                words = p.split()
+                p_low = p.lower()
+                sim = SequenceMatcher(None, p_low, title_low).ratio()
+                is_short_fragment = len(words) <= 10 and not p.rstrip().endswith(".")
+                is_fuzzy_title = len(words) <= 14 and sim >= 0.45
+                is_low_conf_art = (
+                    is_short_fragment
+                    and pr.mean_confidence is not None
+                    and pr.mean_confidence < 78.0
+                )
+                if not filtered_paras and (is_fuzzy_title or is_low_conf_art):
+                    continue
+                filtered_paras.append(p)
+            cleaned_paras = filtered_paras
+            if not cleaned_paras:
+                pages_in_current += 1
+                continue
+
+        # Heading-based split when document has no PDF outline
+        started_new_chapter = pr.page_num in outline_titles
+        if not outline_titles:
+            first_para = cleaned_paras[0]
+            if is_heading_candidate(first_para, followed_by_blank=len(cleaned_paras) > 1):
                 if current is not None and (current.paragraphs or current.images):
                     chapters.append(current)
-                current = ChapterContent(title=first_line)
+                current = ChapterContent(title=first_para)
                 pages_in_current = 0
-                lines = lines[first_non_empty_idx + 1 :]
+                can_merge_prev_para = False
+                cleaned_paras = cleaned_paras[1:]
                 started_new_chapter = True
 
-        if not started_new_chapter and pages_in_current >= pages_per_chapter:
+        if (
+            not started_new_chapter
+            and not outline_titles
+            and pages_in_current >= pages_per_chapter
+        ):
             if current is not None and (current.paragraphs or current.images):
                 chapters.append(current)
             current = ChapterContent(title=f"Section {len(chapters) + 1}")
             pages_in_current = 0
+            can_merge_prev_para = False
 
         ch = ensure_chapter(f"Section {len(chapters) + 1}")
-        para_buf: list[str] = []
-        for ln in lines:
-            if not ln:
-                if para_buf:
-                    ch.paragraphs.append(" ".join(para_buf))
-                    para_buf.clear()
+
+        # Avoid duplicating TOC heading as first body paragraph
+        if (
+            started_new_chapter
+            and cleaned_paras
+            and not ch.paragraphs
+            and cleaned_paras[0].strip().lower() == ch.title.strip().lower()
+        ):
+            cleaned_paras = cleaned_paras[1:]
+
+        for idx_p, para in enumerate(cleaned_paras):
+            if (
+                idx_p == 0
+                and can_merge_prev_para
+                and ch.paragraphs
+                and _should_merge_cross_page(ch.paragraphs[-1], para)
+            ):
+                ch.paragraphs[-1] = _join_ocr_paragraphs(ch.paragraphs[-1], para)
             else:
-                para_buf.append(ln)
-        if para_buf:
-            ch.paragraphs.append(" ".join(para_buf))
+                ch.paragraphs.append(para)
+
+        can_merge_prev_para = bool(ch.paragraphs)
         pages_in_current += 1
 
     if current is not None and (current.paragraphs or current.images):
@@ -370,11 +621,13 @@ def run_ocr_pipeline(ctx: PipelineContext) -> Path:
 
     doc = fitz.open(str(ctx.pdf_path))
     try:
+        raw_toc = doc.get_toc(simple=True) or []
         for page_num in range(1, total_pages + 1):
             ctx.check_canceled()
 
             page_start = time.monotonic()
-            page_has_fonts = bool(doc[page_num - 1].get_fonts())
+            page_obj = doc[page_num - 1]
+            page_has_fonts = bool(page_obj.get_fonts())
             native_text = (
                 _try_native_text_page(
                     ctx.pdf_path,
@@ -388,6 +641,11 @@ def run_ocr_pipeline(ctx: PipelineContext) -> Path:
             if native_text is not None:
                 result = PageOcrResult(page_num=page_num, text=native_text, used_ocr=False)
             else:
+                vector_page = (
+                    page_obj
+                    if page_has_fonts and not _page_has_large_scan_image(page_obj)
+                    else None
+                )
                 result = _ocr_single_page(
                     ctx.pdf_path,
                     page_num,
@@ -396,6 +654,7 @@ def run_ocr_pipeline(ctx: PipelineContext) -> Path:
                     lang=lang,
                     threads=ctx.settings.ocr_threads,
                     timeout_sec=float(ctx.settings.page_timeout_sec),
+                    vector_page=vector_page,
                 )
                 increment_ocr_pages_total(ctx.settings.db_path, 1)
 
@@ -421,7 +680,7 @@ def run_ocr_pipeline(ctx: PipelineContext) -> Path:
         doc.close()
 
     ctx.enter_building()
-    chapters = _assemble_ocr_chapters(page_results)
+    chapters = _assemble_ocr_chapters(page_results, raw_toc=raw_toc)
     cover_jpeg = safe_render_cover_jpeg(ctx.pdf_path, job_id=ctx.job.id, logger=logger)
 
     words_per_100 = (total_words / max(1, total_pages)) * 100.0

@@ -6,13 +6,13 @@ from pathlib import Path
 
 import pymupdf
 
-from app.classifier import classify_pdf
+from app.classifier import classify_pdf, is_garbled_text
 from app.config import Settings
 from app.db import init_db
 from app.epub_builder import validate_epub_with_epubcheck
 from app.models import DetectedType, JobMode, JobRecord, JobState
 from app.pipelines.common import PipelineContext
-from app.pipelines.ocr_pdf import _parse_tesseract_tsv
+from app.pipelines.ocr_pdf import PageOcrResult, _assemble_ocr_chapters, _parse_tesseract_tsv
 from app.pipelines.text_pdf import (
     TextRun,
     clean_ocr_layer_text,
@@ -196,3 +196,119 @@ def test_classifier_auto_routes_color_picture_book_to_image_layout(tmp_path: Pat
         )
         == JobMode.IMAGE
     )
+
+
+def test_is_garbled_text_rejects_broken_encoding_and_allows_multilingual_prose() -> None:
+    cipher = "K55L012 6>-2,9;;0 G,91 ;,9 G5/-1 ;,9 <0O.-.=3 " * 12
+    english = (
+        "I am in the kitchen cooking spaghetti when the woman calls on the telephone "
+        "and asks me for ten minutes of conversation about the missing bird. "
+    ) * 4
+    indonesian = (
+        "Senja turun perlahan di atas pelabuhan tua ketika perahu kayu itu bersandar "
+        "dengan tenang sambil membawa kabar dari pulau seberang. "
+    ) * 4
+    polish = (
+        "Współczesna powieść opowiada o cichym popołudniu w mieście pełnym wąskich "
+        "uliczek oraz długich rozmów przy filiżance gorącej herbaty. "
+    ) * 4
+
+    assert is_garbled_text(cipher) is True
+    assert is_garbled_text(english) is False
+    assert is_garbled_text(indonesian) is False
+    assert is_garbled_text(polish) is False
+
+
+def test_classifier_routes_garbled_text_pdf_to_ocr(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "garbled_cipher.pdf"
+    doc = pymupdf.open()
+    cipher_line = "K55L012 6>-2,9;;0 G,91 ;,9 G5/-1 ;,9 <0O.-.=3 K55L012 6>-2,9;;0"
+    for _ in range(4):
+        page = doc.new_page(width=300, height=400)
+        for row in range(8):
+            page.insert_text((24, 48 + row * 18), cipher_line, fontsize=10, fontname="helv")
+    doc.save(str(pdf_path))
+    doc.close()
+
+    cls = classify_pdf(pdf_path, max_pages=2000)
+    assert cls.detected_type == DetectedType.SCANNED
+    assert cls.probe_score == 0.0
+    assert (
+        _resolve_effective_mode(
+            JobMode.AUTO, cls.detected_type, prefer_image_layout=cls.prefer_image_layout
+        )
+        == JobMode.OCR
+    )
+
+
+def test_assemble_ocr_chapters_cleans_counters_headers_merges_and_resolves_contents() -> None:
+    pages = [
+        PageOcrResult(
+            page_num=1,
+            text=(
+                "CONTENTS\n\n"
+                "The Wind-Up Bird and Tuesday's Women\n\n"
+                "The Little Green Monster"
+            ),
+            used_ocr=True,
+        ),
+        PageOcrResult(
+            page_num=2,
+            text=(
+                "2/10\n\n"
+                "The Wind-Up Bird\n\n"
+                "I was in the kitchen cooking spag-\n\n"
+                "HARUKI MURAKAMI"
+            ),
+            used_ocr=True,
+        ),
+        PageOcrResult(
+            page_num=3,
+            text=(
+                "3/10\n\n"
+                "hetti when the telephone rang softly.\n\n"
+                "HARUKI MURAKAMI"
+            ),
+            used_ocr=True,
+        ),
+        *[
+            PageOcrResult(
+                page_num=p,
+                text=(
+                    f"{p}/10\n\n"
+                    f"Continuation paragraph number {p} on a calm Tuesday morning.\n\n"
+                    "HARUKI MURAKAMI"
+                ),
+                used_ocr=True,
+            )
+            for p in range(4, 8)
+        ],
+        PageOcrResult(
+            page_num=8,
+            text=(
+                "8/10\n\n"
+                "The Little Green Monster\n\n"
+                "She sat beside the window all afternoon.\n\n"
+                "HARUKI MURAKAMI"
+            ),
+            used_ocr=True,
+        ),
+    ]
+    raw_toc = [
+        [1, "CONTENTS", 1],
+        [1, " ", 2],
+        [1, " ", 8],
+    ]
+
+    chapters = _assemble_ocr_chapters(pages, raw_toc=raw_toc, pages_per_chapter=25)
+    titles = [ch.title for ch in chapters]
+    assert "The Wind-Up Bird and Tuesday's Women" in titles
+    assert "The Little Green Monster" in titles
+
+    all_text = "\n".join(p for ch in chapters for p in ch.paragraphs)
+    assert "2/10" not in all_text
+    assert "3/10" not in all_text
+    assert "8/10" not in all_text
+    assert "HARUKI MURAKAMI" not in all_text
+    assert "spaghetti when the telephone rang softly." in all_text
+

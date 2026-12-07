@@ -124,6 +124,64 @@ def count_alnum_chars(text: str) -> int:
     return len(re.findall(r"[A-Za-z0-9]", text))
 
 
+CORRUPT_TOKEN_RE = re.compile(
+    r"[A-Za-z0-9][;,<>*&^%$#@~`\\|=+_/][A-Za-z0-9]"
+    r"|[;,<>*&^%$#@~`\\|=+_][A-Za-z]{2,}"
+    r"|[A-Za-z]+\d+[A-Za-z]+"
+)
+WEIRD_GARBLE_CHARS = frozenset(";,<>*&^%$#@~`\\|=+")
+EDGE_PUNCT_CHARS = "\"'([]{}<>“”‘’«»-–—.,?!:;)"
+INTERNAL_WORD_JOIN_CHARS = frozenset("'’-–—")
+
+
+def _is_clean_prose_token(token: str) -> bool:
+    core = token.strip(EDGE_PUNCT_CHARS)
+    if not core:
+        return False
+    if core.isdigit():
+        return True
+    has_letter = False
+    for ch in core:
+        if ch.isalpha():
+            has_letter = True
+        elif ch not in INTERNAL_WORD_JOIN_CHARS:
+            return False
+    return has_letter
+
+
+def is_garbled_text(text: str) -> bool:
+    """Detect broken-ToUnicode / custom-cipher PDF text layers containing symbol gibberish."""
+    tokens = [t for t in re.split(r"\s+", text.strip()) if t]
+    if len(tokens) < 8:
+        return False
+
+    non_space = re.sub(r"\s+", "", text)
+    if not non_space:
+        return False
+
+    clean_count = sum(1 for t in tokens if _is_clean_prose_token(t))
+    corrupt_count = sum(1 for t in tokens if CORRUPT_TOKEN_RE.search(t))
+    weird_count = sum(1 for ch in non_space if ch in WEIRD_GARBLE_CHARS)
+
+    clean_ratio = clean_count / len(tokens)
+    corrupt_ratio = corrupt_count / len(tokens)
+    weird_ratio = weird_count / len(non_space)
+
+    if corrupt_ratio >= 0.22 or weird_ratio >= 0.14:
+        return True
+    if len(tokens) >= 15 and clean_ratio < 0.45 and weird_ratio >= 0.05:
+        return True
+
+    alpha_chars = [ch for ch in non_space if ch.isalpha()]
+    ascii_alpha = [ch.lower() for ch in alpha_chars if "a" <= ch.lower() <= "z"]
+    if len(ascii_alpha) >= 40 and (len(ascii_alpha) / max(1, len(alpha_chars))) >= 0.60:
+        vowel_ratio = sum(1 for ch in ascii_alpha if ch in "aeiouy") / len(ascii_alpha)
+        if vowel_ratio < 0.16 and clean_ratio < 0.50:
+            return True
+
+    return False
+
+
 def _detect_illustrated_book(
     pdf_path: Path,
     *,
@@ -225,8 +283,12 @@ def classify_pdf(
         timeout_sec=timeout_sec,
     )
     probe_text = text_res.stdout if text_res.returncode == 0 else ""
-    score = count_alnum_chars(probe_text) / float(max(1, text_probe_pages))
-    detected = score_classification(font_count, score)
+    if probe_text and is_garbled_text(probe_text):
+        score = 0.0
+        detected = DetectedType.SCANNED
+    else:
+        score = count_alnum_chars(probe_text) / float(max(1, text_probe_pages))
+        detected = score_classification(font_count, score)
     prefer_image_layout = _detect_illustrated_book(
         pdf_path, pages=info.pages, detected=detected
     )
