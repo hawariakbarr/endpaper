@@ -849,7 +849,7 @@ export function AddBookModal({
     >
       <div className="stationery-card flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden [@media(max-height:500px)]:max-h-[95dvh]">
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3.5 sm:px-6 sm:py-4 [@media(max-height:500px)]:py-2">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3.5 sm:px-6 sm:py-4 [@media(max-height:500px)]:py-2">
           <div className="min-w-0">
             <span className="lbl text-[var(--cobalt)]">Catalog Intake</span>
             <h2
@@ -872,7 +872,7 @@ export function AddBookModal({
 
         {/* Mode selector tabs */}
         {!draft && !activeAttachJob && !localUpload && (
-          <div className="tabs-scroll flex overflow-x-auto border-b border-[var(--hairline)] px-3 pt-2.5 sm:px-6 sm:pt-3">
+          <div className="tabs-scroll flex shrink-0 overflow-x-auto border-b border-[var(--hairline)] px-3 pt-2.5 sm:px-6 sm:pt-3">
             {(
               [
                 { id: "search", shortLabel: "Search", label: "AI & Title Search" },
@@ -934,7 +934,7 @@ export function AddBookModal({
         )}
 
         {/* Body */}
-        <div className="flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-4 sm:p-6 [@media(max-height:500px)]:p-3">
+        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-4 sm:p-6 [@media(max-height:500px)]:p-3">
           {error && (
             <div
               role="alert"

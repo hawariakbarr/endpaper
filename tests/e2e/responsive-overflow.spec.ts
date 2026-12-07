@@ -377,6 +377,16 @@ test.describe.serial("Responsive Text Overflow & Long Metadata Regression", () =
       const firstSelectBtn = addDialog.getByRole("button", { name: "SELECT" }).first();
       await assertNoHorizontalOverflow(page, `${vp.name} AddBookModal search`);
       await assertNoOverlap(
+        addDialog.locator("#add-book-heading"),
+        searchTabBtn,
+        `${vp.name} AddBookModal header vs mode tabs`
+      );
+      await assertNoOverlap(
+        searchTabBtn,
+        addDialog.getByPlaceholder(/type a title, typo, or memory/i),
+        `${vp.name} AddBookModal mode tabs vs search input`
+      );
+      await assertNoOverlap(
         candTitle,
         firstSelectBtn,
         `${vp.name} AddBookModal candidate title vs SELECT`
