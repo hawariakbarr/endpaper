@@ -162,6 +162,9 @@ export interface EbookMatch {
     | "internet_archive"
     | "personal_opds"
     | "doab"
+    | "wikisource"
+    | "openstax"
+    | "open_textbook_library"
     | "zlib"
     | "welib"
     | "libgen";
@@ -388,6 +391,10 @@ export interface BookSearchCandidate {
     | "doab"
     | "gutendex"
     | "standard_ebooks"
+    | "internet_archive"
+    | "wikisource"
+    | "openstax"
+    | "open_textbook_library"
     | "zlib"
     | "welib"
     | "libgen";

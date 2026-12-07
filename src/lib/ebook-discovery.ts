@@ -10,6 +10,12 @@ import {
 import { searchZlib } from "@/lib/ebook-sources/zlib";
 import { searchWelib } from "@/lib/ebook-sources/welib";
 import { searchLibgen } from "@/lib/ebook-sources/libgen";
+import {
+  searchInternetArchive,
+  searchOpenStax,
+  searchOpenTextbookLibrary,
+  searchWikisource
+} from "@/lib/ebook-sources/open-catalogs";
 import { languageLabelSuffix, normalizeToIsoLanguage } from "@/lib/language";
 
 interface GutendexBook {
@@ -703,10 +709,13 @@ const LEGAL_SOURCE_PRIORITY: Record<EbookMatch["source"], number> = {
   standard_ebooks: 1,
   doab: 2,
   gutendex: 3,
-  internet_archive: 4,
-  zlib: 5,
-  welib: 6,
-  libgen: 7
+  openstax: 4,
+  open_textbook_library: 5,
+  wikisource: 6,
+  internet_archive: 7,
+  zlib: 8,
+  welib: 9,
+  libgen: 10
 };
 
 function defaultSynopsisForLegalSource(source: EbookMatch["source"]): string {
@@ -719,6 +728,14 @@ function defaultSynopsisForLegalSource(source: EbookMatch["source"]): string {
       return "Curated public-domain edition from Standard Ebooks.";
     case "gutendex":
       return "Public-domain edition from Project Gutenberg.";
+    case "internet_archive":
+      return "DRM-free open-access edition from the Internet Archive.";
+    case "wikisource":
+      return "Public-domain edition exported from Wikisource.";
+    case "openstax":
+      return "Peer-reviewed open textbook from OpenStax.";
+    case "open_textbook_library":
+      return "Faculty-reviewed open textbook from the Open Textbook Library.";
     case "zlib":
       return "Ebook edition from Z-Library.";
     case "welib":
@@ -740,6 +757,14 @@ function confidenceNoteForLegalSource(source: EbookMatch["source"]): string {
       return "Public-domain edition via Standard Ebooks";
     case "gutendex":
       return "Public-domain edition via Project Gutenberg";
+    case "internet_archive":
+      return "DRM-free edition via Internet Archive";
+    case "wikisource":
+      return "Public-domain edition via Wikisource";
+    case "openstax":
+      return "Open textbook via OpenStax";
+    case "open_textbook_library":
+      return "Open textbook via Open Textbook Library";
     case "zlib":
       return "Catalog match via Z-Library";
     case "welib":
@@ -803,8 +828,7 @@ export function promoteUnmatchedLegalMatches(
       continue;
     }
 
-    const candidateSource: BookSearchCandidate["source"] =
-      match.source === "internet_archive" ? "open_library" : match.source;
+    const candidateSource: BookSearchCandidate["source"] = match.source;
 
     grouped.set(key, {
       id: `legal-${match.source}-${idx++}`,
@@ -999,26 +1023,50 @@ export async function discoverLegalEbooks(
   deadlineMs = 4500
 ): Promise<EbookMatch[]> {
   const cap = (ms: number) => Math.max(100, Math.min(ms, deadlineMs));
-  const [gutendex, standard, doab, personal, zlib, welib, libgen] =
-    await Promise.all([
-      withSourceDeadline(searchGutendex(query, cap(2400)), deadlineMs, []),
-      withSourceDeadline(searchStandardEbooks(query, cap(2400)), deadlineMs, []),
-      withSourceDeadline(searchDoab(query, cap(2500)), deadlineMs, []),
-      opdsUrl
-        ? withSourceDeadline(searchPersonalOpds(opdsUrl, query, cap(2600)), deadlineMs, [])
-        : Promise.resolve([]),
-      withSourceDeadline(searchZlib(query, cap(2500)), deadlineMs, []),
-      withSourceDeadline(searchWelib(query, cap(2500)), deadlineMs, []),
-      withSourceDeadline(searchLibgen(query, cap(4000)), deadlineMs, [])
-    ]);
+  const [
+    gutendex,
+    standard,
+    doab,
+    internetArchive,
+    wikisource,
+    openStax,
+    openTextbooks,
+    personal,
+    zlib,
+    welib,
+    libgen
+  ] = await Promise.all([
+    withSourceDeadline(searchGutendex(query, cap(2400)), deadlineMs, []),
+    withSourceDeadline(searchStandardEbooks(query, cap(2400)), deadlineMs, []),
+    withSourceDeadline(searchDoab(query, cap(2500)), deadlineMs, []),
+    withSourceDeadline(searchInternetArchive(query, cap(2400)), deadlineMs, []),
+    withSourceDeadline(searchWikisource(query, cap(2400)), deadlineMs, []),
+    withSourceDeadline(searchOpenStax(query, cap(2400)), deadlineMs, []),
+    withSourceDeadline(
+      searchOpenTextbookLibrary(query, cap(2400)),
+      deadlineMs,
+      []
+    ),
+    opdsUrl
+      ? withSourceDeadline(searchPersonalOpds(opdsUrl, query, cap(2600)), deadlineMs, [])
+      : Promise.resolve([]),
+    withSourceDeadline(searchZlib(query, cap(2500)), deadlineMs, []),
+    withSourceDeadline(searchWelib(query, cap(2500)), deadlineMs, []),
+    withSourceDeadline(searchLibgen(query, cap(4000)), deadlineMs, [])
+  ]);
 
-  // Prioritize Personal OPDS first (user's own library), then Standard Ebooks, then DOAB,
-  // then Project Gutenberg, then Z-Library, WeLib, and LibGen
+  // Prioritize Personal OPDS first, then curated open-access catalogs
+  // (Standard Ebooks, DOAB/OAPEN, Gutenberg, OpenStax, Open Textbook Library,
+  // Wikisource, Internet Archive), then shadow catalogs
   return [
     ...personal,
     ...standard,
     ...doab,
     ...gutendex,
+    ...openStax,
+    ...openTextbooks,
+    ...wikisource,
+    ...internetArchive,
     ...zlib.slice(0, 10),
     ...welib.slice(0, 10),
     ...libgen.slice(0, 10)

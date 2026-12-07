@@ -46,7 +46,13 @@ const LEGAL_EBOOK_HOSTS = new Set([
   "openlibrary.org",
   "books.google.com",
   "directory.doabooks.org",
-  "library.oapen.org"
+  "library.oapen.org",
+  "assets.openstax.org",
+  "openstax.org",
+  "ws-export.wmcloud.org",
+  "en.wikisource.org",
+  "wikisource.org",
+  "open.umn.edu"
 ]);
 
 function getSupabaseAdmin(): SupabaseClient | null {

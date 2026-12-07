@@ -1715,8 +1715,9 @@ export function AddBookModal({
                   </p>
                   <p className="mt-1.5 text-xs text-[var(--muted)]">
                     Searches Google Books, Open Library, Project Gutenberg,
-                    Standard Ebooks, DOAB open access, and your Personal OPDS
-                    server in parallel.
+                    Standard Ebooks, Internet Archive, Wikisource, DOAB /
+                    OAPEN, OpenStax, Open Textbook Library, and your Personal
+                    OPDS server in parallel.
                   </p>
                 </div>
               ) : (
