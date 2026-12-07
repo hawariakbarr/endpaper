@@ -729,7 +729,7 @@ export function BookNotesTab({
                                   ? { pageNumber: ann.pageNumber }
                                   : {})
                               });
-                              flashToast("Saved to Mila's Quotes.");
+                              flashToast("Saved to your Quotes.");
                             }}
                             className="lbl box-btn h-7 px-2.5 text-[10px]"
                           >

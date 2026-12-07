@@ -1,8 +1,30 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { SignOut, UserCircle, X } from "@phosphor-icons/react";
-import type { AuthenticatedUser } from "@/lib/auth";
+import { Desktop, SignOut, Trash, UserCircle, X } from "@phosphor-icons/react";
+import type { ActiveSessionSummary, AuthenticatedUser } from "@/lib/auth";
+
+function formatRelativeTime(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "recently";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return "just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
+
+function formatShortDate(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  return new Date(ms).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric"
+  });
+}
 
 interface AccountModalProps {
   open: boolean;
@@ -37,6 +59,11 @@ export function AccountModal({
   const [pwError, setPwError] = useState<string | null>(null);
   const [pwSuccess, setPwSuccess] = useState<string | null>(null);
 
+  const [sessions, setSessions] = useState<ActiveSessionSummary[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState(false);
+  const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+
   useEffect(() => {
     setHasPassword(user.hasPassword);
   }, [user.hasPassword]);
@@ -50,6 +77,34 @@ export function AccountModal({
 
   useEffect(() => {
     if (!open) return;
+    let cancelled = false;
+    setLoadingSessions(true);
+    setSessionsError(null);
+    fetch("/api/auth/sessions", { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Failed to load sessions");
+        return (await res.json()) as { sessions?: ActiveSessionSummary[] };
+      })
+      .then((data) => {
+        if (!cancelled) {
+          setSessions(Array.isArray(data.sessions) ? data.sessions : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSessionsError("Could not load active sessions.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSessions(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
@@ -58,6 +113,32 @@ export function AccountModal({
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const handleRevokeSession = async (sessionId: string) => {
+    setRevokingSessionId(sessionId);
+    setSessionsError(null);
+    try {
+      const res = await fetch(
+        `/api/auth/sessions?id=${encodeURIComponent(sessionId)}`,
+        { method: "DELETE" }
+      );
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setSessionsError(data.error || "Could not revoke session.");
+        return;
+      }
+      const data = (await res.json()) as { revokedCurrent?: boolean };
+      if (data.revokedCurrent) {
+        window.location.assign("/");
+        return;
+      }
+      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+    } catch {
+      setSessionsError("Network error while revoking session.");
+    } finally {
+      setRevokingSessionId(null);
+    }
+  };
 
   const handleProfileSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -249,7 +330,7 @@ export function AccountModal({
                 maxLength={32}
                 value={usernameInput}
                 onChange={(e) => setUsernameInput(e.target.value)}
-                placeholder="e.g. mila_reads"
+                placeholder="e.g. alex_reads"
                 className="stationery-input mt-1 h-10 w-full px-3 text-sm"
               />
             </div>
@@ -450,7 +531,74 @@ export function AccountModal({
           </p>
         )}
 
-        <div className="mt-6 flex flex-col gap-2.5 border-t border-[var(--hairline)] pt-4">
+        <div
+          className="mt-5 space-y-2.5 border-t border-[var(--hairline)] pt-4"
+          data-testid="active-sessions-section"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="lbl text-[var(--cobalt)]">Active Sessions</h3>
+            <span className="text-[11px] text-[var(--muted)]">
+              {loadingSessions
+                ? "Loading..."
+                : `${sessions.length} ${sessions.length === 1 ? "device" : "devices"}`}
+            </span>
+          </div>
+
+          {sessionsError && (
+            <p role="alert" className="text-xs text-[var(--danger)]">
+              {sessionsError}
+            </p>
+          )}
+
+          {!loadingSessions && sessions.length > 0 && (
+            <ul className="max-h-40 space-y-1.5 overflow-y-auto pr-0.5">
+              {sessions.map((s) => (
+                <li
+                  key={s.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-[var(--hairline)] bg-[var(--paper)] px-2.5 py-2"
+                >
+                  <div className="flex min-w-0 items-start gap-2">
+                    <Desktop
+                      size={15}
+                      className="mt-0.5 shrink-0 text-[var(--muted)]"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-xs font-medium text-[var(--ink)]">
+                          {s.deviceLabel}
+                        </span>
+                        {s.isCurrent && (
+                          <span className="lbl rounded-full bg-[var(--cobalt)]/10 px-1.5 py-0.5 text-[9px] text-[var(--cobalt)]">
+                            This device
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-[var(--muted)]">
+                        Active {formatRelativeTime(s.lastSeenAt)} ·{" "}
+                        {s.rememberMe ? "30d sliding" : "24h"} · exp{" "}
+                        {formatShortDate(s.expiresAt)}
+                      </p>
+                    </div>
+                  </div>
+                  {!s.isCurrent && (
+                    <button
+                      type="button"
+                      disabled={revokingSessionId === s.id}
+                      onClick={() => void handleRevokeSession(s.id)}
+                      aria-label={`Revoke session ${s.deviceLabel}`}
+                      className="lbl box-btn h-7 shrink-0 px-2 text-[10px] text-[var(--danger)]"
+                    >
+                      <Trash size={12} />
+                      {revokingSessionId === s.id ? "..." : "Revoke"}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="mt-5 flex flex-col gap-2.5 border-t border-[var(--hairline)] pt-4">
           <button
             type="button"
             disabled={signingOut !== null}

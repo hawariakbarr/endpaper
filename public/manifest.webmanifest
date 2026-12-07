@@ -1,7 +1,7 @@
 {
   "name": "Endpaper",
   "short_name": "Endpaper",
-  "description": "Mila's personal 3D bookshelf, reading tracker, and hybrid ink-and-paper journal.",
+  "description": "Your personal 3D bookshelf, reading tracker, and hybrid ink-and-paper journal.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#EDEBE6",

@@ -856,7 +856,7 @@ export function AddBookModal({
               id="add-book-heading"
               className="serif mt-1 text-xl font-normal tracking-[-0.02em] sm:text-2xl [@media(max-height:500px)]:mt-0.5 [@media(max-height:500px)]:text-lg"
             >
-              Add a book to Mila&apos;s shelf
+              Add a book to your shelf
             </h2>
           </div>
           <button
@@ -1384,7 +1384,7 @@ export function AddBookModal({
                         <span className="flex min-w-0 flex-1 items-center gap-2 font-medium [overflow-wrap:anywhere]">
                           <BookOpenText size={16} className="shrink-0" />
                           <span className="min-w-0">
-                            Attach {pendingLocalEbook.name} to Mila&apos;s built-in
+                            Attach {pendingLocalEbook.name} to Endpaper&apos;s built-in
                             reader
                           </span>
                         </span>
@@ -1943,7 +1943,7 @@ export function AddBookModal({
                     </p>
                     <p className="mt-1 text-xs text-[var(--muted)]">
                       EPUB and PDF files are parsed AND saved privately for
-                      Mila&apos;s built-in reader; Goodreads and StoryGraph
+                      Endpaper&apos;s built-in reader; Goodreads and StoryGraph
                       CSVs import books and reviews while skipping duplicates.
                     </p>
                   </div>

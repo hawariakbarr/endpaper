@@ -32,6 +32,7 @@ export interface AuthSessionRecord {
   createdAt: string;
   lastSeenAt: string;
   userAgent: string | null;
+  rememberMe: boolean;
 }
 
 export interface VerificationTokenRecord {
@@ -385,14 +386,16 @@ export function createAuthSession(
     rawToken: string;
     expiresAt: string;
     userAgent?: string | null;
+    rememberMe?: boolean;
   }
 ): AuthSessionRecord {
   const id = `sess-${crypto.randomBytes(8).toString("hex")}`;
   const tokenHash = hashToken(input.rawToken);
   const now = new Date().toISOString();
+  const rememberMe = input.rememberMe !== false;
   db.prepare(
-    `INSERT INTO auth_sessions (id, token_hash, user_id, expires_at, created_at, last_seen_at, user_agent)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO auth_sessions (id, token_hash, user_id, expires_at, created_at, last_seen_at, user_agent, remember_me)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     tokenHash,
@@ -400,7 +403,8 @@ export function createAuthSession(
     input.expiresAt,
     now,
     now,
-    input.userAgent ?? null
+    input.userAgent ?? null,
+    rememberMe ? 1 : 0
   );
 
   return {
@@ -410,7 +414,21 @@ export function createAuthSession(
     expiresAt: input.expiresAt,
     createdAt: now,
     lastSeenAt: now,
-    userAgent: input.userAgent ?? null
+    userAgent: input.userAgent ?? null,
+    rememberMe
+  };
+}
+
+function rowToAuthSession(row: Record<string, unknown>): AuthSessionRecord {
+  return {
+    id: String(row.id),
+    tokenHash: String(row.token_hash),
+    userId: String(row.user_id),
+    expiresAt: String(row.expires_at),
+    createdAt: String(row.created_at),
+    lastSeenAt: String(row.last_seen_at),
+    userAgent: row.user_agent != null ? String(row.user_agent) : null,
+    rememberMe: row.remember_me == null ? true : Number(row.remember_me) !== 0
   };
 }
 
@@ -426,26 +444,49 @@ export function findAuthSessionByToken(
     )
     .get(tokenHash, now) as Record<string, unknown> | undefined;
   if (!row) return null;
-  return {
-    id: String(row.id),
-    tokenHash: String(row.token_hash),
-    userId: String(row.user_id),
-    expiresAt: String(row.expires_at),
-    createdAt: String(row.created_at),
-    lastSeenAt: String(row.last_seen_at),
-    userAgent: row.user_agent != null ? String(row.user_agent) : null
-  };
+  return rowToAuthSession(row);
+}
+
+export function listActiveAuthSessionsForUser(
+  db: DatabaseSync,
+  userId: string
+): AuthSessionRecord[] {
+  const now = new Date().toISOString();
+  const rows = db
+    .prepare(
+      "SELECT * FROM auth_sessions WHERE user_id = ? AND expires_at > ? ORDER BY last_seen_at DESC, created_at DESC"
+    )
+    .all(userId, now) as Array<Record<string, unknown>>;
+  return rows.map(rowToAuthSession);
 }
 
 export function touchAuthSession(
   db: DatabaseSync,
   sessionId: string,
-  lastSeenAt = new Date().toISOString()
+  lastSeenAt = new Date().toISOString(),
+  newExpiresAt?: string
 ): void {
-  db.prepare("UPDATE auth_sessions SET last_seen_at = ? WHERE id = ?").run(
-    lastSeenAt,
-    sessionId
-  );
+  if (newExpiresAt) {
+    db.prepare(
+      "UPDATE auth_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?"
+    ).run(lastSeenAt, newExpiresAt, sessionId);
+  } else {
+    db.prepare("UPDATE auth_sessions SET last_seen_at = ? WHERE id = ?").run(
+      lastSeenAt,
+      sessionId
+    );
+  }
+}
+
+export function deleteAuthSessionByIdForUser(
+  db: DatabaseSync,
+  sessionId: string,
+  userId: string
+): boolean {
+  const res = db
+    .prepare("DELETE FROM auth_sessions WHERE id = ? AND user_id = ?")
+    .run(sessionId, userId);
+  return Number(res.changes) > 0;
 }
 
 export function deleteAuthSessionByToken(

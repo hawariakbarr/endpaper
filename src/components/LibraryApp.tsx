@@ -117,6 +117,8 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
   const [showQuickJump, setShowQuickJump] = useState(false);
   const [showReadingWrapUp, setShowReadingWrapUp] = useState(false);
   const [showAccountModal, setShowAccountModal] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const lastAuthCheckAtRef = useRef<number>(0);
   const [showBirthdayLetter, setShowBirthdayLetter] = useState(
     isOwner && !initialSnapshot.settings.birthdayLetterSeen
   );
@@ -143,6 +145,62 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
     new Set(initialSnapshot.books.map((b) => b.id))
   );
   knownBookIdsRef.current = new Set(snapshot.books.map((b) => b.id));
+
+  useEffect(() => {
+    if (!activeUser) return;
+    let cancelled = false;
+
+    const verifySession = async (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastAuthCheckAtRef.current < 5 * 60 * 1000) return;
+      lastAuthCheckAtRef.current = now;
+      try {
+        const res = await fetch("/api/auth", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as { authenticated?: boolean };
+        if (!cancelled && data.authenticated === false) {
+          setSessionExpired(true);
+        }
+      } catch {
+        // Ignore transient offline errors
+      }
+    };
+
+    void verifySession(true);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void verifySession(false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const res = await originalFetch(input, init);
+      if (res.status === 401) {
+        const rawUrl =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        if (
+          rawUrl.startsWith("/api/") &&
+          !rawUrl.startsWith("/api/auth")
+        ) {
+          setSessionExpired(true);
+        }
+      }
+      return res;
+    };
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.fetch = originalFetch;
+    };
+  }, [activeUser?.id]);
 
   const hasActiveDownloadJobs = useMemo(
     () => downloadJobs.some((job) => !isTerminalAttachStatus(job.status)),
@@ -1067,11 +1125,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
                 setOpenBookState({ bookId: personalJournalBook.id })
               }
               className="lbl box-btn hidden md:inline-flex"
-              title={
-                isOwner
-                  ? "Open Mila's permanent Personal Journal"
-                  : "Open your Personal Journal"
-              }
+              title="Open your Personal Journal"
             >
               <Notebook size={14} />
               Journal
@@ -1271,11 +1325,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
             type="button"
             onClick={() => setOpenBookState({ bookId: personalJournalBook.id })}
             className="mobile-dock-btn"
-            aria-label={
-              isOwner
-                ? "Open Mila's journal"
-                : "Open Personal Journal"
-            }
+            aria-label="Open Personal Journal"
           >
             <Notebook size={17} />
             <span>Journal</span>
@@ -1459,6 +1509,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
         initialPageId={openBookState?.pageId}
         initialView={openBookState?.initialView}
         aiConfigured={snapshot.aiConfigured}
+        readerName={activeUser?.displayName || activeUser?.username || "Reader"}
         theme={snapshot.settings.theme}
         onClose={() => setOpenBookState(null)}
         onUpsertAnnotation={handleUpsertAnnotation}
@@ -1520,6 +1571,37 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
         }
         onCancelConversion={(bookId) => void handleCancelConversion(bookId)}
       />
+
+      {sessionExpired && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="session-expired-title"
+          data-testid="session-expired-dialog"
+        >
+          <div className="stationery-card w-full max-w-sm p-6 text-center">
+            <span className="lbl text-[var(--cobalt)]">SESSION EXPIRED</span>
+            <h2
+              id="session-expired-title"
+              className="serif mt-2 text-2xl font-normal tracking-[-0.02em]"
+            >
+              Please sign in again
+            </h2>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--muted)]">
+              Your login session ended or was signed out from another device.
+              Sign in again to keep your library and reading progress synced.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.assign("/?session=expired")}
+              className="lbl box-btn box-btn-solid mt-5 h-10 w-full"
+            >
+              Sign In Again
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

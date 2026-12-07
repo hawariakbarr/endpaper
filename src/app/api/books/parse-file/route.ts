@@ -183,7 +183,7 @@ export async function POST(request: Request) {
       return NextResponse.json({
         kind: parsed.format,
         candidates: [extractedCandidate, ...gb.slice(0, 3), ...ol.slice(0, 2)],
-        note: `Metadata ready from ${name}. Saving will also attach this ${parsed.format.toUpperCase()} to Mila's built-in reader.`
+        note: `Metadata ready from ${name}. Saving will also attach this ${parsed.format.toUpperCase()} to Endpaper's built-in reader.`
       });
     }
 

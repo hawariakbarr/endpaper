@@ -1104,13 +1104,13 @@ export function IndexCatalogView({
               setConfirmBulkDelete(false);
               setBulkNotice(
                 res.skippedProtected > 0
-                  ? `Removed ${res.deletedCount} book(s). Mila's Journal was kept.`
+                  ? `Removed ${res.deletedCount} book(s). Personal Journal was kept.`
                   : `Removed ${res.deletedCount} book(s).`
               );
             } else if (action.kind === "set_status") {
               setBulkNotice(
                 res.skippedProtected > 0
-                  ? `Updated ${res.updatedCount} book(s). Mila's Journal was skipped.`
+                  ? `Updated ${res.updatedCount} book(s). Personal Journal was skipped.`
                   : `Updated status for ${res.updatedCount} book(s).`
               );
             } else {

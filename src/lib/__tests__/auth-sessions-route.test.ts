@@ -8,6 +8,18 @@ import {
   PATCH as authPatch,
   POST as authPost
 } from "@/app/api/auth/route";
+import {
+  DELETE as sessionsDelete,
+  GET as sessionsGet
+} from "@/app/api/auth/sessions/route";
+import {
+  computeSlidingSessionExpiry,
+  LEGACY_SESSION_COOKIE_NAME,
+  SESSION_ABSOLUTE_MAX_SECONDS,
+  SESSION_COOKIE_NAME,
+  SESSION_TTL_SECONDS,
+  SHORT_SESSION_TTL_SECONDS
+} from "@/lib/auth";
 import { createUser, hashPassword, hashToken } from "@/lib/auth-db";
 import { resetAuthRateLimiter } from "@/lib/auth-rate-limit";
 import { openLibraryDb } from "@/lib/sqlite-store";
@@ -50,6 +62,7 @@ describe("auth route: password sign-in, DB-backed sessions, rate limiting, and s
     expect(json).toEqual({
       authenticated: false,
       user: null,
+      session: null,
       googleEnabled: false
     });
   });
@@ -86,7 +99,7 @@ describe("auth route: password sign-in, DB-backed sessions, rate limiting, and s
     expect(setCookie).toContain("HttpOnly");
     expect(setCookie?.toLowerCase()).toContain("samesite=lax");
     expect(setCookie).toContain("Secure");
-    const rawToken = extractCookieValue(setCookie, "ex_libris_mila_session");
+    const rawToken = extractCookieValue(setCookie, "endpaper_session");
     expect(rawToken).toBeTruthy();
 
     const db = openLibraryDb();
@@ -107,7 +120,7 @@ describe("auth route: password sign-in, DB-backed sessions, rate limiting, and s
 
     const statusRes = await authGet(
       new Request("https://milis-bookshelf.my.id/api/auth", {
-        headers: { cookie: `ex_libris_mila_session=${rawToken}` }
+        headers: { cookie: `endpaper_session=${rawToken}` }
       })
     );
     expect(statusRes.status).toBe(200);
@@ -219,28 +232,28 @@ describe("auth route: password sign-in, DB-backed sessions, rate limiting, and s
         body: JSON.stringify({ identifier: "mila", password: "correct-horse-battery" })
       })
     );
-    const token1 = extractCookieValue(login1.headers.get("set-cookie"), "ex_libris_mila_session")!;
-    const token2 = extractCookieValue(login2.headers.get("set-cookie"), "ex_libris_mila_session")!;
+    const token1 = extractCookieValue(login1.headers.get("set-cookie"), "endpaper_session")!;
+    const token2 = extractCookieValue(login2.headers.get("set-cookie"), "endpaper_session")!;
     expect(token1).not.toBe(token2);
 
     const logout1 = await authDelete(
       new Request("http://localhost:3000/api/auth", {
         method: "DELETE",
-        headers: { cookie: `ex_libris_mila_session=${token1}` }
+        headers: { cookie: `endpaper_session=${token1}` }
       })
     );
     expect(logout1.status).toBe(200);
 
     const check1 = await authGet(
       new Request("http://localhost:3000/api/auth", {
-        headers: { cookie: `ex_libris_mila_session=${token1}` }
+        headers: { cookie: `endpaper_session=${token1}` }
       })
     );
     expect((await check1.json()).authenticated).toBe(false);
 
     const check2 = await authGet(
       new Request("http://localhost:3000/api/auth", {
-        headers: { cookie: `ex_libris_mila_session=${token2}` }
+        headers: { cookie: `endpaper_session=${token2}` }
       })
     );
     expect((await check2.json()).authenticated).toBe(true);
@@ -252,24 +265,24 @@ describe("auth route: password sign-in, DB-backed sessions, rate limiting, and s
         body: JSON.stringify({ identifier: "mila", password: "correct-horse-battery" })
       })
     );
-    const token3 = extractCookieValue(login3.headers.get("set-cookie"), "ex_libris_mila_session")!;
+    const token3 = extractCookieValue(login3.headers.get("set-cookie"), "endpaper_session")!;
 
     const logoutAll = await authDelete(
       new Request("http://localhost:3000/api/auth?all=true", {
         method: "DELETE",
-        headers: { cookie: `ex_libris_mila_session=${token2}` }
+        headers: { cookie: `endpaper_session=${token2}` }
       })
     );
     expect(logoutAll.status).toBe(200);
 
     const check2After = await authGet(
       new Request("http://localhost:3000/api/auth", {
-        headers: { cookie: `ex_libris_mila_session=${token2}` }
+        headers: { cookie: `endpaper_session=${token2}` }
       })
     );
     const check3After = await authGet(
       new Request("http://localhost:3000/api/auth", {
-        headers: { cookie: `ex_libris_mila_session=${token3}` }
+        headers: { cookie: `endpaper_session=${token3}` }
       })
     );
     expect((await check2After.json()).authenticated).toBe(false);
@@ -313,14 +326,14 @@ describe("auth route: password sign-in, DB-backed sessions, rate limiting, and s
         body: JSON.stringify({ identifier: "alice@example.com", password: "alice-password-9" })
       })
     );
-    const cookie = extractCookieValue(loginRes.headers.get("set-cookie"), "ex_libris_mila_session")!;
+    const cookie = extractCookieValue(loginRes.headers.get("set-cookie"), "endpaper_session")!;
 
     const badUsername = await authPatch(
       new Request("http://localhost:3000/api/auth", {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          cookie: `ex_libris_mila_session=${cookie}`
+          cookie: `endpaper_session=${cookie}`
         },
         body: JSON.stringify({ displayName: "Alice W", username: "ab" })
       })
@@ -332,7 +345,7 @@ describe("auth route: password sign-in, DB-backed sessions, rate limiting, and s
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          cookie: `ex_libris_mila_session=${cookie}`
+          cookie: `endpaper_session=${cookie}`
         },
         body: JSON.stringify({ displayName: "Alice W", username: "BOB_BOOKS" })
       })
@@ -344,7 +357,7 @@ describe("auth route: password sign-in, DB-backed sessions, rate limiting, and s
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          cookie: `ex_libris_mila_session=${cookie}`
+          cookie: `endpaper_session=${cookie}`
         },
         body: JSON.stringify({ displayName: "Alice Wonder", username: "alice.w" })
       })
@@ -362,7 +375,7 @@ describe("auth route: password sign-in, DB-backed sessions, rate limiting, and s
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          cookie: `ex_libris_mila_session=${cookie}`
+          cookie: `endpaper_session=${cookie}`
         },
         body: JSON.stringify({ displayName: "Alice W", username: "" })
       })
@@ -373,5 +386,198 @@ describe("auth route: password sign-in, DB-backed sessions, rate limiting, and s
     };
     expect(clearedJson.user.displayName).toBe("Alice W");
     expect(clearedJson.user.username).toBeNull();
+  });
+
+  it("supports 30-day sliding vs 24-hour shared sessions, legacy cookie upgrade, and active session management", async () => {
+    const db = openLibraryDb();
+    try {
+      const now = new Date().toISOString();
+      createUser(db, {
+        email: "reader@example.com",
+        username: "reader1",
+        displayName: "Reader One",
+        passwordHash: hashPassword("ReaderPass123!"),
+        emailVerifiedAt: now
+      });
+      createUser(db, {
+        email: "other@example.com",
+        username: "other1",
+        displayName: "Other User",
+        passwordHash: hashPassword("OtherPass123!"),
+        emailVerifiedAt: now
+      });
+    } finally {
+      db.close();
+    }
+
+    // 1. Short 24h session when rememberMe is false
+    const shortLogin = await authPost(
+      new Request("http://localhost:3000/api/auth", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/120.0",
+          "x-client-ip": "198.51.100.31"
+        },
+        body: JSON.stringify({
+          identifier: "reader1",
+          password: "ReaderPass123!",
+          rememberMe: false
+        })
+      })
+    );
+    expect(shortLogin.status).toBe(200);
+    const shortSetCookie = shortLogin.headers.get("set-cookie") || "";
+    expect(shortSetCookie).toContain(`Max-Age=${SHORT_SESSION_TTL_SECONDS}`);
+    const shortToken = extractCookieValue(shortSetCookie, SESSION_COOKIE_NAME)!;
+
+    // 2. Persistent 30d sliding session when rememberMe is true (default)
+    const longLogin = await authPost(
+      new Request("http://localhost:3000/api/auth", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Safari/604.1",
+          "x-client-ip": "198.51.100.32"
+        },
+        body: JSON.stringify({
+          identifier: "reader1",
+          password: "ReaderPass123!",
+          rememberMe: true
+        })
+      })
+    );
+    expect(longLogin.status).toBe(200);
+    const longSetCookie = longLogin.headers.get("set-cookie") || "";
+    expect(longSetCookie).toContain(`Max-Age=${SESSION_TTL_SECONDS}`);
+    const longToken = extractCookieValue(longSetCookie, SESSION_COOKIE_NAME)!;
+
+    // 3. Legacy ex_libris_mila_session cookie is accepted and transparently upgraded
+    const legacyRes = await authGet(
+      new Request("http://localhost:3000/api/auth", {
+        headers: { cookie: `${LEGACY_SESSION_COOKIE_NAME}=${longToken}` }
+      })
+    );
+    expect(legacyRes.status).toBe(200);
+    expect((await legacyRes.json()).authenticated).toBe(true);
+    expect(legacyRes.headers.get("set-cookie")).toContain(`${SESSION_COOKIE_NAME}=`);
+
+    // 4. List active sessions and revoke the other device
+    const listRes = await sessionsGet(
+      new Request("http://localhost:3000/api/auth/sessions", {
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${longToken}` }
+      })
+    );
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as {
+      currentSessionId: string;
+      sessions: Array<{
+        id: string;
+        deviceLabel: string;
+        rememberMe: boolean;
+        isCurrent: boolean;
+      }>;
+    };
+    expect(listJson.sessions).toHaveLength(2);
+    const currentSess = listJson.sessions.find((s) => s.isCurrent)!;
+    const otherSess = listJson.sessions.find((s) => !s.isCurrent)!;
+    expect(currentSess.deviceLabel).toBe("Safari on iPhone");
+    expect(currentSess.rememberMe).toBe(true);
+    expect(otherSess.deviceLabel).toBe("Chrome on macOS");
+    expect(otherSess.rememberMe).toBe(false);
+
+    // Other user cannot revoke reader1's session
+    const otherLogin = await authPost(
+      new Request("http://localhost:3000/api/auth", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-client-ip": "198.51.100.33"
+        },
+        body: JSON.stringify({
+          identifier: "other1",
+          password: "OtherPass123!"
+        })
+      })
+    );
+    const otherUserToken = extractCookieValue(
+      otherLogin.headers.get("set-cookie"),
+      SESSION_COOKIE_NAME
+    )!;
+    const crossRevoke = await sessionsDelete(
+      new Request(
+        `http://localhost:3000/api/auth/sessions?id=${encodeURIComponent(otherSess.id)}`,
+        {
+          method: "DELETE",
+          headers: { cookie: `${SESSION_COOKIE_NAME}=${otherUserToken}` }
+        }
+      )
+    );
+    expect(crossRevoke.status).toBe(404);
+
+    // reader1 revokes the Chrome session; Safari session remains valid
+    const revokeRes = await sessionsDelete(
+      new Request(
+        `http://localhost:3000/api/auth/sessions?id=${encodeURIComponent(otherSess.id)}`,
+        {
+          method: "DELETE",
+          headers: { cookie: `${SESSION_COOKIE_NAME}=${longToken}` }
+        }
+      )
+    );
+    expect(revokeRes.status).toBe(200);
+
+    const shortAfter = await authGet(
+      new Request("http://localhost:3000/api/auth", {
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${shortToken}` }
+      })
+    );
+    expect((await shortAfter.json()).authenticated).toBe(false);
+
+    const longAfter = await authGet(
+      new Request("http://localhost:3000/api/auth", {
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${longToken}` }
+      })
+    );
+    expect((await longAfter.json()).authenticated).toBe(true);
+
+    // 5. Sliding renewal extends active remembered session up to 90-day hard cap
+    const dayMs = 24 * 60 * 60 * 1000;
+    const createdMs = Date.UTC(2026, 0, 1);
+    const initialExpMs = createdMs + SESSION_TTL_SECONDS * 1000;
+
+    // Active at day 10 -> renews to day 40
+    const renewed = computeSlidingSessionExpiry(
+      {
+        createdAt: new Date(createdMs).toISOString(),
+        expiresAt: new Date(initialExpMs).toISOString(),
+        rememberMe: true
+      },
+      createdMs + 10 * dayMs
+    );
+    expect(renewed.expiredByHardCap).toBe(false);
+    expect(renewed.nextExpiresAt).toBe(new Date(createdMs + 40 * dayMs).toISOString());
+
+    // Short session never extends
+    const noRenewShort = computeSlidingSessionExpiry(
+      {
+        createdAt: new Date(createdMs).toISOString(),
+        expiresAt: new Date(createdMs + dayMs).toISOString(),
+        rememberMe: false
+      },
+      createdMs + 12 * 60 * 60 * 1000
+    );
+    expect(noRenewShort.nextExpiresAt).toBeUndefined();
+
+    // Past 90-day hard cap -> expired
+    const capped = computeSlidingSessionExpiry(
+      {
+        createdAt: new Date(createdMs).toISOString(),
+        expiresAt: new Date(createdMs + 100 * dayMs).toISOString(),
+        rememberMe: true
+      },
+      createdMs + (SESSION_ABSOLUTE_MAX_SECONDS + 1) * 1000
+    );
+    expect(capped.expiredByHardCap).toBe(true);
   });
 });

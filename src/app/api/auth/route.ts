@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  clearLegacySessionCookieOptions,
   clearSessionCookieOptions,
   createUserSession,
+  getSessionContext,
   getSessionUser,
   isGoogleOAuthConfigured,
   isHttpsOriginOrRequest,
@@ -30,7 +32,8 @@ import { openLibraryDb } from "@/lib/sqlite-store";
 
 const loginSchema = z.object({
   identifier: z.string().trim().min(1).max(254),
-  password: z.string().min(1).max(256)
+  password: z.string().min(1).max(256),
+  rememberMe: z.boolean().optional().default(true)
 });
 
 const updateProfileSchema = z.object({
@@ -49,15 +52,26 @@ const updateProfileSchema = z.object({
 });
 
 export async function GET(request?: Request) {
-  const user = await getSessionUser(request);
-  return NextResponse.json(
+  const ctx = await getSessionContext(request);
+  const res = NextResponse.json(
     {
-      authenticated: Boolean(user),
-      user,
+      authenticated: Boolean(ctx?.user),
+      user: ctx?.user ?? null,
+      session: ctx
+        ? {
+            id: ctx.session.id,
+            expiresAt: ctx.session.expiresAt,
+            rememberMe: ctx.session.rememberMe
+          }
+        : null,
       googleEnabled: isGoogleOAuthConfigured()
     },
-    { status: 200 }
+    { status: 200, headers: { "Cache-Control": "no-store" } }
   );
+  if (ctx?.renewedCookie) {
+    res.cookies.set(ctx.renewedCookie);
+  }
+  return res;
 }
 
 function tooManyAttemptsResponse(retryAfterSeconds: number) {
@@ -128,12 +142,18 @@ export async function POST(request: Request) {
       clearAuthFailuresForKeys(rateKeys);
       const session = createUserSession(db, user.id, {
         isHttps: isHttpsOriginOrRequest(request),
-        userAgent: request.headers.get("user-agent")
+        userAgent: request.headers.get("user-agent"),
+        rememberMe: parsed.data.rememberMe
       });
 
       const res = NextResponse.json({
         authenticated: true,
-        user: toAuthenticatedUser(db, user)
+        user: toAuthenticatedUser(db, user),
+        session: {
+          id: session.id,
+          expiresAt: session.expiresAt,
+          rememberMe: session.rememberMe
+        }
       });
       res.cookies.set(session.cookieOptions);
       return res;
@@ -184,10 +204,10 @@ export async function DELETE(request?: Request) {
     await revokeCurrentSession(request);
   }
 
+  const isHttps = request ? isHttpsOriginOrRequest(request) : false;
   const res = NextResponse.json({ authenticated: false });
-  res.cookies.set(
-    clearSessionCookieOptions(request ? isHttpsOriginOrRequest(request) : false)
-  );
+  res.cookies.set(clearSessionCookieOptions(isHttps));
+  res.cookies.set(clearLegacySessionCookieOptions(isHttps));
   return res;
 }
 

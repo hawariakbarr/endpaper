@@ -31,6 +31,7 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
   // Sign In state
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [rememberMe, setRememberMe] = useState(true);
 
   // Sign Up state
   const [signupEmail, setSignupEmail] = useState("");
@@ -64,6 +65,7 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
     const authError = params.get("authError");
     const verified = params.get("verified");
     const resetTokenParam = params.get("resetToken");
+    const sessionParam = params.get("session");
 
     let changed = false;
     if (resetTokenParam) {
@@ -84,6 +86,10 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
     } else if (verified === "1") {
       setNotice("Your email is verified. Sign in below to open your library.");
       params.delete("verified");
+      changed = true;
+    } else if (sessionParam === "expired") {
+      setNotice("Your session expired. Sign in again to continue reading.");
+      params.delete("session");
       changed = true;
     }
 
@@ -152,7 +158,11 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
       const res = await fetch("/api/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifier: identifier.trim(), password })
+        body: JSON.stringify({
+          identifier: identifier.trim(),
+          password,
+          rememberMe
+        })
       });
       const data = await res.json();
       if (!res.ok) {
@@ -410,6 +420,26 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
                 className="stationery-input mt-1.5 h-10 w-full px-3.5 text-sm sm:h-11"
               />
             </div>
+
+            <label
+              htmlFor="auth-remember-me"
+              className="flex cursor-pointer items-center justify-between gap-2 text-xs text-[var(--muted)]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <input
+                  id="auth-remember-me"
+                  name="rememberMe"
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-[var(--rule)] accent-[var(--cobalt)]"
+                />
+                <span className="text-[var(--ink)]">Keep me signed in</span>
+              </span>
+              <span className="text-[11px] text-[var(--muted)]">
+                {rememberMe ? "30 days (auto-renews)" : "24h shared session"}
+              </span>
+            </label>
 
             {notice && (
               <p

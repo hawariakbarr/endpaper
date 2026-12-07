@@ -8,7 +8,6 @@ import {
   UploadSimple,
   X
 } from "@phosphor-icons/react";
-import { BIRTHDAY_CONFIG } from "@/config/birthday";
 import type {
   Book,
   JournalPage,
@@ -187,23 +186,12 @@ export function ReadingLogModal({
   };
 
   const handleExportMemberCard = () => {
-    const url = renderMemberCardPng(
-      record,
-      BIRTHDAY_CONFIG.recipientName,
-      cardTheme
-    );
-    downloadDataUrl(
-      url,
-      `endpaper-${BIRTHDAY_CONFIG.recipientName.toLowerCase()}-member-card.png`
-    );
+    const url = renderMemberCardPng(record, "Reader", cardTheme);
+    downloadDataUrl(url, "endpaper-member-card.png");
   };
 
   const handleExportStampCard = (stamp: EvaluatedStamp) => {
-    const url = renderStampCardPng(
-      stamp,
-      BIRTHDAY_CONFIG.recipientName,
-      cardTheme
-    );
+    const url = renderStampCardPng(stamp, "Reader", cardTheme);
     downloadDataUrl(url, `endpaper-stamp-${stamp.id}.png`);
   };
 
@@ -324,7 +312,7 @@ export function ReadingLogModal({
                   <div>
                     <span className="lbl text-[var(--cobalt)]">Endpaper</span>
                     <p className="serif mt-1 text-3xl font-normal tracking-[-0.02em]">
-                      {BIRTHDAY_CONFIG.recipientName}
+                      Reader
                     </p>
                   </div>
                   <div className="text-right">
@@ -631,7 +619,7 @@ export function ReadingLogModal({
                 </span>
                 <p className="serif mt-1 text-sm text-[var(--muted)]">
                   Optional: connect your own self-hosted OPDS catalog URL so Add
-                  Book search can pull Mila&apos;s personal EPUB and PDF files
+                  Book search can pull your personal EPUB and PDF files
                   straight into the built-in reader.
                 </p>
                 <form

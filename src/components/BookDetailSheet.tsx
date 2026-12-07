@@ -77,6 +77,7 @@ interface BookDetailSheetProps {
   initialPageId?: string;
   initialView?: "story" | "read" | "notes" | "journal" | "overview";
   aiConfigured: boolean;
+  readerName?: string;
   theme: "paper" | "night";
   onClose: () => void;
   onUpsertAnnotation?: (
@@ -152,6 +153,7 @@ export function BookDetailSheet({
   initialPageId,
   initialView,
   aiConfigured,
+  readerName,
   theme,
   onClose,
   onUpsertAnnotation,
@@ -1433,6 +1435,7 @@ export function BookDetailSheet({
                 <HybridJournalCanvas
                   bookTitle={book.title}
                   bookAuthors={book.authors}
+                  readerName={readerName}
                   theme={theme}
                   page={localPage}
                   aiConfigured={aiConfigured}
@@ -1740,6 +1743,7 @@ export function BookDetailSheet({
               <HybridJournalCanvas
                 bookTitle={book.title}
                 bookAuthors={book.authors}
+                readerName={readerName}
                 theme={theme}
                 page={localPage}
                 aiConfigured={aiConfigured}

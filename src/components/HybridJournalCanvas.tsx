@@ -21,7 +21,6 @@ import {
   Trash,
   X
 } from "@phosphor-icons/react";
-import { BIRTHDAY_CONFIG } from "@/config/birthday";
 import { downloadDataUrl, renderQuoteCardPng } from "@/lib/card-export";
 import type {
   BookQuote,
@@ -36,6 +35,7 @@ import type {
 interface HybridJournalCanvasProps {
   bookTitle: string;
   bookAuthors: string[];
+  readerName?: string;
   theme: "paper" | "night";
   page: JournalPage;
   aiConfigured: boolean;
@@ -213,6 +213,7 @@ function renderStrokesToPng(
 export function HybridJournalCanvas({
   bookTitle,
   bookAuthors,
+  readerName = "Reader",
   theme,
   page,
   aiConfigured,
@@ -936,7 +937,7 @@ export function HybridJournalCanvas({
       bookTitle,
       authors: bookAuthors,
       location: quote.location,
-      recipientName: BIRTHDAY_CONFIG.recipientName,
+      recipientName: readerName,
       theme: chosenTheme
     });
     setQuoteCardPreview({ quote, cardTheme: chosenTheme, dataUrl });

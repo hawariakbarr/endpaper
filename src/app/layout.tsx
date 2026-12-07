@@ -4,7 +4,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Endpaper",
   description:
-    "Mila's personal 3D bookshelf, Kindle reading tracker, and hybrid ink-and-paper journal.",
+    "Your personal 3D bookshelf, reading tracker, and hybrid ink-and-paper journal.",
   manifest: "/manifest.webmanifest",
   icons: {
     icon: "/icon.svg",

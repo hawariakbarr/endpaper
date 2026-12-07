@@ -25,9 +25,9 @@ const SAMPLE_EPUB = Buffer.from("PK\x03\x04route-test-epub-bytes");
 
 function extractSessionCookie(setCookie: string | null): string {
   if (!setCookie) throw new Error("Missing Set-Cookie header");
-  const match = /ex_libris_mila_session=([^;]+)/.exec(setCookie);
-  if (!match) throw new Error("Missing ex_libris_mila_session cookie");
-  return `ex_libris_mila_session=${match[1]}`;
+  const match = /endpaper_session=([^;]+)/.exec(setCookie);
+  if (!match) throw new Error("Missing endpaper_session cookie");
+  return `endpaper_session=${match[1]}`;
 }
 
 async function loginAs(identifier: string, password: string): Promise<string> {

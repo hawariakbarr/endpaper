@@ -173,11 +173,11 @@ export async function sendVerificationEmail(input: {
   const safeName = escapeHtml(greetingName);
   const safeUrl = escapeHtml(input.verificationUrl);
 
-  const subject = "Verify your email — Ex Libris";
+  const subject = "Verify your email — Endpaper";
   const text = [
     `Hello ${greetingName},`,
     "",
-    "Welcome to Ex Libris. Please verify your email address to open your private bookshelf:",
+    "Welcome to Endpaper. Please verify your email address to open your private bookshelf:",
     input.verificationUrl,
     "",
     "This link expires in 24 hours and can only be used once.",
@@ -187,7 +187,7 @@ export async function sendVerificationEmail(input: {
   const html = [
     `<div style="font-family: Georgia, serif; color: #1F1E1B; max-width: 520px; margin: 0 auto; padding: 24px;">`,
     `<p style="font-size: 16px; line-height: 1.5;">Hello ${safeName},</p>`,
-    `<p style="font-size: 15px; line-height: 1.6;">Welcome to Ex Libris. Click below to verify your email address and open your private bookshelf:</p>`,
+    `<p style="font-size: 15px; line-height: 1.6;">Welcome to Endpaper. Click below to verify your email address and open your private bookshelf:</p>`,
     `<p style="margin: 24px 0;"><a href="${safeUrl}" style="display: inline-block; background: #1F1E1B; color: #FAF8F3; text-decoration: none; padding: 12px 20px; border-radius: 6px; font-family: sans-serif; font-size: 14px;">Verify email address</a></p>`,
     `<p style="font-size: 13px; color: #6B665E; line-height: 1.5;">Or paste this link into your browser:<br /><a href="${safeUrl}" style="color: #263B59;">${safeUrl}</a></p>`,
     `<p style="font-size: 12px; color: #6B665E;">This link expires in 24 hours and can only be used once.</p>`,
@@ -214,11 +214,11 @@ export async function sendPasswordResetEmail(input: {
   const safeName = escapeHtml(greetingName);
   const safeUrl = escapeHtml(input.resetUrl);
 
-  const subject = "Reset your password — Ex Libris";
+  const subject = "Reset your password — Endpaper";
   const text = [
     `Hello ${greetingName},`,
     "",
-    "We received a request to reset your Ex Libris password. Use the link below to choose a new password:",
+    "We received a request to reset your Endpaper password. Use the link below to choose a new password:",
     input.resetUrl,
     "",
     "This link expires in 1 hour and can only be used once.",
@@ -228,7 +228,7 @@ export async function sendPasswordResetEmail(input: {
   const html = [
     `<div style="font-family: Georgia, serif; color: #1F1E1B; max-width: 520px; margin: 0 auto; padding: 24px;">`,
     `<p style="font-size: 16px; line-height: 1.5;">Hello ${safeName},</p>`,
-    `<p style="font-size: 15px; line-height: 1.6;">We received a request to reset your Ex Libris password. Click below to choose a new password:</p>`,
+    `<p style="font-size: 15px; line-height: 1.6;">We received a request to reset your Endpaper password. Click below to choose a new password:</p>`,
     `<p style="margin: 24px 0;"><a href="${safeUrl}" style="display: inline-block; background: #1F1E1B; color: #FAF8F3; text-decoration: none; padding: 12px 20px; border-radius: 6px; font-family: sans-serif; font-size: 14px;">Reset password</a></p>`,
     `<p style="font-size: 13px; color: #6B665E; line-height: 1.5;">Or paste this link into your browser:<br /><a href="${safeUrl}" style="color: #263B59;">${safeUrl}</a></p>`,
     `<p style="font-size: 12px; color: #6B665E;">This link expires in 1 hour and can only be used once.</p>`,

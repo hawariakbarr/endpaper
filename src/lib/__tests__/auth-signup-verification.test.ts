@@ -279,7 +279,7 @@ describe("email transport, signup, and email verification", () => {
     expect(new URL(location, "http://localhost:3000").pathname).toBe("/");
     const sessionCookie = extractCookieValue(
       verifyRes.headers.get("set-cookie"),
-      "ex_libris_mila_session"
+      "endpaper_session"
     );
     expect(sessionCookie).toBeTruthy();
 
@@ -287,7 +287,7 @@ describe("email transport, signup, and email verification", () => {
     const libRes = await libraryGet(
       new Request("http://localhost:3000/api/library", {
         headers: {
-          cookie: `ex_libris_mila_session=${encodeURIComponent(sessionCookie!)}`
+          cookie: `endpaper_session=${encodeURIComponent(sessionCookie!)}`
         }
       })
     );

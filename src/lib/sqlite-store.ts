@@ -67,7 +67,8 @@ function initAuthSchema(db: DatabaseSync): void {
       expires_at TEXT NOT NULL,
       created_at TEXT NOT NULL,
       last_seen_at TEXT NOT NULL,
-      user_agent TEXT
+      user_agent TEXT,
+      remember_me INTEGER NOT NULL DEFAULT 1
     );
 
     CREATE TABLE IF NOT EXISTS email_verification_tokens (
@@ -375,6 +376,9 @@ function applyIncrementalSchemaMigrations(db: DatabaseSync): void {
   }
   if (!hasColumn(db, "books", "source_pdf_bookmark")) {
     db.exec("ALTER TABLE books ADD COLUMN source_pdf_bookmark TEXT;");
+  }
+  if (tableExists(db, "auth_sessions") && !hasColumn(db, "auth_sessions", "remember_me")) {
+    db.exec("ALTER TABLE auth_sessions ADD COLUMN remember_me INTEGER NOT NULL DEFAULT 1;");
   }
 
   db.exec(`

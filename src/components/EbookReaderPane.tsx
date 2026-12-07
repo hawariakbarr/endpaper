@@ -2295,7 +2295,7 @@ export function EbookReaderPane({
     setSelectedPassage(null);
     setPendingNoteDraft(false);
     clearReaderSelection();
-    showToast("Saved passage to Mila's Quotes.");
+    showToast("Saved passage to your Quotes.");
   };
 
   const handleCreateHighlightFromSelection = async (
@@ -2427,7 +2427,7 @@ export function EbookReaderPane({
       ...(ann.cfiRange ? { cfi: ann.cfiRange } : {}),
       ...(typeof ann.pageNumber === "number" ? { pageNumber: ann.pageNumber } : {})
     });
-    showToast("Saved highlight to Mila's Quotes.");
+    showToast("Saved highlight to your Quotes.");
   };
 
   const handlePdfTextSelection = () => {
@@ -3184,7 +3184,7 @@ export function EbookReaderPane({
                       Attach your own EPUB or PDF file (up to 150 MB). It stays
                       private in your library, caches offline in your browser,
                       syncs your page bookmark automatically, and saves
-                      highlights straight into Mila&apos;s Quotes.
+                      highlights straight into your Quotes.
                     </p>
                     {error && (
                       <p
@@ -3300,7 +3300,7 @@ export function EbookReaderPane({
                     Attach your own EPUB or PDF file (up to 150 MB). It stays
                     private in your library, caches offline in your browser,
                     syncs your page bookmark automatically, and saves highlights
-                    straight into Mila&apos;s Quotes.
+                    straight into your Quotes.
                   </p>
 
                   {error && (
@@ -4465,7 +4465,7 @@ export function EbookReaderPane({
                                                 handlePromoteAnnotationToQuote(ann)
                                               }
                                               className="lbl rounded-full border border-[var(--hairline)] px-2 py-0.5 text-[10px] text-[var(--ink)] hover:border-[var(--cobalt)]"
-                                              title="Save to Mila's Quotes"
+                                              title="Save to Quotes"
                                             >
                                               Quote
                                             </button>

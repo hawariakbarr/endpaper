@@ -104,8 +104,8 @@ describe("API ownership & cross-user isolation", () => {
         body: JSON.stringify({ identifier: "blair", password: "password-blair-123" })
       })
     );
-    cookieA = `ex_libris_mila_session=${extractCookieValue(loginA.headers.get("set-cookie"), "ex_libris_mila_session")}`;
-    cookieB = `ex_libris_mila_session=${extractCookieValue(loginB.headers.get("set-cookie"), "ex_libris_mila_session")}`;
+    cookieA = `endpaper_session=${extractCookieValue(loginA.headers.get("set-cookie"), "endpaper_session")}`;
+    cookieB = `endpaper_session=${extractCookieValue(loginB.headers.get("set-cookie"), "endpaper_session")}`;
   });
 
   afterEach(() => {

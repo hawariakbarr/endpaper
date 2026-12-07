@@ -743,7 +743,7 @@ function defaultSynopsisForLegalSource(source: EbookMatch["source"]): string {
     case "libgen":
       return "Ebook edition from Library Genesis.";
     default:
-      return "Open-access edition ready for Mila's built-in reader.";
+      return "Open-access edition ready for Endpaper's built-in reader.";
   }
 }
 
