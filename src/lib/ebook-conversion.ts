@@ -672,7 +672,7 @@ export async function startPdfConversionJob(
   );
   if (book.title) form.append("title", book.title);
   if (book.authors.length > 0) form.append("author", book.authors.join(", "));
-  form.append("dedupe", "true");
+  form.append("dedupe", params.manual ? "false" : "true");
 
   try {
     const res = await fetchFn(`${cfg.baseUrl}/v1/jobs`, {
