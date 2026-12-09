@@ -30,6 +30,7 @@ interface GutendexBook {
 function normalizeMatchKey(value: string): string {
   return value
     .toLowerCase()
+    .replace(/\bvol(?:ume)?\.?\s*(\d+)\b/g, "vol $1")
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -996,7 +997,30 @@ export function attachEbookMatchesToCandidates(
     }
 
     scoredNew.sort((a, b) => b.score - a.score || a.order - b.order);
-    const combined = [...existing, ...scoredNew.map((entry) => entry.match)];
+
+    const diversifiedNew: EbookMatch[] = [];
+    let idx = 0;
+    while (idx < scoredNew.length) {
+      const tierScore = scoredNew[idx].score;
+      const tier: EbookMatch[] = [];
+      while (idx < scoredNew.length && scoredNew[idx].score === tierScore) {
+        tier.push(scoredNew[idx].match);
+        idx += 1;
+      }
+      const seenTierSources = new Set<EbookMatch["source"]>();
+      const overflow: EbookMatch[] = [];
+      for (const match of tier) {
+        if (!seenTierSources.has(match.source)) {
+          seenTierSources.add(match.source);
+          diversifiedNew.push(match);
+        } else {
+          overflow.push(match);
+        }
+      }
+      diversifiedNew.push(...overflow);
+    }
+
+    const combined = [...existing, ...diversifiedNew];
 
     return combined.length > 0
       ? { ...candidate, ebookMatches: combined.slice(0, 3) }
@@ -1007,16 +1031,18 @@ export function attachEbookMatchesToCandidates(
 function withSourceDeadline<T>(
   promise: Promise<T>,
   ms: number,
-  fallback: T,
+  fallback: T | (() => T),
   onTimeout?: () => void
 ): Promise<T> {
+  const resolveFallback = () =>
+    typeof fallback === "function" ? (fallback as () => T)() : fallback;
   return new Promise<T>((resolve) => {
     let settled = false;
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
         onTimeout?.();
-        resolve(fallback);
+        resolve(resolveFallback());
       }
     }, ms);
     promise
@@ -1031,7 +1057,7 @@ function withSourceDeadline<T>(
         if (!settled) {
           settled = true;
           clearTimeout(timer);
-          resolve(fallback);
+          resolve(resolveFallback());
         }
       });
   });
@@ -1044,6 +1070,7 @@ export async function discoverLegalEbooks(
 ): Promise<EbookMatch[]> {
   const cap = (ms: number) => Math.max(100, Math.min(ms, deadlineMs));
   const oceanController = isOceanOfPdfEnabled() ? new AbortController() : null;
+  const collectedOcean: EbookMatch[] = [];
   const [
     gutendex,
     standard,
@@ -1077,9 +1104,13 @@ export async function discoverLegalEbooks(
     withSourceDeadline(searchLibgen(query, cap(4000)), deadlineMs, []),
     oceanController
       ? withSourceDeadline(
-          searchOceanOfPdf(query, { signal: oceanController.signal, limit: 10 }),
+          searchOceanOfPdf(query, {
+            signal: oceanController.signal,
+            limit: 6,
+            onMatch: (match) => collectedOcean.push(match)
+          }),
           deadlineMs,
-          [],
+          () => collectedOcean.slice(0, 10),
           () => oceanController.abort()
         )
       : Promise.resolve([])

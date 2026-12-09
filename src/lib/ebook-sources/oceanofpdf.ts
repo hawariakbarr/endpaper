@@ -89,6 +89,7 @@ export interface SearchOceanOfPdfOptions {
   signal?: AbortSignal;
   limit?: number;
   minHostIntervalMs?: number;
+  onMatch?: (match: EbookMatch) => void;
 }
 
 export interface ResolveOceanOfPdfOptions {
@@ -406,7 +407,7 @@ function extractAuthorSlug(bookPageUrl: string): string | undefined {
 function cleanBookTitleFromH1(rawH1: string): string {
   let title = stripTags(rawH1);
   title = title.replace(/^(?:\[\s*(?:pdf|epub)\s*\]\s*)+/i, "");
-  title = title.replace(/\s+download\s*$/i, "");
+  title = title.replace(/\s+(?:free\s+)?download\s*$/i, "");
   return title.replace(/\s+/g, " ").trim();
 }
 
@@ -446,10 +447,12 @@ function extractDeclaredFilenames(
   for (const line of lines) {
     const fnLine = /File\s*Names?\s*[:#-]?\s*(.+)$/i.exec(line);
     if (!fnLine) continue;
-    const segments = fnLine[1].split(/[,;|]/);
-    for (const seg of segments) {
-      const m = /([A-Za-z0-9][A-Za-z0-9._\s()-]*\.(?:epub|pdf))\b/i.exec(seg);
-      if (m) recordFilename(m[1]);
+    const rawValue = fnLine[1].trim();
+    const fileTokenRe = /([^;|]+?\.(?:epub|pdf))(?=\s*(?:[,;|]|$))/gi;
+    let fileMatch: RegExpExecArray | null;
+    while ((fileMatch = fileTokenRe.exec(rawValue)) !== null) {
+      const cleaned = fileMatch[1].replace(/^[\s,;|]+/, "").trim();
+      if (cleaned) recordFilename(cleaned);
     }
   }
 
@@ -1081,6 +1084,7 @@ export async function searchOceanOfPdf(
         const bookMatches = buildMatchesFromBookPage(parsed, bookUrl);
         for (const m of bookMatches) {
           matches.push(m);
+          opts?.onMatch?.(m);
           if (matches.length >= limit) break;
         }
       } catch (err) {

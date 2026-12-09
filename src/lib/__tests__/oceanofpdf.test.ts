@@ -724,6 +724,88 @@ describe("OceanofPDF source connector", () => {
         "pdf"
       ]);
     });
+
+    it("keeps partial OceanofPDF matches when discoverLegalEbooks hits its deadline mid-pagination", async () => {
+      process.env.OCEANOFPDF_ENABLED = "1";
+      globalThis.fetch = vi.fn(async (input, init) => {
+        const url = String(input);
+        if (url === "https://oceanofpdf.com/?s=naruto") {
+          return new Response(
+            `<a href="${BOOK_46_URL}">Vol 46</a><a href="${BOOK_47_URL}">Vol 47</a>`,
+            { status: 200 }
+          );
+        }
+        if (url === BOOK_46_URL) {
+          return new Response(BOOK_PAGE_HTML, { status: 200 });
+        }
+        if (url === BOOK_47_URL) {
+          return await new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener(
+              "abort",
+              () => reject(new DOMException("Aborted", "AbortError")),
+              { once: true }
+            );
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      }) as typeof fetch;
+
+      const results = await discoverLegalEbooks("naruto", undefined, 700);
+      const oceanMatches = results.filter((m) => m.source === "oceanofpdf");
+      expect(oceanMatches.map((m) => m.format)).toEqual(["epub", "pdf"]);
+    });
+
+    it("matches Vol46 against Vol. 46 and preserves OceanofPDF alongside 3 matches from another source", () => {
+      const candidate: BookSearchCandidate = {
+        id: "ol-naruto-46",
+        title: "Naruto, Vol. 46",
+        authors: ["Masashi Kishimoto"],
+        synopsis: "Test",
+        categories: ["Manga"],
+        source: "open_library"
+      };
+      const attached = attachEbookMatchesToCandidates(
+        [candidate],
+        [
+          {
+            source: "zlib",
+            format: "epub",
+            label: "Z-Library (EPUB)",
+            downloadUrl: "zlib:1:aaaa",
+            title: "Naruto, Vol. 46",
+            authors: ["Masashi Kishimoto"]
+          },
+          {
+            source: "zlib",
+            format: "pdf",
+            label: "Z-Library (PDF)",
+            downloadUrl: "zlib:2:bbbb",
+            title: "Naruto, Vol. 46",
+            authors: ["Masashi Kishimoto"]
+          },
+          {
+            source: "zlib",
+            format: "epub",
+            label: "Z-Library (EPUB) 2",
+            downloadUrl: "zlib:3:cccc",
+            title: "Naruto, Vol. 46",
+            authors: ["Masashi Kishimoto"]
+          },
+          {
+            source: "oceanofpdf",
+            format: "epub",
+            label: "OceanofPDF (EPUB)",
+            downloadUrl: BOOK_46_URL,
+            title: "Naruto Vol46",
+            authors: ["Masashi Kishimoto"]
+          }
+        ]
+      );
+      expect(attached[0].ebookMatches).toHaveLength(3);
+      expect(attached[0].ebookMatches?.some((m) => m.source === "oceanofpdf")).toBe(
+        true
+      );
+    });
   });
 
   describe("startRemoteAttachJob, mapAttachError & formatAttachJobStatus integration", () => {
