@@ -10,6 +10,7 @@ import {
 import { searchZlib } from "@/lib/ebook-sources/zlib";
 import { searchWelib } from "@/lib/ebook-sources/welib";
 import { searchLibgen } from "@/lib/ebook-sources/libgen";
+import { searchOceanOfPdf } from "@/lib/ebook-sources/oceanofpdf";
 import {
   searchInternetArchive,
   searchOpenStax,
@@ -29,6 +30,7 @@ interface GutendexBook {
 function normalizeMatchKey(value: string): string {
   return value
     .toLowerCase()
+    .replace(/\bvol(?:ume)?\.?\s*(\d+)\b/g, "vol $1")
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -704,6 +706,15 @@ export async function searchDoab(
   return [];
 }
 
+export function isOceanOfPdfEnabled(): boolean {
+  const raw = (process.env.OCEANOFPDF_ENABLED || "").trim().toLowerCase();
+  return raw === "1" || raw === "true";
+}
+
+function matchDedupKey(match: Pick<EbookMatch, "downloadUrl" | "format">): string {
+  return `${match.downloadUrl}::${match.format}`;
+}
+
 const LEGAL_SOURCE_PRIORITY: Record<EbookMatch["source"], number> = {
   personal_opds: 0,
   standard_ebooks: 1,
@@ -715,7 +726,8 @@ const LEGAL_SOURCE_PRIORITY: Record<EbookMatch["source"], number> = {
   internet_archive: 7,
   zlib: 8,
   welib: 9,
-  libgen: 10
+  libgen: 10,
+  oceanofpdf: 11
 };
 
 function defaultSynopsisForLegalSource(source: EbookMatch["source"]): string {
@@ -742,6 +754,8 @@ function defaultSynopsisForLegalSource(source: EbookMatch["source"]): string {
       return "Ebook edition from WeLib.";
     case "libgen":
       return "Ebook edition from Library Genesis.";
+    case "oceanofpdf":
+      return "Ebook edition from OceanofPDF (aggregator — verify edition).";
     default:
       return "Open-access edition ready for Endpaper's built-in reader.";
   }
@@ -771,6 +785,8 @@ function confidenceNoteForLegalSource(source: EbookMatch["source"]): string {
       return "Catalog match via WeLib";
     case "libgen":
       return "Catalog match via LibGen";
+    case "oceanofpdf":
+      return "OceanofPDF (aggregator — verify edition)";
     default:
       return "Open-access catalog match";
   }
@@ -795,7 +811,7 @@ export function promoteUnmatchedLegalMatches(
       `${normalizeMatchKey(c.title)}::${normalizeMatchKey(c.authors[0] || "")}`
     );
     for (const m of c.ebookMatches || []) {
-      attachedUrls.add(m.downloadUrl);
+      attachedUrls.add(matchDedupKey(m));
     }
   }
 
@@ -809,7 +825,7 @@ export function promoteUnmatchedLegalMatches(
   let idx = 0;
 
   for (const match of ordered) {
-    if (attachedUrls.has(match.downloadUrl)) continue;
+    if (attachedUrls.has(matchDedupKey(match))) continue;
     const title = match.title?.trim();
     if (!title) continue;
     const authors =
@@ -822,7 +838,9 @@ export function promoteUnmatchedLegalMatches(
     const existingGroup = grouped.get(key);
     if (existingGroup) {
       const existingMatches = existingGroup.ebookMatches || [];
-      if (!existingMatches.some((m) => m.downloadUrl === match.downloadUrl)) {
+      if (
+        !existingMatches.some((m) => matchDedupKey(m) === matchDedupKey(match))
+      ) {
         existingGroup.ebookMatches = [...existingMatches, match].slice(0, 3);
       }
       continue;
@@ -953,12 +971,13 @@ export function attachEbookMatchesToCandidates(
   return candidates.map((candidate) => {
     const cAuthor = normalizeMatchKey(candidate.authors[0] || "");
     const existing = candidate.ebookMatches ? [...candidate.ebookMatches] : [];
-    const seenUrls = new Set(existing.map((m) => m.downloadUrl));
+    const seenKeys = new Set(existing.map((m) => matchDedupKey(m)));
     const scoredNew: Array<{ match: EbookMatch; score: number; order: number }> = [];
 
     for (let i = 0; i < discovered.length; i++) {
       const match = discovered[i];
-      if (seenUrls.has(match.downloadUrl)) continue;
+      const dedupKey = matchDedupKey(match);
+      if (seenKeys.has(dedupKey)) continue;
       if (!match.title) continue;
 
       const score = scoreTitleMatch(candidate.title, match.title);
@@ -974,11 +993,34 @@ export function attachEbookMatchesToCandidates(
       if (!authorCompatible) continue;
 
       scoredNew.push({ match, score, order: i });
-      seenUrls.add(match.downloadUrl);
+      seenKeys.add(dedupKey);
     }
 
     scoredNew.sort((a, b) => b.score - a.score || a.order - b.order);
-    const combined = [...existing, ...scoredNew.map((entry) => entry.match)];
+
+    const diversifiedNew: EbookMatch[] = [];
+    let idx = 0;
+    while (idx < scoredNew.length) {
+      const tierScore = scoredNew[idx].score;
+      const tier: EbookMatch[] = [];
+      while (idx < scoredNew.length && scoredNew[idx].score === tierScore) {
+        tier.push(scoredNew[idx].match);
+        idx += 1;
+      }
+      const seenTierSources = new Set<EbookMatch["source"]>();
+      const overflow: EbookMatch[] = [];
+      for (const match of tier) {
+        if (!seenTierSources.has(match.source)) {
+          seenTierSources.add(match.source);
+          diversifiedNew.push(match);
+        } else {
+          overflow.push(match);
+        }
+      }
+      diversifiedNew.push(...overflow);
+    }
+
+    const combined = [...existing, ...diversifiedNew];
 
     return combined.length > 0
       ? { ...candidate, ebookMatches: combined.slice(0, 3) }
@@ -989,14 +1031,18 @@ export function attachEbookMatchesToCandidates(
 function withSourceDeadline<T>(
   promise: Promise<T>,
   ms: number,
-  fallback: T
+  fallback: T | (() => T),
+  onTimeout?: () => void
 ): Promise<T> {
+  const resolveFallback = () =>
+    typeof fallback === "function" ? (fallback as () => T)() : fallback;
   return new Promise<T>((resolve) => {
     let settled = false;
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
-        resolve(fallback);
+        onTimeout?.();
+        resolve(resolveFallback());
       }
     }, ms);
     promise
@@ -1011,7 +1057,7 @@ function withSourceDeadline<T>(
         if (!settled) {
           settled = true;
           clearTimeout(timer);
-          resolve(fallback);
+          resolve(resolveFallback());
         }
       });
   });
@@ -1023,6 +1069,8 @@ export async function discoverLegalEbooks(
   deadlineMs = 4500
 ): Promise<EbookMatch[]> {
   const cap = (ms: number) => Math.max(100, Math.min(ms, deadlineMs));
+  const oceanController = isOceanOfPdfEnabled() ? new AbortController() : null;
+  const collectedOcean: EbookMatch[] = [];
   const [
     gutendex,
     standard,
@@ -1034,7 +1082,8 @@ export async function discoverLegalEbooks(
     personal,
     zlib,
     welib,
-    libgen
+    libgen,
+    oceanofpdf
   ] = await Promise.all([
     withSourceDeadline(searchGutendex(query, cap(2400)), deadlineMs, []),
     withSourceDeadline(searchStandardEbooks(query, cap(2400)), deadlineMs, []),
@@ -1052,12 +1101,21 @@ export async function discoverLegalEbooks(
       : Promise.resolve([]),
     withSourceDeadline(searchZlib(query, cap(2500)), deadlineMs, []),
     withSourceDeadline(searchWelib(query, cap(2500)), deadlineMs, []),
-    withSourceDeadline(searchLibgen(query, cap(4000)), deadlineMs, [])
+    withSourceDeadline(searchLibgen(query, cap(4000)), deadlineMs, []),
+    oceanController
+      ? withSourceDeadline(
+          searchOceanOfPdf(query, {
+            signal: oceanController.signal,
+            limit: 6,
+            onMatch: (match) => collectedOcean.push(match)
+          }),
+          deadlineMs,
+          () => collectedOcean.slice(0, 10),
+          () => oceanController.abort()
+        )
+      : Promise.resolve([])
   ]);
 
-  // Prioritize Personal OPDS first, then curated open-access catalogs
-  // (Standard Ebooks, DOAB/OAPEN, Gutenberg, OpenStax, Open Textbook Library,
-  // Wikisource, Internet Archive), then shadow catalogs
   return [
     ...personal,
     ...standard,
@@ -1069,6 +1127,7 @@ export async function discoverLegalEbooks(
     ...internetArchive,
     ...zlib.slice(0, 10),
     ...welib.slice(0, 10),
-    ...libgen.slice(0, 10)
+    ...libgen.slice(0, 10),
+    ...oceanofpdf.slice(0, 10)
   ];
 }

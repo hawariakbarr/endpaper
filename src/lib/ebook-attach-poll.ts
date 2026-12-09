@@ -40,7 +40,11 @@ export function formatAttachJobStatus(
   job: EbookAttachJobSnapshot,
   nowMs = Date.now()
 ): string {
-  if (job.status === "waiting_countdown" && job.countdownEndsAt) {
+  if (
+    job.source === "welib" &&
+    job.status === "waiting_countdown" &&
+    job.countdownEndsAt
+  ) {
     const remaining = Math.max(
       0,
       Math.ceil((job.countdownEndsAt - nowMs) / 1000)

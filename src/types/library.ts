@@ -131,6 +131,7 @@ export type EbookAttachJobSource =
   | "zlib"
   | "welib"
   | "libgen"
+  | "oceanofpdf"
   | "remote_url";
 
 export interface EbookAttachJobSnapshot {
@@ -167,7 +168,8 @@ export interface EbookMatch {
     | "open_textbook_library"
     | "zlib"
     | "welib"
-    | "libgen";
+    | "libgen"
+    | "oceanofpdf";
   label: string;
   downloadUrl: string;
   title?: string;
@@ -397,7 +399,8 @@ export interface BookSearchCandidate {
     | "open_textbook_library"
     | "zlib"
     | "welib"
-    | "libgen";
+    | "libgen"
+    | "oceanofpdf";
   confidenceNote?: string;
   ebookMatches?: EbookMatch[];
 }

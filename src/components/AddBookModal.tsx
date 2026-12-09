@@ -75,6 +75,20 @@ interface AddBookModalProps {
 
 type IntakeTab = "search" | "personal" | "upload" | "manual";
 
+const EBOOK_SOURCE_PROVENANCE_NOTE: Partial<
+  Record<EbookMatch["source"], { name: string; note: string }>
+> = {
+  oceanofpdf: {
+    name: "OceanofPDF",
+    note: "aggregator — verify edition"
+  }
+};
+
+function formatEbookProvenanceLabel(source: EbookMatch["source"]): string | null {
+  const entry = EBOOK_SOURCE_PROVENANCE_NOTE[source];
+  return entry ? `${entry.name} — ${entry.note}` : null;
+}
+
 export function AddBookModal({
   open,
   aiConfigured,
@@ -707,13 +721,16 @@ export function AddBookModal({
       } else if (draft.selectedRemoteEbook) {
         try {
           const downloadUrl = draft.selectedRemoteEbook.downloadUrl;
-          const connectorSource = downloadUrl.startsWith("zlib:")
-            ? "zlib"
-            : downloadUrl.startsWith("welib:")
-              ? "welib"
-              : downloadUrl.startsWith("libgen:")
-                ? "libgen"
-                : undefined;
+          const connectorSource =
+            draft.selectedRemoteEbook.source === "oceanofpdf"
+              ? "oceanofpdf"
+              : downloadUrl.startsWith("zlib:")
+                ? "zlib"
+                : downloadUrl.startsWith("welib:")
+                  ? "welib"
+                  : downloadUrl.startsWith("libgen:")
+                    ? "libgen"
+                    : undefined;
           const ebRes = await fetch(
             `/api/books/${encodeURIComponent(finalBook.id)}/ebook`,
             {
@@ -1476,12 +1493,17 @@ export function AddBookModal({
                           {visibleMatches.map((m) => {
                             const active =
                               draft.selectedRemoteEbook?.downloadUrl ===
-                              m.downloadUrl;
+                                m.downloadUrl &&
+                              draft.selectedRemoteEbook?.format === m.format;
+                            const provenance =
+                              EBOOK_SOURCE_PROVENANCE_NOTE[m.source];
+                            const provenanceTitle =
+                              formatEbookProvenanceLabel(m.source);
                             return (
                               <button
-                                key={m.downloadUrl}
+                                key={`${m.downloadUrl}::${m.format}`}
                                 type="button"
-                                title={m.label}
+                                title={provenanceTitle ?? m.label}
                                 onClick={() =>
                                   setDraft({
                                     ...draft,
@@ -1496,6 +1518,7 @@ export function AddBookModal({
                               >
                                 {active ? "✓ " : "+ "}
                                 {m.label}
+                                {provenance ? ` · ${provenance.note}` : ""}
                                 {pdfConversionEnabled && m.format === "pdf"
                                   ? " · PDF → EPUB"
                                   : ""}
@@ -1503,6 +1526,16 @@ export function AddBookModal({
                             );
                           })}
                         </div>
+                        {draft.selectedRemoteEbook &&
+                          formatEbookProvenanceLabel(
+                            draft.selectedRemoteEbook.source
+                          ) && (
+                            <p className="mt-2 text-[11px] text-[var(--muted)]">
+                              {formatEbookProvenanceLabel(
+                                draft.selectedRemoteEbook.source
+                              )}
+                            </p>
+                          )}
                         {pdfConversionEnabled &&
                           draft.selectedRemoteEbook?.format === "pdf" && (
                             <label className="mt-2.5 flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[var(--hairline)] bg-[var(--sheet)] px-3 py-2 text-[11px] text-[var(--ink)]">
@@ -1760,16 +1793,27 @@ export function AddBookModal({
                           )}
                           {item.ebookMatches && item.ebookMatches.length > 0 && (
                             <div className="mt-2 flex flex-wrap gap-1.5">
-                              {item.ebookMatches.map((m) => (
-                                <span
-                                  key={m.downloadUrl}
-                                  title={m.label}
-                                  className="lbl inline-flex max-w-full items-center gap-1 rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10px] text-[var(--sage)]"
-                                >
-                                  <BookOpenText size={11} className="shrink-0" />
-                                  <span className="truncate">{m.label}</span>
-                                </span>
-                              ))}
+                              {item.ebookMatches.map((m) => {
+                                const provenance =
+                                  EBOOK_SOURCE_PROVENANCE_NOTE[m.source];
+                                const provenanceTitle =
+                                  formatEbookProvenanceLabel(m.source);
+                                return (
+                                  <span
+                                    key={`${m.downloadUrl}::${m.format}`}
+                                    title={provenanceTitle ?? m.label}
+                                    className="lbl inline-flex max-w-full items-center gap-1 rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10px] text-[var(--sage)]"
+                                  >
+                                    <BookOpenText size={11} className="shrink-0" />
+                                    <span className="truncate">
+                                      {m.label}
+                                      {provenance
+                                        ? ` · ${provenance.note}`
+                                        : ""}
+                                    </span>
+                                  </span>
+                                );
+                              })}
                             </div>
                           )}
                         </div>

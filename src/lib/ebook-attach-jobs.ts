@@ -30,6 +30,13 @@ import {
   resolveLibgenBuffer
 } from "@/lib/ebook-sources/libgen";
 import {
+  OceanOfPdfDownloadError,
+  OceanOfPdfInvalidRefError,
+  OceanOfPdfSizeExceededError,
+  parseOceanOfPdfBookUrl,
+  resolveOceanOfPdfBuffer
+} from "@/lib/ebook-sources/oceanofpdf";
+import {
   cancelPdfConversionForBook,
   isPdfConversionEnabled,
   startPdfConversionJob
@@ -135,13 +142,21 @@ export function mapAttachError(err: unknown): { message: string; status: number 
   if (err instanceof WeLibCookieExpiredError) {
     return { message: err.message, status: 503 };
   }
-  if (err instanceof WeLibDownloadError || err instanceof LibgenDownloadError) {
+  if (err instanceof OceanOfPdfSizeExceededError) {
+    return { message: err.message, status: 413 };
+  }
+  if (
+    err instanceof WeLibDownloadError ||
+    err instanceof LibgenDownloadError ||
+    err instanceof OceanOfPdfDownloadError
+  ) {
     return { message: err.message, status: 502 };
   }
   if (
     err instanceof ZlibInvalidRefError ||
     err instanceof WeLibInvalidRefError ||
-    err instanceof LibgenInvalidRefError
+    err instanceof LibgenInvalidRefError ||
+    err instanceof OceanOfPdfInvalidRefError
   ) {
     return { message: err.message, status: 400 };
   }
@@ -172,6 +187,7 @@ export interface StartRemoteAttachJobParams {
     resolveZlib?: typeof resolveZlibBuffer;
     resolveWelib?: typeof resolveWelibBuffer;
     resolveLibgen?: typeof resolveLibgenBuffer;
+    resolveOceanOfPdf?: typeof resolveOceanOfPdfBuffer;
     fetchRemoteUrl?: typeof fetchApprovedRemoteBuffer;
     saveFile?: typeof saveEbookFile;
     updateBook?: typeof updateBook;
@@ -184,6 +200,10 @@ export function startRemoteAttachJob(
   // Validate sourceRef / ADR-0002 allowlist synchronously so invalid requests fail immediately on POST
   const parsedWelibMd5 =
     params.source === "welib" ? parseWelibSourceRef(params.sourceRef) : null;
+  const parsedOceanOfPdfUrl =
+    params.source === "oceanofpdf"
+      ? parseOceanOfPdfBookUrl(params.sourceRef)
+      : null;
   if (params.source === "zlib") {
     parseZlibSourceRef(params.sourceRef);
   }
@@ -217,7 +237,9 @@ export function startRemoteAttachJob(
           ? "Starting LibGen download..."
           : params.source === "zlib"
             ? "Starting Z-Library download..."
-            : "Starting ebook download...",
+            : params.source === "oceanofpdf"
+              ? "Starting OceanofPDF download..."
+              : "Starting ebook download...",
     receivedBytes: 0,
     speedBytesPerSec: 0,
     createdAt: now,
@@ -255,6 +277,8 @@ export function startRemoteAttachJob(
   const resolveZlibFn = params.deps?.resolveZlib ?? resolveZlibBuffer;
   const resolveWelibFn = params.deps?.resolveWelib ?? resolveWelibBuffer;
   const resolveLibgenFn = params.deps?.resolveLibgen ?? resolveLibgenBuffer;
+  const resolveOceanOfPdfFn =
+    params.deps?.resolveOceanOfPdf ?? resolveOceanOfPdfBuffer;
   const fetchRemoteUrlFn =
     params.deps?.fetchRemoteUrl ?? fetchApprovedRemoteBuffer;
   const saveFileFn = params.deps?.saveFile ?? saveEbookFile;
@@ -371,6 +395,56 @@ export function startRemoteAttachJob(
           signal: abortController.signal,
           onProgress: (ev) => applyByteProgress("Z-Library", ev)
         });
+      } else if (params.source === "oceanofpdf") {
+        resolved = await resolveOceanOfPdfFn(
+          parsedOceanOfPdfUrl!,
+          params.format ?? "epub",
+          {
+            signal: abortController.signal,
+            onProgress: (ev) => {
+              if (isAbortedOrTerminal()) return;
+              if (registry.latestByBookId.get(params.bookId) !== job.id) return;
+              if (ev.stage === "fetching_token") {
+                patchJob({
+                  status: "fetching_token",
+                  message: "Preparing OceanofPDF download...",
+                  waitSeconds: undefined,
+                  countdownEndsAt: undefined
+                });
+              } else if (ev.stage === "waiting_countdown") {
+                patchJob({
+                  status: "waiting_countdown",
+                  message: "Resolving OceanofPDF download link...",
+                  waitSeconds: undefined,
+                  countdownEndsAt: undefined
+                });
+              } else if (ev.stage === "downloading") {
+                if (typeof ev.receivedBytes === "number") {
+                  applyByteProgress("OceanofPDF", {
+                    receivedBytes: ev.receivedBytes,
+                    totalBytes: ev.totalBytes,
+                    speedBytesPerSec: ev.speedBytesPerSec ?? 0
+                  });
+                } else {
+                  patchJob({
+                    status: "downloading",
+                    message: "Downloading ebook from OceanofPDF...",
+                    waitSeconds: undefined,
+                    countdownEndsAt: undefined
+                  });
+                }
+              } else if (ev.stage === "saving") {
+                patchJob({
+                  status: "saving",
+                  message: "Validating and saving ebook...",
+                  speedBytesPerSec: 0,
+                  waitSeconds: undefined,
+                  countdownEndsAt: undefined
+                });
+              }
+            }
+          }
+        );
       } else {
         const remoteLabel = params.sourceLabel || "Open-Access Library";
         patchJob({
@@ -418,7 +492,9 @@ export function startRemoteAttachJob(
             ? "LibGen"
             : params.source === "zlib"
               ? "Z-Library"
-              : "Open-Access Library");
+              : params.source === "oceanofpdf"
+                ? "OceanofPDF (aggregator — verify edition)"
+                : "Open-Access Library");
 
       if (!params.deps?.saveFile) {
         await cancelPdfConversionForBook(params.bookId, params.userId).catch(
