@@ -36,8 +36,8 @@ const retryAttachSchema = z.object({
 const remoteAttachSchema = z
   .object({
     remoteUrl: z.string().url().optional(),
-    source: z.enum(["zlib", "welib", "libgen"]).optional(),
-    sourceRef: z.string().min(1).max(120).optional(),
+    source: z.enum(["zlib", "welib", "libgen", "oceanofpdf"]).optional(),
+    sourceRef: z.string().min(1).max(1024).optional(),
     format: z.enum(["epub", "pdf"]),
     sourceLabel: z.string().max(120).optional(),
     fileName: z.string().max(180).optional(),
@@ -314,7 +314,8 @@ export async function POST(
       if (
         parsed.data.source === "zlib" ||
         parsed.data.source === "welib" ||
-        parsed.data.source === "libgen"
+        parsed.data.source === "libgen" ||
+        parsed.data.source === "oceanofpdf"
       ) {
         const job = startRemoteAttachJob({
           bookId: id,
@@ -323,6 +324,7 @@ export async function POST(
           bookFormat: book.format,
           source: parsed.data.source,
           sourceRef: parsed.data.sourceRef!,
+          format: parsed.data.format,
           requestedFileName: parsed.data.fileName,
           sourceLabel: parsed.data.sourceLabel,
           language: parsed.data.language,

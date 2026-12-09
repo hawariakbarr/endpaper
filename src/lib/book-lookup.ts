@@ -285,7 +285,9 @@ function deduplicateCandidates(
       ...(item.ebookMatches || [])
     ].filter(
       (m, idx, arr) =>
-        arr.findIndex((x) => x.downloadUrl === m.downloadUrl) === idx
+        arr.findIndex(
+          (x) => x.downloadUrl === m.downloadUrl && x.format === m.format
+        ) === idx
     );
 
     const merged: BookSearchCandidate = {

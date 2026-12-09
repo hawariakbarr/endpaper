@@ -55,6 +55,14 @@ const LEGAL_EBOOK_HOSTS = new Set([
   "open.umn.edu"
 ]);
 
+const OCEANOFPDF_HOST_RE =
+  /^(?:(?:(?:www|media|fs\d+)\.)?oceanofpdf\.com|degital\d+\.com)$/i;
+
+export function isAllowedEbookHost(host: string): boolean {
+  const normalized = host.toLowerCase();
+  return LEGAL_EBOOK_HOSTS.has(normalized) || OCEANOFPDF_HOST_RE.test(normalized);
+}
+
 function getSupabaseAdmin(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -161,7 +169,7 @@ export function isApprovedRemoteEbookUrl(
   }
 
   if (proto !== "https:") return false;
-  if (LEGAL_EBOOK_HOSTS.has(host)) return true;
+  if (isAllowedEbookHost(host)) return true;
   if (host.endsWith(".archive.org") || host.endsWith(".gutenberg.org")) {
     return true;
   }
