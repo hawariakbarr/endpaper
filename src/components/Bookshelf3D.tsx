@@ -7,6 +7,7 @@ import type {
   BookGenre,
   Collection,
   ShelfScope,
+  ShelfStyle,
   ShelfTabId
 } from "@/types/library";
 import { normalizeBookGenre } from "@/lib/categorization";
@@ -21,6 +22,8 @@ import {
   type BookBoxDimensions
 } from "@/lib/shelf-math";
 import { BookCoverGraphic, BookSpineGraphic } from "@/components/BookArtwork";
+import { ShelfGalleryViews } from "@/components/ShelfGalleryViews";
+import { ShelfStyleSwitcher } from "@/components/ShelfStyleSwitcher";
 import { ShelfSwitcher } from "@/components/ShelfSwitcher";
 import { spineThicknessScale } from "@/lib/spine";
 
@@ -40,6 +43,8 @@ interface Bookshelf3DProps {
   }) => Promise<Collection>;
   activeTab: ShelfTabId;
   tabCounts: Record<ShelfTabId, number>;
+  shelfStyle: ShelfStyle;
+  onSelectShelfStyle: (style: ShelfStyle) => void;
   jumpTargetBookId: string | null;
   onJumpConsumed: () => void;
   onSelectTab: (tab: ShelfTabId) => void;
@@ -70,6 +75,8 @@ export function Bookshelf3D({
   onCreateCollection,
   activeTab,
   tabCounts,
+  shelfStyle,
+  onSelectShelfStyle,
   jumpTargetBookId,
   onJumpConsumed,
   onSelectTab,
@@ -149,9 +156,9 @@ export function Bookshelf3D({
     setFocusedIndex(initialIndex);
   }, [activeTab, scopeKey, count, cyclic, initialIndex, totalSlots]);
 
-  // Handle quick-search jump to a specific book id
+  // Handle quick-search jump to a specific book id (Carousel mode only; gallery handles its own scroll + pulse)
   useEffect(() => {
-    if (!jumpTargetBookId || count === 0) return;
+    if (shelfStyle !== "carousel" || !jumpTargetBookId || count === 0) return;
     const idx = books.findIndex((b) => b.id === jumpTargetBookId);
     if (idx >= 0) {
       animState.current.T = shortestLoopTarget(
@@ -162,7 +169,7 @@ export function Bookshelf3D({
       );
     }
     onJumpConsumed();
-  }, [jumpTargetBookId, books, count, cyclic, onJumpConsumed]);
+  }, [shelfStyle, jumpTargetBookId, books, count, cyclic, onJumpConsumed]);
 
   // Sliding cobalt indicator on shelf tabs
   useEffect(() => {
@@ -204,9 +211,9 @@ export function Bookshelf3D({
   const onOpenBookRef = useRef(onOpenBook);
   onOpenBookRef.current = onOpenBook;
 
-  // Core 3D Shelf Engine rAF loop + pointer/wheel/keyboard interaction
+  // Core 3D Shelf Engine rAF loop + pointer/wheel/keyboard interaction (Carousel mode only)
   useEffect(() => {
-    if (count === 0) return;
+    if (shelfStyle !== "carousel" || count === 0) return;
     const shelfEl = shelfRef.current;
     const stageEl = stageRef.current;
     const probeEl = probeRef.current;
@@ -511,7 +518,7 @@ export function Bookshelf3D({
         window.clearTimeout(animState.current.wheelSnapTimer);
       }
     };
-  }, [count, cyclic, totalSlots]);
+  }, [shelfStyle, count, cyclic, totalSlots]);
 
   const stepShelf = (delta: number) => {
     const st = animState.current;
@@ -548,8 +555,11 @@ export function Bookshelf3D({
     <>
       <div className="h-probe" ref={probeRef} aria-hidden="true" />
 
-      {/* Shelf Switcher + Status Filter Tabs */}
-      <nav className="tabs-nav" aria-label="Book shelves">
+      {/* Shelf Switcher + Status Filter Tabs + Shelf Style Switcher */}
+      <nav
+        className={`tabs-nav ${shelfStyle !== "carousel" ? "is-gallery-mode" : ""}`}
+        aria-label="Book shelves"
+      >
         <ShelfSwitcher
           totalBooksCount={totalBooksCount}
           matchingCount={books.length}
@@ -592,6 +602,11 @@ export function Bookshelf3D({
             })}
           </div>
         </div>
+        <div className="tabs-divider" aria-hidden="true" />
+        <ShelfStyleSwitcher
+          activeStyle={shelfStyle}
+          onSelectStyle={onSelectShelfStyle}
+        />
       </nav>
 
       {/* Empty shelf state (intentional editorial copy, never blank) */}
@@ -630,6 +645,14 @@ export function Bookshelf3D({
             </button>
           </div>
         </section>
+      ) : shelfStyle !== "carousel" ? (
+        <ShelfGalleryViews
+          style={shelfStyle}
+          books={books}
+          jumpTargetBookId={jumpTargetBookId}
+          onJumpConsumed={onJumpConsumed}
+          onOpenBook={onOpenBook}
+        />
       ) : (
         <>
           {/* 3D Interactive Spine-to-Cover Shelf */}

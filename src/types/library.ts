@@ -358,12 +358,15 @@ export interface LibraryBackupPayload {
   settings: LibrarySettings;
 }
 
+export type ShelfStyle = "carousel" | "bookcase" | "ledge" | "stacks";
+
 export interface LibrarySettings {
   id: string;
   yearlyGoal: number;
   birthdayLetterSeen: boolean;
   birthdayBookSeeded?: boolean;
   theme: "paper" | "night";
+  shelfStyle?: ShelfStyle;
   opdsUrl?: string;
   updatedAt: string;
 }

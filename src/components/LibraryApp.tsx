@@ -29,8 +29,10 @@ import type {
   PdfConversionMode,
   PdfNormalizedRect,
   ShelfScope,
+  ShelfStyle,
   ShelfTabId
 } from "@/types/library";
+import { normalizeShelfStyle } from "@/lib/shelf-styles";
 import {
   computeCategoryCounts,
   filterBooksForShelfView,
@@ -947,6 +949,35 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
     });
   };
 
+  const handleSelectShelfStyle = async (nextStyle: ShelfStyle) => {
+    const normalized = normalizeShelfStyle(nextStyle);
+    const previousStyle = normalizeShelfStyle(snapshot.settings.shelfStyle);
+    if (normalized === previousStyle) return;
+    setSnapshot((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, shelfStyle: normalized }
+    }));
+    try {
+      const res = await fetch("/api/library", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shelfStyle: normalized }),
+        keepalive: true
+      });
+      if (!res.ok) {
+        setSnapshot((prev) => ({
+          ...prev,
+          settings: { ...prev.settings, shelfStyle: previousStyle }
+        }));
+      }
+    } catch {
+      setSnapshot((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, shelfStyle: previousStyle }
+      }));
+    }
+  };
+
   const handleCloseBirthdayLetter = async () => {
     setShowBirthdayLetter(false);
     if (!snapshot.settings.birthdayLetterSeen) {
@@ -1252,6 +1283,8 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
           onCreateCollection={handleCreateCollection}
           activeTab={activeTab}
           tabCounts={tabCounts}
+          shelfStyle={normalizeShelfStyle(snapshot.settings.shelfStyle)}
+          onSelectShelfStyle={handleSelectShelfStyle}
           jumpTargetBookId={jumpTargetBookId}
           onJumpConsumed={() => setJumpTargetBookId(null)}
           onSelectTab={setActiveTab}
@@ -1279,8 +1312,9 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
         />
       )}
 
-      {/* Quiet Editorial Footer Colophon (Shelf View on Tablet & Desktop) */}
-      {viewMode === "shelf" && (
+      {/* Quiet Editorial Footer Colophon (3D Carousel Shelf View on Tablet & Desktop) */}
+      {viewMode === "shelf" &&
+        normalizeShelfStyle(snapshot.settings.shelfStyle) === "carousel" && (
         <footer className="footer-bar hidden md:flex" data-testid="desktop-footer">
           <span className="lbl hidden text-[11px] text-[var(--muted)] md:inline">
             {BIRTHDAY_CONFIG.colophon}

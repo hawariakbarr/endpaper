@@ -7,6 +7,7 @@ const settingsSchema = z.object({
   yearlyGoal: z.number().int().min(1).max(365).optional(),
   birthdayLetterSeen: z.boolean().optional(),
   theme: z.enum(["paper", "night"]).optional(),
+  shelfStyle: z.enum(["carousel", "bookcase", "ledge", "stacks"]).optional(),
   opdsUrl: z
     .string()
     .max(500)
