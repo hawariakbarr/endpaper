@@ -309,6 +309,7 @@ export function createDataSnapshotLifecycle() {
 
   return {
     beforeAll() {
+      if (process.env.VERIFY_BASE_URL) return;
       if (fs.existsSync(COVERS_DIR)) {
         for (const f of fs.readdirSync(COVERS_DIR)) existingCovers.add(f);
       }
@@ -335,6 +336,7 @@ export function createDataSnapshotLifecycle() {
       }
     },
     afterAll() {
+      if (process.env.VERIFY_BASE_URL) return;
       if (fs.existsSync(DATA_FILE)) {
         fs.unlinkSync(DATA_FILE);
       }

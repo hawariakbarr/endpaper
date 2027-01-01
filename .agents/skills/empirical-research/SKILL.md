@@ -23,7 +23,7 @@ Investigate a new ask or idea with primary evidence and a cheap falsifying check
 - **Done when:** Every factual assumption in the proposal cites a file path + line range, official doc, or command output.
 
 ### 4. Run the cheapest falsifying experiment
-- Name the single riskiest assumption that would make the idea fail (for example: CSS stacking context, RAM spike on 3.6 GiB VPS, scroll trap with 30 books, provider rate limit, or SQLite lock contention).
+- Name the single riskiest assumption that would make the idea fail (for example: CSS stacking context, RAM spike on 3.6 GiB VPS, scroll trap with 30 books, **Ebook Source** rate limit, or SQLite lock contention).
 - Prove or falsify it with the smallest runnable check: a targeted Vitest test, a one-off Node/Playwright measurement on an isolated port (`!= 3000`), or a throwaway prototype.
 - **Done when:** Real command output proves the assumption holds or exposes the exact failure with numbers.
 
