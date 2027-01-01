@@ -388,7 +388,8 @@ describe("wrap-up metrics and persona engine", () => {
       journalPages,
       readerAnnotations,
       yearlyGoal: 10,
-      period: { kind: "all" }
+      period: { kind: "all" },
+      now: new Date("2026-06-01T00:00:00Z")
     });
     expect(allSummary.periodLabel).toBe("All Time");
     expect(allSummary.booksFinished).toBe(3);
