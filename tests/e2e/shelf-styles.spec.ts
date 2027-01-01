@@ -190,6 +190,10 @@ test.describe("Shelf Styles — scrolling, reachability, switching, and persiste
     await expect(page.getByTestId("book-detail-header")).toContainText(
       lastBookTitle
     );
+    await expect(page.getByTestId("book-read-tab-btn")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("book-detail-header")).toBeHidden();
 
@@ -287,6 +291,23 @@ test.describe("Shelf Styles — scrolling, reachability, switching, and persiste
     await page.getByTestId("shelf-caption-btn").click();
     await expect(page.getByTestId("book-detail-header")).toBeVisible();
     await page.keyboard.press("Escape");
+
+    // 5. AUTO-CATEGORIZE FACETS (Authors & Details tabs) + Auto-Categorize Rules modal
+    await page.getByTestId("shelf-switcher-trigger").click();
+    await expect(page.getByTestId("shelf-switcher-popover")).toBeVisible();
+    await page.getByTestId("shelf-switcher-tab-authors").click();
+    await expect(
+      page.getByTestId("shelf-switcher-popover").getByText("Archival Author 1").first()
+    ).toBeVisible();
+    await page.getByTestId("shelf-switcher-tab-details").click();
+    await expect(
+      page.getByTestId("shelf-switcher-popover").getByText("Physical").first()
+    ).toBeVisible();
+    await page.getByTestId("shelf-auto-categorize-btn").click();
+    await expect(page.getByTestId("auto-categorize-modal")).toBeVisible();
+    await page.getByTestId("auto-cat-mode-rules").click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("auto-categorize-modal")).toBeHidden();
 
     guards.assertClean();
   });

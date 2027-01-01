@@ -473,6 +473,11 @@ test.describe.serial("Cross-Device UI/UX & Reader Verification", () => {
       .getByRole("button", { name: "Before the Coffee Gets Cold", exact: true })
       .click();
 
+    await expect(page.getByTestId("book-read-tab-btn")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    await page.getByTestId("book-journal-tab-btn").click();
     await expect(page.getByTestId("hybrid-journal-sheet")).toBeVisible();
     await assertNoHorizontalOverflow(page, "Book Journal view");
 

@@ -616,6 +616,13 @@ Tea steam rises slower when the chapter is good.
       .getByRole("button", { name: "E2E Test Novel", exact: true })
       .click();
 
+    // Standard books open on the Read tab by default; switch to Journal for progress entry
+    await expect(page.getByTestId("book-read-tab-btn")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    await page.getByTestId("book-journal-tab-btn").click();
+
     // Update progress in PAGE mode
     const progInput = page.getByRole("spinbutton", {
       name: "Reading progress value"
@@ -638,13 +645,11 @@ Tea steam rises slower when the chapter is good.
     await expect(page.getByText("4 / 5")).toBeVisible();
     await page.getByRole("button", { name: "Cobalt Cloth" }).click();
 
-    // Close and verify Reading Wrap-Up Overview shows active book and saves yearly goal
+    // Close and verify Reading Almanac opens in Overview by default, shows active book, and saves yearly goal
     await page.getByRole("button", { name: "Close book sheet" }).click();
     await page.getByRole("button", { name: /Open reading wrap-up/i }).click();
     const wrapUpModal = page.getByTestId("wrap-up-modal");
     await expect(wrapUpModal).toBeVisible();
-    await expect(wrapUpModal.getByTestId("wrap-up-slide-opening")).toBeVisible();
-    await wrapUpModal.getByTestId("wrap-up-mode-overview").click();
     await expect(wrapUpModal.getByTestId("wrap-up-overview")).toBeVisible();
     await expect(
       wrapUpModal.getByTestId("wrap-up-overview").getByText("E2E Test Novel").first()
@@ -665,7 +670,6 @@ Tea steam rises slower when the chapter is good.
     // Confirm goal persisted after reload
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: /Open reading wrap-up/i }).click();
-    await wrapUpModal.getByTestId("wrap-up-mode-overview").click();
     await expect(wrapUpModal.getByText(/of 30 books/i)).toBeVisible();
     await page.getByRole("button", { name: "Close reading wrap-up" }).click();
 
