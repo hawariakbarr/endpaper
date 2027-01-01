@@ -1,4 +1,22 @@
 import type { Book, ShelfStyle } from "@/types/library";
+import { spineThicknessScale } from "@/lib/spine";
+
+export const BOOKCASE_ROW_GAP_PX = 5;
+export const BOOKCASE_ROW_PADDING_X_PX = 14;
+
+export function bookcaseBaseSpineWidthPx(viewportWidth: number): number {
+  return Math.round(Math.max(32, Math.min(44, viewportWidth * 0.036)));
+}
+
+export function bookcaseSpineWidthPx(
+  pageCount: number | undefined,
+  baseSpineWidthPx: number
+): number {
+  return Math.max(
+    24,
+    Math.round(baseSpineWidthPx * spineThicknessScale(pageCount))
+  );
+}
 
 export interface ShelfStyleMeta {
   readonly id: ShelfStyle;

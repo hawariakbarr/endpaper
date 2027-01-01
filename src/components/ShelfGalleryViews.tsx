@@ -4,6 +4,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Book, ShelfStyle } from "@/types/library";
 import { normalizeBookGenre } from "@/lib/categorization";
 import {
+  BOOKCASE_ROW_GAP_PX,
+  BOOKCASE_ROW_PADDING_X_PX,
+  bookcaseBaseSpineWidthPx,
+  bookcaseSpineWidthPx,
   chunkBookcaseRows,
   chunkIntoRows,
   chunkIntoStacks,
@@ -55,9 +59,29 @@ export function ShelfGalleryViews({
   onOpenBook
 }: ShelfGalleryViewsProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const bookcaseBoardRef = useRef<HTMLDivElement>(null);
   const viewportWidth = useViewportWidth();
+  const [measuredBoardWidth, setMeasuredBoardWidth] = useState<number | null>(
+    null
+  );
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [hoveredBook, setHoveredBook] = useState<Book | null>(null);
+
+  // Measure the real shelf-board width (accounting for container padding and OS scrollbars)
+  useEffect(() => {
+    if (style !== "bookcase") return;
+    const el = bookcaseBoardRef.current;
+    if (!el) return;
+    const update = () => {
+      const next = Math.floor(el.clientWidth);
+      if (next > 0) setMeasuredBoardWidth(next);
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [style]);
 
   // Smooth-scroll & 1.5s cobalt focus pulse on QuickJump ("SHELF" button)
   useEffect(() => {
@@ -88,19 +112,29 @@ export function ShelfGalleryViews({
   const ledgePerRow =
     viewportWidth >= 1120 ? 5 : viewportWidth >= 680 ? 3 : 2;
 
+  const bookcaseBaseSpineW = useMemo(
+    () => bookcaseBaseSpineWidthPx(viewportWidth),
+    [viewportWidth]
+  );
+
   const bookcaseRows = useMemo(() => {
     if (style !== "bookcase") return [];
-    const horizontalPadding = viewportWidth >= 640 ? 92 : 60;
-    const maxRowWidth = Math.min(1088, viewportWidth - horizontalPadding);
-    const baseSpineW =
-      viewportWidth >= 1120 ? 44 : viewportWidth >= 768 ? 38 : 34;
+    const fallbackBoardWidth = Math.min(
+      1088,
+      Math.max(240, viewportWidth - (viewportWidth >= 640 ? 80 : 48))
+    );
+    const boardWidth = measuredBoardWidth ?? fallbackBoardWidth;
+    const usableRowWidth = Math.max(
+      120,
+      boardWidth - BOOKCASE_ROW_PADDING_X_PX * 2
+    );
     return chunkBookcaseRows(
       books,
-      (book) => baseSpineW * spineThicknessScale(book.pageCount),
-      maxRowWidth,
-      5
+      (book) => bookcaseSpineWidthPx(book.pageCount, bookcaseBaseSpineW),
+      usableRowWidth,
+      BOOKCASE_ROW_GAP_PX
     );
-  }, [style, books, viewportWidth]);
+  }, [style, books, viewportWidth, measuredBoardWidth, bookcaseBaseSpineW]);
 
   const ledgeRows = useMemo(
     () => (style === "ledge" ? chunkIntoRows(books, ledgePerRow) : []),
@@ -154,13 +188,16 @@ export function ShelfGalleryViews({
               </span>
             </div>
 
-            <div className="space-y-8 pt-2">
+            <div ref={bookcaseBoardRef} className="space-y-8 pt-2">
               {bookcaseRows.map((row, rowIdx) => (
                 <div key={`tier-${rowIdx}`} className="bookcase-tier">
                   <div className="bookcase-row">
                     {row.map((book) => {
                       const heightRatio = deterministicBookHeightRatio(book);
-                      const widthScale = spineThicknessScale(book.pageCount);
+                      const spineWidthPx = bookcaseSpineWidthPx(
+                        book.pageCount,
+                        bookcaseBaseSpineW
+                      );
                       const isHighlighted = highlightedId === book.id;
                       return (
                         <button
@@ -181,8 +218,8 @@ export function ShelfGalleryViews({
                           onFocus={() => setHoveredBook(book)}
                           style={
                             {
-                              "--spine-h-ratio": heightRatio,
-                              "--spine-w-scale": widthScale.toFixed(2)
+                              width: `${spineWidthPx}px`,
+                              "--spine-h-ratio": heightRatio
                             } as React.CSSProperties
                           }
                           className={`bookcase-spine-btn ${

@@ -1,7 +1,11 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import {
+  BOOKCASE_ROW_GAP_PX,
+  BOOKCASE_ROW_PADDING_X_PX,
   SHELF_STYLES,
+  bookcaseBaseSpineWidthPx,
+  bookcaseSpineWidthPx,
   chunkBookcaseRows,
   chunkIntoRows,
   chunkIntoStacks,
@@ -91,6 +95,26 @@ describe("Shelf Style domain helpers & SQLite persistence", () => {
       [thickBooks[0], thickBooks[1]],
       [thickBooks[2], thickBooks[3]]
     ]);
+
+    // Every viewport width packs exact integer pixel spines inside boardWidth - 2*padding
+    const samplePages = Array.from({ length: 35 }, (_, i) => 140 + ((i * 137) % 800));
+    for (const vw of [360, 375, 412, 768, 1024, 1110, 1280, 1440, 1920]) {
+      const boardWidth = Math.min(1088, vw - (vw >= 640 ? 64 : 32));
+      const usableWidth = boardWidth - BOOKCASE_ROW_PADDING_X_PX * 2;
+      const baseW = bookcaseBaseSpineWidthPx(vw);
+      const rows = chunkBookcaseRows(
+        samplePages,
+        (pages) => bookcaseSpineWidthPx(pages, baseW),
+        usableWidth,
+        BOOKCASE_ROW_GAP_PX
+      );
+      for (const row of rows) {
+        const totalPx =
+          row.reduce((sum, p) => sum + bookcaseSpineWidthPx(p, baseW), 0) +
+          Math.max(0, row.length - 1) * BOOKCASE_ROW_GAP_PX;
+        expect(totalPx).toBeLessThanOrEqual(usableWidth);
+      }
+    }
   });
 
   it("persists shelf_style in SQLite settings and defaults legacy rows cleanly", () => {
