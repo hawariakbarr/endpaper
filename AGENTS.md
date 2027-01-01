@@ -1,5 +1,11 @@
 ## Agent skills
 
+### Decision, goal, and research skills
+
+- `design-principles` (`.agents/skills/design-principles/SKILL.md`): durable product and architecture trade-off rules.
+- `project-goals` (`.agents/skills/project-goals/SKILL.md`): measurable targets and hard subsystem gates.
+- `empirical-research` (`.agents/skills/empirical-research/SKILL.md`): vet new ideas against principles and goals with a cheap falsifying check before coding.
+
 ### Issue tracker
 
 Issues and specs live in GitHub Issues (`hawariakbarr/endpaper`) via the `gh` CLI. See `docs/agents/issue-tracker.md`.
