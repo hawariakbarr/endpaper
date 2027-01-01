@@ -449,3 +449,35 @@ export async function loadEbookWithCache(opts: {
   });
   return { buffer, fromCache: false };
 }
+
+/**
+ * Lightweight IndexedDB presence check without reading/fetching from network.
+ */
+export async function hasCachedEbook(
+  bookId: string,
+  format: EbookFormat,
+  expectedFileName?: string,
+  expectedSizeBytes?: number
+): Promise<boolean> {
+  const existing = await getCachedEbook(
+    bookId,
+    expectedFileName,
+    expectedSizeBytes,
+    format
+  );
+  return existing !== null;
+}
+
+/**
+ * Downloads and stores an attached EPUB/PDF into IndexedDB so it opens instantly offline.
+ */
+export async function prewarmEbookForOffline(opts: {
+  bookId: string;
+  format: EbookFormat;
+  fileName?: string;
+  sizeBytes?: number;
+  signal?: AbortSignal;
+}): Promise<{ fromCache: boolean }> {
+  const res = await loadEbookWithCache(opts);
+  return { fromCache: res.fromCache };
+}
