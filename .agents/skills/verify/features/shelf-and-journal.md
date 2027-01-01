@@ -23,6 +23,11 @@ Preconditions:
 - **Check health.** Run `node .agents/skills/verify/scripts/verify-endpaper.mjs doctor --run-id "$RUN_ID"`. Output shows `"ok": true`.
 - **Drive shelf and journal.** Run `node .agents/skills/verify/scripts/verify-endpaper.mjs drive --run-id "$RUN_ID" --feature shelf-and-journal`. The driver signs in, waits for `bookshelf-3d`, dismisses `Enter Your Library` if visible, clicks `getByRole("button", { name: "Journal", exact: true })`, waits for `getByRole("dialog", { name: /journal/i })` and `book-detail-header`, captures screenshot + ARIA snapshot, and asserts `totalBooks >= 1` and `personalJournals >= 1` in SQLite.
 - **Verify proof.** Inspect `/tmp/endpaper-verify-evidence/$RUN_ID/shelf-and-journal/transcript.json` and `01-journal-open.png`. `transcript.json` reports `"ok": true`, empty `runtimeErrors` and `badResponses`, `dbCheck.totalBooks >= 1`, and `dbCheck.personalJournals >= 1`.
+- **Drive Shelf Styles E2E (20+ books, real wheel scroll, last-book click, mobile 375px).** Run:
+  ```bash
+  VERIFY_BASE_URL="http://127.0.0.1:3025" VERIFY_USERNAME="verify_owner" VERIFY_PASSWORD="VerifyPass123!" \
+    npx playwright test tests/e2e/shelf-styles.spec.ts --project=desktop-chromium
+  ```
 - **Clean up.** Run `node .agents/skills/verify/scripts/verify-endpaper.mjs cleanup --run-id "$RUN_ID"`.
 
 ## Gotchas

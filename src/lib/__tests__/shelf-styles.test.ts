@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import {
   SHELF_STYLES,
+  chunkBookcaseRows,
   chunkIntoRows,
   chunkIntoStacks,
   deterministicBookHeightRatio,
@@ -77,6 +78,19 @@ describe("Shelf Style domain helpers & SQLite persistence", () => {
     );
     expect(stacks.map((s) => s.length)).toEqual([4, 4, 3]);
     expect(stacks[0][0]).toBe("J");
+
+    // Width-aware bookcase row packer guarantees no row overflows maxRowWidthPx
+    const thickBooks = [
+      { id: "1", w: 60 },
+      { id: "2", w: 60 },
+      { id: "3", w: 60 },
+      { id: "4", w: 60 }
+    ];
+    const packed = chunkBookcaseRows(thickBooks, (b) => b.w, 130, 5);
+    expect(packed).toEqual([
+      [thickBooks[0], thickBooks[1]],
+      [thickBooks[2], thickBooks[3]]
+    ]);
   });
 
   it("persists shelf_style in SQLite settings and defaults legacy rows cleanly", () => {

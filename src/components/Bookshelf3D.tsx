@@ -154,7 +154,10 @@ export function Bookshelf3D({
     animState.current.activeIdx = initialIndex;
     animState.current.lifts = new Float32Array(Math.max(1, totalSlots));
     setFocusedIndex(initialIndex);
-  }, [activeTab, scopeKey, count, cyclic, initialIndex, totalSlots]);
+    if (shelfStyle !== "carousel" && typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+  }, [activeTab, scopeKey, count, cyclic, initialIndex, totalSlots, shelfStyle]);
 
   // Handle quick-search jump to a specific book id (Carousel mode only; gallery handles its own scroll + pulse)
   useEffect(() => {
@@ -201,7 +204,7 @@ export function Bookshelf3D({
       window.visualViewport?.removeEventListener("resize", onResize);
       if (settleTimer !== null) window.clearTimeout(settleTimer);
     };
-  }, [activeTab, tabCounts]);
+  }, [activeTab, tabCounts, shelfStyle]);
 
   // Keep latest callbacks in refs for the rAF & DOM event loop
   const booksRef = useRef(books);
@@ -304,7 +307,7 @@ export function Bookshelf3D({
     const onWheel = (e: WheelEvent) => {
       if (pausedRef.current) return;
       const target = e.target as HTMLElement | null;
-      if (target && target.closest("[data-modal='true']")) return;
+      if (target && target.closest("[data-modal='true'], .tabs-nav")) return;
       const delta =
         Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
       if (delta === 0) return;

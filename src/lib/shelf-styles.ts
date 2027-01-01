@@ -94,6 +94,40 @@ export function chunkIntoRows<T>(items: readonly T[], perRow: number): T[][] {
 }
 
 /**
+ * Width-aware row packer for Bookcase so a row of thick spines never overflows
+ * horizontally and never needs an inner horizontal scroll container that clips hover lifts.
+ */
+export function chunkBookcaseRows<T>(
+  items: readonly T[],
+  getWidthPx: (item: T) => number,
+  maxRowWidthPx: number,
+  gapPx = 5
+): T[][] {
+  if (items.length === 0) return [];
+  const limit = Math.max(120, maxRowWidthPx);
+  const rows: T[][] = [];
+  let current: T[] = [];
+  let usedWidth = 0;
+
+  for (const item of items) {
+    const w = Math.max(24, getWidthPx(item));
+    const nextWidth = current.length === 0 ? w : usedWidth + gapPx + w;
+    if (current.length > 0 && nextWidth > limit) {
+      rows.push(current);
+      current = [item];
+      usedWidth = w;
+    } else {
+      current.push(item);
+      usedWidth = nextWidth;
+    }
+  }
+  if (current.length > 0) {
+    rows.push(current);
+  }
+  return rows;
+}
+
+/**
  * Chunks books into balanced horizontal piles of up to maxPerStack (default 5)
  * while preserving exact order (so Personal Journal always stays first in Stack 1).
  * Avoids awkward 1-book orphan stacks whenever multiple stacks exist.

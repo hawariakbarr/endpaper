@@ -790,6 +790,22 @@
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
 }
 
+.shelf-gallery-scrim {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: calc(env(safe-area-inset-top, 0px) + 124px);
+  z-index: 20;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    var(--paper) 0%,
+    var(--paper) 64%,
+    transparent 100%
+  );
+}
+
 .arch-shelf-ledge {
   position: relative;
   width: 100%;
@@ -818,14 +834,9 @@
   display: flex;
   align-items: flex-end;
   gap: 5px;
-  padding: 16px 14px 0;
+  padding: 18px 14px 0;
   min-height: calc(var(--bookcase-h) + 18px);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.bookcase-row::-webkit-scrollbar {
-  display: none;
+  overflow: visible;
 }
 
 .bookcase-spine-btn {
@@ -896,6 +907,17 @@
   min-width: 0;
   border-radius: 2px 3px 3px 2px;
   overflow: hidden;
+  container-type: inline-size;
+}
+
+@container (max-width: 175px) {
+  .ledge-book-cover .cloth-texture {
+    padding: 12px;
+  }
+
+  .ledge-book-cover h3 {
+    font-size: 15px !important;
+  }
 }
 
 .ledge-book-pages {
@@ -938,13 +960,14 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 0 10px;
+  padding: 0 12px;
 }
 
 .stack-book-btn {
   display: flex;
   align-items: stretch;
-  width: calc(100% - 8px);
+  width: calc(100% - 16px);
+  margin: 0 auto;
   height: calc(40px * var(--stack-h-scale, 1));
   min-height: 36px;
   max-height: 54px;
