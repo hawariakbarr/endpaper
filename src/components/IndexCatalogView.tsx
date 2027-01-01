@@ -8,6 +8,7 @@ import {
   MagnifyingGlass,
   PencilSimple,
   Plus,
+  Quotes,
   Sparkle,
   Star,
   Trash,
@@ -64,6 +65,7 @@ interface IndexCatalogViewProps {
   onJumpToShelf: (book: Book) => void;
   onOpenAddModal: () => void;
   onOpenAutoCategorize?: () => void;
+  onOpenCommonplace?: () => void;
   onBulkAction?: (
     bookIds: string[],
     action:
@@ -102,6 +104,7 @@ export function IndexCatalogView({
   onJumpToShelf,
   onOpenAddModal,
   onOpenAutoCategorize,
+  onOpenCommonplace,
   onBulkAction
 }: IndexCatalogViewProps) {
   const [query, setQuery] = useState("");
@@ -370,6 +373,17 @@ export function IndexCatalogView({
                 }`}
               >
                 {selectMode ? "Done selecting" : "Select"}
+              </button>
+            )}
+            {onOpenCommonplace && (
+              <button
+                type="button"
+                data-testid="index-commonplace-btn"
+                onClick={onOpenCommonplace}
+                className="lbl box-btn h-10 gap-1.5 px-3.5"
+              >
+                <Quotes size={13} weight="fill" className="text-[var(--cobalt)]" />
+                <span className="hidden sm:inline">Commonplace</span>
               </button>
             )}
             {onOpenAutoCategorize && (

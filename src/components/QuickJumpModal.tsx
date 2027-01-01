@@ -8,6 +8,7 @@ import {
   MagnifyingGlass,
   NotePencil,
   Quotes,
+  Sparkle,
   X
 } from "@phosphor-icons/react";
 import type {
@@ -26,6 +27,7 @@ interface QuickJumpModalProps {
   readerAnnotations?: ReaderAnnotation[];
   onClose: () => void;
   onJumpToShelf: (book: Book) => void;
+  onOpenCommonplace?: () => void;
   onOpenBook: (
     book: Book,
     initialPageId?: string,
@@ -41,6 +43,7 @@ export function QuickJumpModal({
   readerAnnotations = [],
   onClose,
   onJumpToShelf,
+  onOpenCommonplace,
   onOpenBook
 }: QuickJumpModalProps) {
   const [query, setQuery] = useState("");
@@ -110,6 +113,28 @@ export function QuickJumpModal({
             <X size={14} weight="bold" />
           </button>
         </div>
+
+        {onOpenCommonplace && !hasQuery && (
+          <div className="border-b border-[var(--hairline)] bg-[var(--paper)]/60 px-4 py-2">
+            <button
+              type="button"
+              data-testid="quick-jump-commonplace-btn"
+              onClick={() => {
+                onClose();
+                onOpenCommonplace();
+              }}
+              className="flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-[var(--surface)]"
+            >
+              <span className="flex items-center gap-2 text-xs text-[var(--ink)]">
+                <Sparkle size={14} weight="fill" className="text-[var(--cobalt)]" />
+                <span className="font-medium">
+                  Commonplace Book, Markdown Export & Library AI
+                </span>
+              </span>
+              <span className="lbl text-[10px] text-[var(--cobalt)]">Open</span>
+            </button>
+          </div>
+        )}
 
         <ul className="max-h-[60dvh] divide-y divide-[var(--hairline)] overflow-y-auto">
           {hits.length === 0 ? (
