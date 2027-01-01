@@ -46,7 +46,7 @@ export interface ReaderComfortPreset {
 export const READER_COMFORT_PRESETS: readonly ReaderComfortPreset[] = [
   {
     id: "paperback",
-    label: "Paperback",
+    label: "Classic",
     patch: {
       theme: "paper",
       fontFamily: "serif",
@@ -68,7 +68,7 @@ export const READER_COMFORT_PRESETS: readonly ReaderComfortPreset[] = [
   },
   {
     id: "warm_sepia",
-    label: "Warm Sepia",
+    label: "Parchment",
     patch: {
       theme: "sepia",
       fontFamily: "serif",
@@ -79,7 +79,7 @@ export const READER_COMFORT_PRESETS: readonly ReaderComfortPreset[] = [
   },
   {
     id: "night_quiet",
-    label: "Night",
+    label: "Dim Lamp",
     patch: {
       theme: "night",
       fontFamily: "serif",
