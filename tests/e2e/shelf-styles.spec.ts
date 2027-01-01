@@ -321,6 +321,24 @@ test.describe("Shelf Styles — scrolling, reachability, switching, and persiste
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("auto-categorize-modal")).toBeHidden();
 
+    // 7. COMMONPLACE BOOK, MARKDOWN EXPORT & READ NEXT (via Ctrl+K, zero topbar clutter)
+    await page.keyboard.press("Control+k");
+    await expect(page.getByTestId("quick-jump-commonplace-btn")).toBeVisible();
+    await page.getByTestId("quick-jump-commonplace-btn").click();
+    const cpModal = page.getByTestId("commonplace-modal");
+    await expect(cpModal).toBeVisible();
+    const [mdDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      cpModal.getByTestId("commonplace-export-md").click()
+    ]);
+    expect(mdDownload.suggestedFilename()).toMatch(/\.md$/);
+    await cpModal.getByTestId("commonplace-tab-next").click();
+    await expect(
+      cpModal.getByTestId("read-next-results").or(cpModal.getByText(/No Want to Read/i))
+    ).toBeVisible({ timeout: 20_000 });
+    await page.keyboard.press("Escape");
+    await expect(cpModal).toBeHidden();
+
     guards.assertClean();
   });
 

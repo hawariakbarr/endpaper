@@ -55,6 +55,7 @@ import { IndexCatalogView } from "@/components/IndexCatalogView";
 import { BookDetailSheet } from "@/components/BookDetailSheet";
 import { AddBookModal } from "@/components/AddBookModal";
 import { AutoCategorizeModal } from "@/components/AutoCategorizeModal";
+import { CommonplaceModal } from "@/components/CommonplaceModal";
 import { DownloadTray } from "@/components/DownloadTray";
 import { QuickJumpModal } from "@/components/QuickJumpModal";
 import { BirthdayLetterModal } from "@/components/BirthdayLetterModal";
@@ -129,6 +130,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
   } | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showAutoCategorize, setShowAutoCategorize] = useState(false);
+  const [showCommonplace, setShowCommonplace] = useState(false);
   const [continuePillDismissed, setContinuePillDismissed] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
   const [offlineSyncNotice, setOfflineSyncNotice] = useState<string | null>(
@@ -1215,6 +1217,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
     Boolean(activeBook) ||
     showAddModal ||
     showAutoCategorize ||
+    showCommonplace ||
     showQuickJump ||
     showReadingWrapUp ||
     showAccountModal ||
@@ -1426,6 +1429,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
           onJumpToShelf={handleJumpToShelfBook}
           onOpenAddModal={() => setShowAddModal(true)}
           onOpenAutoCategorize={() => setShowAutoCategorize(true)}
+          onOpenCommonplace={() => setShowCommonplace(true)}
           onBulkAction={handleBulkBooksAction}
         />
       )}
@@ -1718,6 +1722,19 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
         readerAnnotations={snapshot.readerAnnotations || []}
         onClose={() => setShowQuickJump(false)}
         onJumpToShelf={handleJumpToShelfBook}
+        onOpenCommonplace={() => setShowCommonplace(true)}
+        onOpenBook={(book, pageId, initialView) =>
+          setOpenBookState({ bookId: book.id, pageId, initialView })
+        }
+      />
+
+      <CommonplaceModal
+        open={showCommonplace}
+        books={snapshot.books}
+        journalPages={snapshot.journalPages}
+        readerAnnotations={snapshot.readerAnnotations || []}
+        aiConfigured={snapshot.aiConfigured}
+        onClose={() => setShowCommonplace(false)}
         onOpenBook={(book, pageId, initialView) =>
           setOpenBookState({ bookId: book.id, pageId, initialView })
         }
