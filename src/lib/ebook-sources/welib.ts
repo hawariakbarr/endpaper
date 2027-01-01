@@ -299,10 +299,11 @@ export function parseWelibSearchHtml(html: string): EbookMatch[] {
 
 export async function searchWelib(
   query: string,
-  timeoutMs = 2500
+  timeoutMs = 2500,
+  signal?: AbortSignal
 ): Promise<EbookMatch[]> {
   const trimmed = query.trim();
-  if (!trimmed) return [];
+  if (!trimmed || signal?.aborted) return [];
 
   const jar = getCookieJar();
   if (!jar) return [];
@@ -313,6 +314,7 @@ export async function searchWelib(
       {
         method: "GET",
         redirect: "manual",
+        signal,
         headers: {
           Cookie: serializeCookieJar(jar),
           "User-Agent": BROWSER_UA,

@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import {
   BookOpenText,
   Check,
+  FadersHorizontal,
   MagnifyingGlass,
   PencilSimple,
   Plus,
@@ -17,6 +18,7 @@ import type {
   BookStatus,
   Collection,
   JournalPage,
+  ReaderAnnotation,
   ShelfScope,
   ShelfTabId
 } from "@/types/library";
@@ -28,12 +30,16 @@ import {
   getBookCollectionIds,
   normalizeBookGenre
 } from "@/lib/categorization";
+import { filterAndRankLocalBooks } from "@/lib/search/local-search";
+import { normalizeSearchText, tokenizeSearchText } from "@/lib/search/text";
 import { BookCoverGraphic } from "@/components/BookArtwork";
+import { FilterDrawer } from "@/components/FilterDrawer";
 
 interface IndexCatalogViewProps {
   books: Book[];
   collections: Collection[];
   journalPages: JournalPage[];
+  readerAnnotations?: ReaderAnnotation[];
   shelfScope: ShelfScope;
   activeTab: ShelfTabId;
   onSelectScope: (scope: ShelfScope) => void;
@@ -81,6 +87,7 @@ export function IndexCatalogView({
   books,
   collections,
   journalPages,
+  readerAnnotations = [],
   shelfScope,
   activeTab,
   onSelectScope,
@@ -98,6 +105,7 @@ export function IndexCatalogView({
     "all" | "physical" | "kindle"
   >("all");
   const [genreFilter, setGenreFilter] = useState<BookGenre | "all">("all");
+  const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
 
   // Inline create collection state
   const [creatingCol, setCreatingCol] = useState(false);
@@ -151,6 +159,30 @@ export function IndexCatalogView({
   const effectiveGenreFilter: BookGenre | "all" =
     shelfScope.kind === "genre" ? shelfScope.genre : genreFilter;
 
+  const activeFilterCount =
+    (activeTab !== "all" ? 1 : 0) +
+    (formatFilter !== "all" ? 1 : 0) +
+    (effectiveGenreFilter !== "all" ? 1 : 0) +
+    (shelfScope.kind === "collection" ? 1 : 0);
+
+  const handleSelectGenreFromFilter = (val: BookGenre | "all") => {
+    if (shelfScope.kind === "collection") {
+      setGenreFilter(val);
+    } else {
+      setGenreFilter("all");
+      onSelectScope(
+        val === "all" ? { kind: "all" } : { kind: "genre", genre: val }
+      );
+    }
+  };
+
+  const handleResetAllFilters = () => {
+    setFormatFilter("all");
+    setGenreFilter("all");
+    onSelectScope({ kind: "all" });
+    onSelectTab("all");
+  };
+
   const pagesByBook = useMemo(() => {
     const map = new Map<string, JournalPage[]>();
     for (const p of journalPages) {
@@ -175,55 +207,38 @@ export function IndexCatalogView({
   }, [shelfScope.kind, scopedBooks, genreCounts]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return scopedStatusBooks.filter((book) => {
+    const preFiltered = scopedStatusBooks.filter((book) => {
       if (effectiveGenreFilter !== "all") {
         if (book.isPersonalJournal) return false;
         if (normalizeBookGenre(book) !== effectiveGenreFilter) return false;
       }
       if (formatFilter === "physical" && book.format === "kindle") return false;
       if (formatFilter === "kindle" && book.format === "physical") return false;
+      return true;
+    });
 
-      if (!q) return true;
-      const pages = pagesByBook.get(book.id) || [];
-      const journalMatch = pages.some(
-        (p) =>
-          p.title.toLowerCase().includes(q) ||
-          p.bodyText.toLowerCase().includes(q) ||
-          p.spatialNotes.some((n) => n.text.toLowerCase().includes(q)) ||
-          p.quotes.some((qt) => qt.text.toLowerCase().includes(q))
-      );
-      const genreLabel = normalizeBookGenre(book) || "";
-      const colNames = getBookCollectionIds(book)
-        .map((cid) => collectionMap.get(cid)?.name || "")
-        .join(" ");
-
-      return (
-        book.title.toLowerCase().includes(q) ||
-        book.authors.join(" ").toLowerCase().includes(q) ||
-        book.categories.join(" ").toLowerCase().includes(q) ||
-        genreLabel.toLowerCase().includes(q) ||
-        colNames.toLowerCase().includes(q) ||
-        journalMatch
-      );
+    return filterAndRankLocalBooks(query, preFiltered, {
+      collections,
+      journalPages,
+      readerAnnotations
     });
   }, [
     scopedStatusBooks,
     effectiveGenreFilter,
     formatFilter,
     query,
-    pagesByBook,
-    collectionMap
+    collections,
+    journalPages,
+    readerAnnotations
   ]);
 
   const bulkFilteredBooks = useMemo(() => {
-    const q = bulkSearch.trim().toLowerCase();
-    if (!q) return books;
-    return books.filter(
-      (b) =>
-        b.title.toLowerCase().includes(q) ||
-        b.authors.join(" ").toLowerCase().includes(q)
-    );
+    const tokens = tokenizeSearchText(bulkSearch, 1);
+    if (tokens.length === 0) return books;
+    return books.filter((b) => {
+      const hay = normalizeSearchText(`${b.title} ${b.subtitle || ""} ${b.authors.join(" ")}`);
+      return tokens.every((tok) => hay.includes(tok));
+    });
   }, [books, bulkSearch]);
 
   const openBulkPicker = (col: Collection) => {
@@ -757,14 +772,15 @@ export function IndexCatalogView({
 
         {/* Search, Format & Restrained Genre Filter */}
         <div className="flex flex-col gap-3 border-t border-[var(--hairline)] pt-4">
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-            <div className="relative flex-1">
+          <div className="flex items-center gap-2.5">
+            <div className="relative min-w-0 flex-1">
               <MagnifyingGlass
                 size={15}
                 className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-[var(--muted)]"
               />
               <input
                 type="search"
+                enterKeyHint="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search titles, authors, genres, collections, or notes..."
@@ -772,24 +788,34 @@ export function IndexCatalogView({
               />
             </div>
 
+            {/* Mobile / iPad / Tablet Filter Drawer Trigger */}
+            <button
+              type="button"
+              data-testid="index-filter-drawer-trigger"
+              aria-haspopup="dialog"
+              aria-expanded={filterDrawerOpen}
+              onClick={() => setFilterDrawerOpen(true)}
+              className={`filter-drawer-only lbl box-btn h-11 shrink-0 gap-2 px-4 text-[11px] ${
+                activeFilterCount > 0 ? "border-[var(--ink)] bg-[var(--surface)]" : ""
+              }`}
+            >
+              <FadersHorizontal size={15} weight="bold" />
+              <span>Filters</span>
+              {activeFilterCount > 0 && (
+                <span className="mono inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--cobalt)] px-1.5 text-[10px] font-medium text-white">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+
             <select
               aria-label="Filter by genre"
               data-testid="index-genre-filter"
               value={effectiveGenreFilter}
-              onChange={(e) => {
-                const val = e.target.value as BookGenre | "all";
-                if (shelfScope.kind === "collection") {
-                  setGenreFilter(val);
-                } else {
-                  setGenreFilter("all");
-                  onSelectScope(
-                    val === "all"
-                      ? { kind: "all" }
-                      : { kind: "genre", genre: val }
-                  );
-                }
-              }}
-              className="stationery-input h-11 px-3 text-sm sm:w-52"
+              onChange={(e) =>
+                handleSelectGenreFromFilter(e.target.value as BookGenre | "all")
+              }
+              className="filter-inline-desktop stationery-input h-11 px-3 text-sm sm:w-52"
             >
               <option value="all">All genres</option>
               {dropdownGenreCounts.map(({ genre, count }) => (
@@ -800,7 +826,56 @@ export function IndexCatalogView({
             </select>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Mobile / iPad / Tablet Active Filter Summary Pills */}
+          {activeFilterCount > 0 && (
+            <div
+              data-testid="index-active-filters"
+              className="filter-drawer-only flex-wrap items-center gap-1.5"
+            >
+              {activeTab !== "all" && (
+                <button
+                  type="button"
+                  onClick={() => onSelectTab("all")}
+                  className="lbl inline-flex min-h-[32px] items-center gap-1.5 rounded-full bg-[var(--cobalt-soft)] px-3 py-1 text-[10.5px] text-[var(--cobalt)]"
+                >
+                  <span>
+                    {FILTER_TABS.find((t) => t.id === activeTab)?.label ||
+                      activeTab}
+                  </span>
+                  <X size={11} weight="bold" />
+                </button>
+              )}
+              {formatFilter !== "all" && (
+                <button
+                  type="button"
+                  onClick={() => setFormatFilter("all")}
+                  className="lbl inline-flex min-h-[32px] items-center gap-1.5 rounded-full bg-[var(--surface)] px-3 py-1 text-[10.5px] capitalize text-[var(--ink)]"
+                >
+                  <span>{formatFilter}</span>
+                  <X size={11} weight="bold" />
+                </button>
+              )}
+              {effectiveGenreFilter !== "all" && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectGenreFromFilter("all")}
+                  className="lbl inline-flex min-h-[32px] items-center gap-1.5 rounded-full bg-[var(--surface)] px-3 py-1 text-[10.5px] text-[var(--ink)]"
+                >
+                  <span>{effectiveGenreFilter}</span>
+                  <X size={11} weight="bold" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleResetAllFilters}
+                className="lbl min-h-[32px] px-2 text-[10.5px] text-[var(--muted)]"
+              >
+                Clear all
+              </button>
+            </div>
+          )}
+
+          <div className="filter-inline-desktop flex-wrap items-center justify-between gap-3">
             {/* Shelf status tabs */}
             <div className="flex flex-wrap gap-1.5">
               {FILTER_TABS.map((tab) => (
@@ -840,6 +915,35 @@ export function IndexCatalogView({
               ))}
             </div>
           </div>
+
+          <FilterDrawer
+            open={filterDrawerOpen}
+            onOpenChange={setFilterDrawerOpen}
+            title="CATALOG FILTERS"
+            ariaLabel="Filter catalog books"
+            popupTestId="index-filter-drawer"
+            totalBooksCount={books.length}
+            matchingCount={filtered.length}
+            collections={collections}
+            collectionCounts={collectionCounts}
+            genreCounts={dropdownGenreCounts}
+            activeScope={shelfScope}
+            onSelectScope={(scope) => {
+              setGenreFilter("all");
+              onSelectScope(scope);
+            }}
+            onCreateCollection={onCreateCollection}
+            activeTab={activeTab}
+            tabCounts={tabCounts}
+            onSelectTab={onSelectTab}
+            formatFilter={formatFilter}
+            onSelectFormat={setFormatFilter}
+            activeGenreFilter={effectiveGenreFilter}
+            onSelectGenreFilter={handleSelectGenreFromFilter}
+            hasActiveFilters={activeFilterCount > 0}
+            onResetAll={handleResetAllFilters}
+            closeOnSelectScope={false}
+          />
         </div>
       </div>
 
@@ -1104,17 +1208,19 @@ export function IndexCatalogView({
               setConfirmBulkDelete(false);
               setBulkNotice(
                 res.skippedProtected > 0
-                  ? `Removed ${res.deletedCount} book(s). Personal Journal was kept.`
-                  : `Removed ${res.deletedCount} book(s).`
+                  ? `Removed ${res.deletedCount} ${res.deletedCount === 1 ? "book" : "books"}. Personal Journal was kept.`
+                  : `Removed ${res.deletedCount} ${res.deletedCount === 1 ? "book" : "books"}.`
               );
             } else if (action.kind === "set_status") {
               setBulkNotice(
                 res.skippedProtected > 0
-                  ? `Updated ${res.updatedCount} book(s). Personal Journal was skipped.`
-                  : `Updated status for ${res.updatedCount} book(s).`
+                  ? `Updated ${res.updatedCount} ${res.updatedCount === 1 ? "book" : "books"}. Personal Journal was skipped.`
+                  : `Updated status for ${res.updatedCount} ${res.updatedCount === 1 ? "book" : "books"}.`
               );
             } else {
-              setBulkNotice(`Added ${res.updatedCount} book(s) to collection.`);
+              setBulkNotice(
+                `Added ${res.updatedCount} ${res.updatedCount === 1 ? "book" : "books"} to collection.`
+              );
             }
           } catch (err) {
             setBulkNotice(

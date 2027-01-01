@@ -118,8 +118,10 @@ export function resetAiFallbackCache(): void {
 async function discover9RouterFallbackModel(
   needsVision: boolean,
   excludeModel?: string,
-  timeoutMs = 6000
+  timeoutMs = 6000,
+  parentSignal?: AbortSignal
 ): Promise<string | null> {
+  if (parentSignal?.aborted) return null;
   if (needsVision && cachedFallbackVisionModel && cachedFallbackVisionModel !== excludeModel) {
     return cachedFallbackVisionModel;
   }
@@ -132,10 +134,13 @@ async function discover9RouterFallbackModel(
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(400, timeoutMs));
+  const combinedSignal = parentSignal
+    ? AbortSignal.any([parentSignal, controller.signal])
+    : controller.signal;
   try {
     const res = await fetch(`${cfg.baseUrl}/models`, {
       headers: { Authorization: `Bearer ${cfg.apiKey}` },
-      signal: controller.signal
+      signal: combinedSignal
     });
     if (!res.ok) return null;
     const json = (await res.json()) as { data?: RouterModelEntry[] };
@@ -183,20 +188,27 @@ async function discover9RouterFallbackModel(
 async function call9RouterChat(
   body: Record<string, unknown>,
   timeoutMs = 25000,
-  needsVision = false
+  needsVision = false,
+  parentSignal?: AbortSignal
 ): Promise<string | null> {
   const cfg = getAiConfig();
-  if (!cfg.configured) return null;
+  if (!cfg.configured || parentSignal?.aborted) return null;
 
   const deadline = Date.now() + timeoutMs;
 
   const sendOnce = async (payload: Record<string, unknown>) => {
+    if (parentSignal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
     const remaining = deadline - Date.now();
     if (remaining <= 100) {
       throw new DOMException("Aborted", "AbortError");
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), remaining);
+    const combinedSignal = parentSignal
+      ? AbortSignal.any([parentSignal, controller.signal])
+      : controller.signal;
     try {
       return await fetch(`${cfg.baseUrl}/chat/completions`, {
         method: "POST",
@@ -205,7 +217,7 @@ async function call9RouterChat(
           Authorization: `Bearer ${cfg.apiKey}`
         },
         body: JSON.stringify(payload),
-        signal: controller.signal
+        signal: combinedSignal
       });
     } finally {
       clearTimeout(timer);
@@ -246,7 +258,8 @@ async function call9RouterChat(
       const fallbackModel = await discover9RouterFallbackModel(
         needsVision,
         failedModel,
-        Math.min(6000, Math.max(400, deadline - Date.now() - 400))
+        Math.min(6000, Math.max(400, deadline - Date.now() - 400)),
+        parentSignal
       );
       if (fallbackModel && fallbackModel !== failedModel && deadline - Date.now() > 500) {
         const {
@@ -278,10 +291,11 @@ async function call9RouterChat(
  */
 export async function resolveFuzzyBookQuery(
   query: string,
-  timeoutMs = 4500
+  timeoutMs = 4500,
+  signal?: AbortSignal
 ): Promise<AiResolvedBookHint[]> {
   const cfg = getAiConfig();
-  if (!cfg.configured || !query.trim()) return [];
+  if (!cfg.configured || !query.trim() || signal?.aborted) return [];
 
   const raw = await call9RouterChat(
     {
@@ -302,7 +316,8 @@ export async function resolveFuzzyBookQuery(
       ]
     },
     timeoutMs,
-    false
+    false,
+    signal
   );
 
   if (!raw) return [];

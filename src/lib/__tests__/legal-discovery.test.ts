@@ -2,115 +2,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   attachEbookMatchesToCandidates,
   deriveOpdsBrowseUrls,
-  parseDoabPayload,
   parseGutendexPayload,
   parseOpdsFeed,
   parseStandardEbooksCatalogHtml,
   promoteUnmatchedLegalMatches,
-  searchDoab,
   searchGutendex,
   searchStandardEbooks
 } from "@/lib/ebook-discovery";
 import { isApprovedRemoteEbookUrl } from "@/lib/ebook-storage";
 import type { BookSearchCandidate, EbookMatch } from "@/types/library";
 
-describe("DOAB Open-Access Parsing & SSRF Host Allowlist (Ticket 05)", () => {
-  it("parses DOAB REST records and keeps only allowlisted OAPEN/DOAB PDF and EPUB links", () => {
-    const samplePayload = [
-      {
-        handle: "20.500.12854/98765",
-        name: "Quiet Architecture of Everyday Cities",
-        metadata: [
-          { key: "dc.title", value: "Quiet Architecture of Everyday Cities" },
-          { key: "dc.contributor.author", value: "Sato, Kenji" },
-          { key: "dc.date.issued", value: "2023" },
-          {
-            key: "dc.description.abstract",
-            value: "An open-access study of neighborhood alleyways and small libraries."
-          },
-          { key: "dc.subject.other", value: "Architecture" },
-          { key: "dc.subject.other", value: "Urban History" },
-          { key: "oapen.identifier.isbn", value: "9781234567897" },
-          {
-            key: "oapen.relation.isFundedBy",
-            value: "Open Access Foundation"
-          }
-        ],
-        bitstreams: [
-          {
-            name: "book.pdf",
-            mimeType: "application/pdf",
-            retrieveLink:
-              "https://library.oapen.org/bitstream/handle/20.500.12657/98765/book.pdf"
-          }
-        ]
-      },
-      {
-        handle: "20.500.12854/55555",
-        name: "External Publisher Only",
-        metadata: [
-          { key: "dc.title", value: "External Publisher Only" },
-          { key: "dc.contributor.author", value: "Doe, Jane" },
-          {
-            key: "dc.identifier.uri",
-            value: "https://unapproved-third-party.example/download/file.pdf"
-          }
-        ],
-        bitstreams: [
-          {
-            name: "external.pdf",
-            mimeType: "application/pdf",
-            retrieveLink:
-              "https://unapproved-third-party.example/download/external.pdf"
-          }
-        ]
-      },
-      {
-        handle: "20.500.12854/77777",
-        name: "Relative OAPEN Handle Record",
-        metadata: [
-          { key: "dc.title", value: "Relative OAPEN Handle Record" },
-          { key: "dc.contributor.author", value: "Tanaka, Yumi" }
-        ],
-        bitstreams: [
-          {
-            name: "essay.epub",
-            mimeType: "application/epub+zip",
-            retrieveLink: "/bitstream/handle/20.500.12854/77777/essay.epub"
-          }
-        ]
-      }
-    ];
-
-    const matches = parseDoabPayload(samplePayload);
-    expect(matches).toHaveLength(2);
-
-    expect(matches[0]).toMatchObject({
-      format: "pdf",
-      source: "doab",
-      label: "Open PDF · DOAB / OAPEN",
-      downloadUrl:
-        "https://library.oapen.org/bitstream/handle/20.500.12657/98765/book.pdf",
-      title: "Quiet Architecture of Everyday Cities",
-      authors: ["Kenji Sato"],
-      publishedYear: 2023,
-      isbn: "9781234567897",
-      categories: ["Architecture", "Urban History"]
-    });
-    expect(matches[0].synopsis).toContain("neighborhood alleyways");
-
-    expect(matches[1]).toMatchObject({
-      format: "epub",
-      source: "doab",
-      label: "Open EPUB · DOAB / OAPEN",
-      downloadUrl:
-        "https://directory.doabooks.org/bitstream/handle/20.500.12854/77777/essay.epub",
-      title: "Relative OAPEN Handle Record",
-      authors: ["Yumi Tanaka"]
-    });
-  });
-
-  it("enforces strict SSRF allowlist including DOAB/OAPEN while rejecting unapproved and shadow-library hosts", () => {
+describe("Open-Access Discovery & SSRF Host Allowlist (Ticket 05)", () => {
+  it("allows public HTTPS catalog URLs and Personal OPDS while blocking insecure HTTP, private, and metadata hosts", () => {
     expect(
       isApprovedRemoteEbookUrl(
         "https://library.oapen.org/bitstream/handle/20.500.12657/98765/book.pdf"
@@ -126,14 +29,14 @@ describe("DOAB Open-Access Parsing & SSRF Host Allowlist (Ticket 05)", () => {
     ).toBe(false);
     expect(
       isApprovedRemoteEbookUrl(
-        "https://unapproved-third-party.example/book.pdf"
+        "https://university-oer.example/book.pdf"
       )
+    ).toBe(true);
+    expect(
+      isApprovedRemoteEbookUrl("https://192.168.1.50/private.epub")
     ).toBe(false);
     expect(
-      isApprovedRemoteEbookUrl("https://welib.gl/download/book.epub")
-    ).toBe(false);
-    expect(
-      isApprovedRemoteEbookUrl("https://z-library.sk/dl/book.pdf")
+      isApprovedRemoteEbookUrl("https://10.0.0.5/private.pdf")
     ).toBe(false);
     expect(
       isApprovedRemoteEbookUrl(
@@ -249,6 +152,44 @@ describe("DOAB Open-Access Parsing & SSRF Host Allowlist (Ticket 05)", () => {
     );
     expect(nonStarved.some((c) => c.source === "personal_opds")).toBe(true);
     expect(nonStarved.some((c) => c.source === "doab")).toBe(true);
+  });
+
+  it("promotes unmatched MIT OCW matches after OpenStax and ahead of Open Textbook Library with default synopsis", () => {
+    const discovered: EbookMatch[] = [
+      {
+        format: "pdf",
+        source: "open_textbook_library",
+        label: "PDF · Open Textbook Library",
+        downloadUrl: "https://open.umn.edu/opentextbooks/files/calc.pdf",
+        title: "OTL Calculus",
+        authors: ["Author B"]
+      },
+      {
+        format: "pdf",
+        source: "mit_ocw",
+        label: "PDF · MIT OpenCourseWare",
+        downloadUrl: "https://ocw.mit.edu/courses/18-01/calc.pdf",
+        title: "MIT OCW Calculus",
+        authors: ["Gilbert Strang"]
+      },
+      {
+        format: "pdf",
+        source: "openstax",
+        label: "PDF · OpenStax",
+        downloadUrl: "https://assets.openstax.org/oscms-prodcms/media/documents/calc.pdf",
+        title: "OpenStax Calculus",
+        authors: ["Author A"]
+      }
+    ];
+
+    const promoted = promoteUnmatchedLegalMatches([], discovered);
+    expect(promoted.map((c) => c.source)).toEqual([
+      "openstax",
+      "mit_ocw",
+      "open_textbook_library"
+    ]);
+    expect(promoted[1].synopsis).toContain("MIT OpenCourseWare");
+    expect(promoted[1].confidenceNote).toContain("MIT OpenCourseWare");
   });
 });
 
@@ -431,43 +372,6 @@ describe("language metadata on legal sources", () => {
     expect(matches[0].label).toBe("Free EPUB · Project Gutenberg · English");
     expect(matches[1].language).toBeUndefined();
     expect(matches[1].label).toBe("Free EPUB · Project Gutenberg");
-  });
-
-  it("parseDoabPayload maps dc.language onto the match", () => {
-    const matches = parseDoabPayload([
-      {
-        metadata: [
-          { key: "dc.title", value: "Open Climate Textbook" },
-          { key: "dc.contributor.author", value: "Some Author" },
-          { key: "dc.language", value: "eng" }
-        ],
-        bitstreams: [
-          {
-            name: "book.pdf",
-            mimeType: "application/pdf",
-            retrieveLink: "/bitstreams/x/retrieve"
-          }
-        ]
-      }
-    ]);
-    expect(matches[0].language).toBe("en");
-    expect(matches[0].label).toBe("Open PDF · DOAB / OAPEN · English");
-  });
-});
-
-describe("searchDoab short-circuit while upstream blocks server bitstream downloads", () => {
-  const originalFetch = globalThis.fetch;
-
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-    vi.restoreAllMocks();
-  });
-
-  it("returns [] without calling fetch so un-attachable DOAB chips never ship", async () => {
-    const spy = vi.fn();
-    globalThis.fetch = spy;
-    expect(await searchDoab("climate policy", 2500)).toEqual([]);
-    expect(spy).not.toHaveBeenCalled();
   });
 });
 

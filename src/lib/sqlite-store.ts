@@ -28,6 +28,10 @@ function getDbPath(): string {
   return path.join(getDataDir(), "library.db");
 }
 
+export function getLibraryDbPath(): string {
+  return getDbPath();
+}
+
 function getJsonPath(): string {
   return path.join(getDataDir(), "library.json");
 }
@@ -367,6 +371,94 @@ function migrateLegacySingleTenantIfNeeded(db: DatabaseSync): void {
   }
 }
 
+export function ensureCatalogIndexSchema(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS catalog_source_health (
+      source_id TEXT PRIMARY KEY,
+      status TEXT NOT NULL,
+      last_checked_at TEXT NOT NULL,
+      last_success_at TEXT,
+      last_error TEXT,
+      item_count INTEGER NOT NULL DEFAULT 0,
+      skipped_count INTEGER NOT NULL DEFAULT 0,
+      substituted_count INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS catalog_index (
+      id TEXT PRIMARY KEY,
+      source_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      normalized_title TEXT NOT NULL,
+      authors_json TEXT NOT NULL,
+      isbn TEXT,
+      format TEXT NOT NULL,
+      download_url TEXT NOT NULL,
+      cover_url TEXT,
+      synopsis TEXT,
+      language TEXT,
+      published_year INTEGER,
+      rights_evidence TEXT,
+      ocr_quality TEXT,
+      source_substituted_from TEXT,
+      harvested_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_catalog_index_norm_title
+      ON catalog_index(normalized_title);
+    CREATE INDEX IF NOT EXISTS idx_catalog_index_source
+      ON catalog_index(source_id);
+  `);
+
+  const hadIsbn = hasColumn(db, "catalog_index", "isbn");
+  if (!hadIsbn) {
+    db.exec("ALTER TABLE catalog_index ADD COLUMN isbn TEXT;");
+  }
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_catalog_index_isbn
+      ON catalog_index(isbn);
+  `);
+
+  const hadFts = tableExists(db, "catalog_index_fts");
+  if (!hadFts || !hadIsbn) {
+    db.exec(`
+      DROP TRIGGER IF EXISTS catalog_index_ai;
+      DROP TRIGGER IF EXISTS catalog_index_ad;
+      DROP TRIGGER IF EXISTS catalog_index_au;
+      DROP TABLE IF EXISTS catalog_index_fts;
+
+      CREATE VIRTUAL TABLE catalog_index_fts USING fts5(
+        title,
+        authors_json,
+        isbn,
+        content='catalog_index',
+        content_rowid='rowid',
+        tokenize='unicode61 remove_diacritics 2',
+        prefix='2 3'
+      );
+
+      CREATE TRIGGER catalog_index_ai AFTER INSERT ON catalog_index BEGIN
+        INSERT INTO catalog_index_fts(rowid, title, authors_json, isbn)
+        VALUES (new.rowid, new.title, new.authors_json, COALESCE(new.isbn, ''));
+      END;
+
+      CREATE TRIGGER catalog_index_ad AFTER DELETE ON catalog_index BEGIN
+        INSERT INTO catalog_index_fts(catalog_index_fts, rowid, title, authors_json, isbn)
+        VALUES ('delete', old.rowid, old.title, old.authors_json, COALESCE(old.isbn, ''));
+      END;
+
+      CREATE TRIGGER catalog_index_au AFTER UPDATE ON catalog_index BEGIN
+        INSERT INTO catalog_index_fts(catalog_index_fts, rowid, title, authors_json, isbn)
+        VALUES ('delete', old.rowid, old.title, old.authors_json, COALESCE(old.isbn, ''));
+        INSERT INTO catalog_index_fts(rowid, title, authors_json, isbn)
+        VALUES (new.rowid, new.title, new.authors_json, COALESCE(new.isbn, ''));
+      END;
+
+      INSERT INTO catalog_index_fts(catalog_index_fts) VALUES('rebuild');
+    `);
+  }
+}
+
 function applyIncrementalSchemaMigrations(db: DatabaseSync): void {
   if (!hasColumn(db, "books", "source_pdf_file_name")) {
     db.exec("ALTER TABLE books ADD COLUMN source_pdf_file_name TEXT;");
@@ -405,6 +497,8 @@ function applyIncrementalSchemaMigrations(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_conversion_jobs_user_status
       ON ebook_conversion_jobs(user_id, status, updated_at);
   `);
+
+  ensureCatalogIndexSchema(db);
 }
 
 function initSchema(db: DatabaseSync): void {
@@ -610,6 +704,18 @@ export function readStoreFromSqlite(
   };
 }
 
+export function readUserOpdsUrlFromSqlite(
+  db: DatabaseSync,
+  userId?: string
+): string | undefined {
+  const targetUserId = userId ?? getOwnerUserId(db);
+  const row = db
+    .prepare("SELECT opds_url FROM settings WHERE user_id = ? LIMIT 1")
+    .get(targetUserId) as { opds_url?: unknown } | undefined;
+  const raw = row?.opds_url != null ? String(row.opds_url).trim() : "";
+  return raw || undefined;
+}
+
 export function getTakenIdsForOtherUsers(
   db: DatabaseSync,
   userId: string
@@ -635,11 +741,16 @@ export function getTakenIdsForOtherUsers(
   };
 }
 
-export function openLibraryDb(): DatabaseSync {
-  fs.mkdirSync(getDataDir(), { recursive: true });
-  const db = new DatabaseSync(getDbPath());
+export function openLibraryDb(customDbPath?: string): DatabaseSync {
+  const dbPath = customDbPath?.trim() || getDbPath();
+  if (dbPath !== ":memory:") {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  }
+  const db = new DatabaseSync(dbPath);
   db.exec("PRAGMA busy_timeout = 5000;");
-  db.exec("PRAGMA journal_mode = WAL;");
+  if (dbPath !== ":memory:") {
+    db.exec("PRAGMA journal_mode = WAL;");
+  }
   db.exec("PRAGMA foreign_keys = ON;");
   initSchema(db);
   return db;

@@ -4,12 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpenText,
   Camera,
-  CaretDown,
   Check,
   FileText,
   MagnifyingGlass,
-  PlugsConnected,
-  Sparkle,
   UploadSimple,
   X
 } from "@phosphor-icons/react";
@@ -29,6 +26,7 @@ import {
   BOOK_GENRES,
   inferGenreFromRawSubjects
 } from "@/lib/categorization";
+import { AddBookSearchPanel } from "@/components/AddBookSearchPanel";
 import { CollectionChecklist } from "@/components/CollectionChecklist";
 import { DownloadProgressBar } from "@/components/DownloadProgressBar";
 import { ARCHIVAL_SPINE_SWATCHES, deterministicSpineColor } from "@/lib/spine";
@@ -48,6 +46,7 @@ import {
 } from "@/lib/upload-xhr";
 import { UploadProgressCard } from "@/components/UploadProgressCard";
 import { languageDisplayName } from "@/lib/language";
+import { normalizeSearchText, tokenizeSearchText } from "@/lib/search/text";
 
 interface AddBookModalProps {
   open: boolean;
@@ -94,16 +93,9 @@ export function AddBookModal({
 }: AddBookModalProps) {
   const [tab, setTab] = useState<IntakeTab>("search");
   const [query, setQuery] = useState("");
-  const [searching, setSearching] = useState(false);
   const [candidates, setCandidates] = useState<BookSearchCandidate[]>([]);
   const [searchNote, setSearchNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  // Collapsible Personal OPDS helper right inside Search tab
-  const [opdsPanelOpen, setOpdsPanelOpen] = useState(false);
-  const [opdsDraft, setOpdsDraft] = useState(opdsUrl || "");
-  const [savingOpds, setSavingOpds] = useState(false);
-  const [opdsNotice, setOpdsNotice] = useState<string | null>(null);
 
   // Personal Calibre-Web OPDS catalog browser state
   const [personalItems, setPersonalItems] = useState<EbookMatch[]>([]);
@@ -112,7 +104,6 @@ export function AddBookModal({
   const [personalReloadNonce, setPersonalReloadNonce] = useState(0);
 
   useEffect(() => {
-    setOpdsDraft(opdsUrl || "");
     if (!opdsUrl?.trim() && tab === "personal") {
       setTab("search");
     }
@@ -141,17 +132,17 @@ export function AddBookModal({
   }, [open, tab, opdsUrl, personalReloadNonce]);
 
   const filteredPersonalItems = useMemo(() => {
-    const q = personalFilter.trim().toLowerCase();
-    if (!q) return personalItems;
+    const tokens = tokenizeSearchText(personalFilter, 1);
+    if (tokens.length === 0) return personalItems;
     return personalItems.filter((item) => {
-      const title = (item.title || "").toLowerCase();
-      const authors = (item.authors || []).join(" ").toLowerCase();
-      const lang = (
-        languageDisplayName(item.language) ||
-        item.language ||
-        ""
-      ).toLowerCase();
-      return title.includes(q) || authors.includes(q) || lang.includes(q);
+      const haystack = normalizeSearchText(
+        [
+          item.title || "",
+          (item.authors || []).join(" "),
+          languageDisplayName(item.language) || item.language || ""
+        ].join(" ")
+      );
+      return tokens.every((tok) => haystack.includes(tok));
     });
   }, [personalItems, personalFilter]);
 
@@ -445,39 +436,6 @@ export function AddBookModal({
     }
   };
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!query.trim()) return;
-    setError(null);
-    setSearchNote(null);
-    setSearching(true);
-    try {
-      const res = await fetch("/api/books/search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: query.trim() })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Search failed");
-      setCandidates(data.candidates || []);
-      if (data.aiNote) {
-        setSearchNote(data.aiNote);
-      } else if ((data.candidates || []).length === 0) {
-        setSearchNote(
-          "No matching books found. Try another spelling or switch to Manual Entry."
-        );
-      } else if (!aiConfigured) {
-        setSearchNote(
-          "Matched directly via Google Books & Open Library (set 9router API env for fuzzy AI matching)."
-        );
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not search books.");
-    } finally {
-      setSearching(false);
-    }
-  };
-
   const handleFileUpload = async (file: File) => {
     parseAbortRef.current?.abort();
     const controller = new AbortController();
@@ -526,7 +484,7 @@ export function AddBookModal({
         );
         setSelectedCsvKeys(new Set(list.map((_, i) => i)));
         setSearchNote(
-          `Found ${list.length} book(s) in your ${data.platform === "storygraph" ? "StoryGraph" : "Goodreads"} CSV export. Existing titles on your shelf will be skipped.`
+          `Found ${list.length} ${list.length === 1 ? "book" : "books"} in your ${data.platform === "storygraph" ? "StoryGraph" : "Goodreads"} CSV export. Existing titles on your shelf will be skipped.`
         );
       } else if (data.kind === "kindle_clippings") {
         const list = (data.kindleBooks || []) as KindleImportBook[];
@@ -842,12 +800,12 @@ export function AddBookModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-book-heading"
-      className="fixed inset-0 z-[75] flex items-center justify-center bg-black/25 p-3 backdrop-blur-xs sm:p-6 [@media(max-height:500px)]:p-2"
+      className="motion-backdrop fixed inset-0 z-[75] flex items-center justify-center bg-black/25 p-3 backdrop-blur-xs sm:p-6 [@media(max-height:500px)]:p-2"
       onClick={(e) => {
         if (e.target === e.currentTarget) resetAndClose();
       }}
     >
-      <div className="stationery-card flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden [@media(max-height:500px)]:max-h-[95dvh]">
+      <div className="stationery-card motion-modal flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden [@media(max-height:500px)]:max-h-[95dvh]">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3.5 sm:px-6 sm:py-4 [@media(max-height:500px)]:py-2">
           <div className="min-w-0">
@@ -1105,24 +1063,27 @@ export function AddBookModal({
                     className="relative aspect-[2/3] w-full overflow-hidden border border-[var(--hairline)]"
                     style={{ backgroundColor: draft.spineColor }}
                   >
-                    {draft.coverUrl ? (
+                    <div className="flex h-full min-w-0 flex-col justify-between p-4 text-[#F4F2ED]">
+                      <span className="lbl text-[8px] opacity-75">
+                        CLOTH EDITION
+                      </span>
+                      <span className="serif line-clamp-4 text-lg leading-tight [overflow-wrap:anywhere]">
+                        {draft.title || "Untitled"}
+                      </span>
+                      <span className="lbl max-w-full truncate text-[8px] opacity-75">
+                        {draft.authors || "Author"}
+                      </span>
+                    </div>
+                    {draft.coverUrl && (
                       <img
+                        key={draft.coverUrl}
                         src={draft.coverUrl}
                         alt="Book cover preview"
-                        className="h-full w-full object-cover"
+                        onError={(e) => {
+                          e.currentTarget.style.display = "none";
+                        }}
+                        className="absolute inset-0 z-10 h-full w-full object-cover"
                       />
-                    ) : (
-                      <div className="flex h-full min-w-0 flex-col justify-between p-4 text-[#F4F2ED]">
-                        <span className="lbl text-[8px] opacity-75">
-                          CLOTH EDITION
-                        </span>
-                        <span className="serif line-clamp-4 text-lg leading-tight [overflow-wrap:anywhere]">
-                          {draft.title || "Untitled"}
-                        </span>
-                        <span className="lbl max-w-full truncate text-[8px] opacity-75">
-                          {draft.authors || "Author"}
-                        </span>
-                      </div>
                     )}
                   </div>
 
@@ -1552,241 +1513,21 @@ export function AddBookModal({
               </div>
             </form>
           ) : tab === "search" ? (
-            <div className="space-y-5">
-              <form
-                onSubmit={handleSearch}
-                className="flex flex-col gap-2 sm:flex-row"
-              >
-                <div className="relative flex-1">
-                  <MagnifyingGlass
-                    size={15}
-                    className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[var(--muted)]"
-                  />
-                  <input
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Type a title, typo, or memory (e.g. 'novel toko buku tua tokyo' or 'pachinko')..."
-                    className="h-11 w-full border border-[var(--rule)] bg-[var(--surface)] pr-3 pl-9 text-sm"
-                    autoFocus
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={searching || !query.trim()}
-                  className="lbl box-btn box-btn-cobalt h-11 px-5"
-                >
-                  <Sparkle size={14} weight="fill" />
-                  {searching ? "FINDING..." : "FIND BOOK"}
-                </button>
-              </form>
-
-              {/* Collapsible Personal OPDS Connection Helper */}
-              <div
-                data-testid="add-book-opds-panel"
-                className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)]"
-              >
-                <button
-                  type="button"
-                  data-testid="add-book-opds-toggle"
-                  aria-expanded={opdsPanelOpen}
-                  onClick={() => {
-                    setOpdsPanelOpen((v) => !v);
-                    setOpdsNotice(null);
-                  }}
-                  className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left"
-                >
-                  <span className="flex min-w-0 items-center gap-2 text-xs text-[var(--ink)]">
-                    <PlugsConnected
-                      size={14}
-                      className={
-                        opdsUrl
-                          ? "shrink-0 text-[var(--sage)]"
-                          : "shrink-0 text-[var(--muted)]"
-                      }
-                    />
-                    <span className="truncate">
-                      {opdsUrl
-                        ? `Personal OPDS connected (${(() => {
-                            try {
-                              return new URL(opdsUrl).host;
-                            } catch {
-                              return opdsUrl;
-                            }
-                          })()})`
-                        : "Connect Personal OPDS (Calibre-Web, Kavita, Komga)"}
-                    </span>
-                  </span>
-                  <CaretDown
-                    size={12}
-                    weight="bold"
-                    className={`shrink-0 text-[var(--muted)] transition-transform ${
-                      opdsPanelOpen ? "rotate-180" : ""
-                    }`}
-                  />
-                </button>
-
-                {opdsPanelOpen && (
-                  <div
-                    data-testid="add-book-opds-form"
-                    className="space-y-2.5 border-t border-[var(--hairline)] px-3.5 py-3"
-                  >
-                    <div className="flex flex-col gap-2 sm:flex-row">
-                      <input
-                        type="url"
-                        aria-label="Personal OPDS feed URL"
-                        value={opdsDraft}
-                        onChange={(e) => setOpdsDraft(e.target.value)}
-                        placeholder="https://books.example.com/opds"
-                        className="mono h-9 min-w-0 flex-1 rounded-lg border border-[var(--rule)] bg-[var(--sheet)] px-2.5 text-xs text-[var(--ink)]"
-                      />
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={savingOpds}
-                          data-testid="add-book-opds-save"
-                          onClick={async () => {
-                            setSavingOpds(true);
-                            setOpdsNotice(null);
-                            try {
-                              await onUpdateOpdsUrl(opdsDraft);
-                              setOpdsNotice(
-                                opdsDraft.trim()
-                                  ? "Personal OPDS saved. Searches now include your library."
-                                  : "Personal OPDS disconnected."
-                              );
-                            } catch (err) {
-                              setOpdsNotice(
-                                err instanceof Error
-                                  ? err.message
-                                  : "Could not save OPDS URL."
-                              );
-                            } finally {
-                              setSavingOpds(false);
-                            }
-                          }}
-                          className="lbl box-btn box-btn-solid h-9 px-3.5"
-                        >
-                          {savingOpds ? "Saving..." : "Save"}
-                        </button>
-                        {opdsUrl && (
-                          <button
-                            type="button"
-                            disabled={savingOpds}
-                            onClick={async () => {
-                              setSavingOpds(true);
-                              setOpdsNotice(null);
-                              try {
-                                setOpdsDraft("");
-                                await onUpdateOpdsUrl("");
-                                setOpdsNotice("Personal OPDS disconnected.");
-                              } finally {
-                                setSavingOpds(false);
-                              }
-                            }}
-                            className="lbl box-btn h-9 px-3"
-                          >
-                            Clear
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <p className="text-[11px] text-[var(--muted)]">
-                      Calibre-Web: <span className="mono">/opds</span> ·
-                      Kavita: <span className="mono">/api/opds/&#123;key&#125;</span>{" "}
-                      · Komga: <span className="mono">/opds/v1.2/catalog</span>
-                    </p>
-                    {opdsNotice && (
-                      <p className="text-xs text-[var(--cobalt)]">
-                        {opdsNotice}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {searchNote && (
-                <p className="text-xs text-[var(--muted)]">{searchNote}</p>
-              )}
-
-              {candidates.length === 0 && !searching ? (
-                <div className="border border-dashed border-[var(--hairline)] px-6 py-10 text-center">
-                  <p className="serif text-lg text-[var(--ink)]">
-                    Describe a book or type any partial title.
-                  </p>
-                  <p className="mt-1.5 text-xs text-[var(--muted)]">
-                    Searches Google Books, Open Library, Project Gutenberg,
-                    Standard Ebooks, Internet Archive, Wikisource, DOAB /
-                    OAPEN, OpenStax, Open Textbook Library, and your Personal
-                    OPDS server in parallel.
-                  </p>
-                </div>
-              ) : (
-                <ul className="divide-y divide-[var(--hairline)] border border-[var(--hairline)] bg-[var(--surface)]">
-                  {candidates.map((item) => (
-                    <li
-                      key={item.id}
-                      className="flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:justify-between"
-                    >
-                      <div className="flex min-w-0 flex-1 gap-4">
-                        <div className="h-24 w-16 shrink-0 overflow-hidden border border-[var(--hairline)] bg-[var(--paper)]">
-                          {item.coverUrl ? (
-                            <img
-                              src={item.coverUrl}
-                              alt={`Cover of ${item.title}`}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-full items-center justify-center p-1 text-center text-[9px] text-[var(--muted)]">
-                              NO COVER
-                            </div>
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <h3 className="serif text-lg leading-snug font-normal [overflow-wrap:anywhere]">
-                            {item.title}
-                          </h3>
-                          <p className="lbl mt-0.5 whitespace-normal text-[var(--cobalt)] [overflow-wrap:anywhere]">
-                            {item.authors.join(", ")}
-                            {item.publishedYear ? ` / ${item.publishedYear}` : ""}
-                            {item.pageCount ? ` / ${item.pageCount}P` : ""}
-                          </p>
-                          <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[var(--muted)] [overflow-wrap:anywhere]">
-                            {item.synopsis}
-                          </p>
-                          {item.confidenceNote && (
-                            <p className="mt-1.5 text-[11px] italic text-[var(--cobalt)] [overflow-wrap:anywhere]">
-                              {item.confidenceNote}
-                            </p>
-                          )}
-                          {item.ebookMatches && item.ebookMatches.length > 0 && (
-                            <div className="mt-2 flex flex-wrap gap-1.5">
-                              {item.ebookMatches.map((m) => (
-                                <span
-                                  key={m.downloadUrl}
-                                  title={m.label}
-                                  className="lbl inline-flex max-w-full items-center gap-1 rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10px] text-[var(--sage)]"
-                                >
-                                  <BookOpenText size={11} className="shrink-0" />
-                                  <span className="truncate">{m.label}</span>
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => selectCandidateForReview(item, "ai_search")}
-                        className="lbl box-btn box-btn-cobalt shrink-0 self-start sm:self-center"
-                      >
-                        SELECT
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+            <AddBookSearchPanel
+              aiConfigured={aiConfigured}
+              opdsUrl={opdsUrl}
+              query={query}
+              candidates={candidates}
+              searchNote={searchNote}
+              onQueryChange={setQuery}
+              onCandidatesChange={setCandidates}
+              onSearchNoteChange={setSearchNote}
+              onErrorChange={setError}
+              onUpdateOpdsUrl={onUpdateOpdsUrl}
+              onSelectCandidate={(item) =>
+                selectCandidateForReview(item, "ai_search")
+              }
+            />
           ) : tab === "personal" ? (
             /* Personal Calibre-Web / OPDS Catalog Browser */
             <div className="space-y-4" data-testid="add-book-personal-tab">
@@ -1972,7 +1713,7 @@ export function AddBookModal({
                     >
                       {saving
                         ? "IMPORTING..."
-                        : `IMPORT ${selectedCsvKeys.size} BOOKS`}
+                        : `IMPORT ${selectedCsvKeys.size} ${selectedCsvKeys.size === 1 ? "BOOK" : "BOOKS"}`}
                     </button>
                   </div>
 
@@ -2007,12 +1748,16 @@ export function AddBookModal({
                                 </span>
                               </div>
                               <p className="lbl mt-0.5 whitespace-normal text-[var(--muted)] [overflow-wrap:anywhere]">
-                                {cb.authors.join(", ")}
-                                {cb.pageCount ? ` / ${cb.pageCount}P` : ""}
-                                {cb.review ? " / HAS REVIEW" : ""}
-                                {cb.shelfNames && cb.shelfNames.length > 0
-                                  ? ` / Collections: ${cb.shelfNames.join(", ")}`
-                                  : ""}
+                                {[
+                                  cb.authors.join(", "),
+                                  cb.pageCount ? `${cb.pageCount}P` : "",
+                                  cb.review ? "HAS REVIEW" : "",
+                                  cb.shelfNames && cb.shelfNames.length > 0
+                                    ? `Collections: ${cb.shelfNames.join(", ")}`
+                                    : ""
+                                ]
+                                  .filter(Boolean)
+                                  .join(" / ")}
                               </p>
                             </div>
                           </label>
