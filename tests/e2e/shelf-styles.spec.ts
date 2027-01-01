@@ -105,7 +105,7 @@ test.describe("Shelf Styles — scrolling, reachability, switching, and persiste
       process.env.VERIFY_PASSWORD || undefined,
       process.env.VERIFY_USERNAME || undefined
     );
-    const lastBookTitle = await seedExtraBooks(page, 24);
+    const lastBookTitle = await seedExtraBooks(page, 30);
     await expect(page.getByTestId("bookshelf-3d")).toBeVisible();
 
     // 1. BOOKCASE (24 books -> multi-tier vertical scroll + click last book)
@@ -124,6 +124,56 @@ test.describe("Shelf Styles — scrolling, reachability, switching, and persiste
       .first()
       .evaluate((el) => getComputedStyle(el).overflowY);
     expect(bookcaseRowOverflow).toBe("visible");
+
+    // Verify zero Bookcase books overlap past the shelf board across critical widths
+    for (const vw of [1440, 1280, 1110, 1024, 768]) {
+      await page.setViewportSize({ width: vw, height: 720 });
+      await page.waitForTimeout(120);
+      const boardViolations = await page.evaluate(() => {
+        const tiers = Array.from(document.querySelectorAll(".bookcase-tier"));
+        const bad: string[] = [];
+        let prevLedgeBottom = -Infinity;
+        for (let t = 0; t < tiers.length; t += 1) {
+          const ledge = tiers[t].querySelector(".arch-shelf-ledge");
+          if (!ledge) continue;
+          const lRect = ledge.getBoundingClientRect();
+          const spines = Array.from(
+            tiers[t].querySelectorAll(".bookcase-spine-btn")
+          );
+          for (let b = 0; b < spines.length; b += 1) {
+            const r = spines[b].getBoundingClientRect();
+            if (r.right > lRect.right + 0.5) {
+              bad.push(
+                `tier ${t} book ${b}: right=${r.right.toFixed(1)} > ledge.right=${lRect.right.toFixed(1)}`
+              );
+            }
+            if (r.left < lRect.left - 0.5) {
+              bad.push(
+                `tier ${t} book ${b}: left=${r.left.toFixed(1)} < ledge.left=${lRect.left.toFixed(1)}`
+              );
+            }
+            if (r.bottom > lRect.top + 0.5) {
+              bad.push(
+                `tier ${t} book ${b}: bottom=${r.bottom.toFixed(1)} > ledge.top=${lRect.top.toFixed(1)}`
+              );
+            }
+            if (r.top < prevLedgeBottom - 0.5) {
+              bad.push(
+                `tier ${t} book ${b}: top=${r.top.toFixed(1)} < prevLedgeBottom=${prevLedgeBottom.toFixed(1)}`
+              );
+            }
+          }
+          prevLedgeBottom = lRect.bottom;
+        }
+        return bad;
+      });
+      expect(
+        boardViolations,
+        `Bookcase at ${vw}px must keep every spine within its shelf board`
+      ).toEqual([]);
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.waitForTimeout(120);
 
     const bookcaseScrollY = await wheelScrollDown(page, 1400);
     expect(
@@ -255,13 +305,36 @@ test.describe("Shelf Styles — scrolling, reachability, switching, and persiste
       process.env.VERIFY_PASSWORD || undefined,
       process.env.VERIFY_USERNAME || undefined
     );
-    const lastBookTitle = await seedExtraBooks(page, 24);
+    const lastBookTitle = await seedExtraBooks(page, 30);
 
     for (const style of ["bookcase", "ledge", "stacks"] as const) {
       await page.getByTestId("shelf-style-trigger").click();
       await page.getByTestId(`shelf-style-option-${style}`).click();
       await expect(page.getByTestId(`bookshelf-${style}`)).toBeVisible();
       await assertNoHorizontalOverflow(page, `${style} mobile 375px`);
+
+      if (style === "bookcase") {
+        const mobileViolations = await page.evaluate(() => {
+          const tiers = Array.from(document.querySelectorAll(".bookcase-tier"));
+          const bad: string[] = [];
+          for (let t = 0; t < tiers.length; t += 1) {
+            const ledge = tiers[t].querySelector(".arch-shelf-ledge");
+            if (!ledge) continue;
+            const lRect = ledge.getBoundingClientRect();
+            const spines = Array.from(
+              tiers[t].querySelectorAll(".bookcase-spine-btn")
+            );
+            for (let b = 0; b < spines.length; b += 1) {
+              const r = spines[b].getBoundingClientRect();
+              if (r.right > lRect.right + 0.5 || r.left < lRect.left - 0.5 || r.bottom > lRect.top + 0.5) {
+                bad.push(`tier ${t} book ${b}: [${r.left.toFixed(1)},${r.right.toFixed(1)},b=${r.bottom.toFixed(1)}] vs ledge [${lRect.left.toFixed(1)},${lRect.right.toFixed(1)},t=${lRect.top.toFixed(1)}]`);
+              }
+            }
+          }
+          return bad;
+        });
+        expect(mobileViolations).toEqual([]);
+      }
 
       const mobileScroll = await wheelScrollDown(page, 1200);
       expect(

@@ -841,6 +841,10 @@
 
 .bookcase-spine-btn {
   position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  line-height: 0;
   flex: 0 0 auto;
   width: calc(var(--bookcase-ws) * var(--spine-w-scale, 1));
   height: calc(var(--bookcase-h) * var(--spine-h-ratio, 0.94));
