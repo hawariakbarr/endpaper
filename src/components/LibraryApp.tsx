@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  BookOpen,
   Books,
   EnvelopeSimple,
   ListBullets,
@@ -12,7 +13,8 @@ import {
   Plus,
   Sparkle,
   Sun,
-  UserCircle
+  UserCircle,
+  X
 } from "@phosphor-icons/react";
 import type { AuthenticatedUser } from "@/lib/auth";
 import { BIRTHDAY_CONFIG } from "@/config/birthday";
@@ -33,6 +35,10 @@ import type {
   ShelfTabId
 } from "@/types/library";
 import { normalizeShelfStyle } from "@/lib/shelf-styles";
+import {
+  formatContinueReadingProgress,
+  selectContinueReadingBook
+} from "@/lib/continue-reading";
 import {
   computeCategoryCounts,
   filterBooksForShelfView,
@@ -118,6 +124,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
   } | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showAutoCategorize, setShowAutoCategorize] = useState(false);
+  const [continuePillDismissed, setContinuePillDismissed] = useState(false);
   const [showQuickJump, setShowQuickJump] = useState(false);
   const [showReadingWrapUp, setShowReadingWrapUp] = useState(false);
   const [showAccountModal, setShowAccountModal] = useState(false);
@@ -694,6 +701,12 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
     [snapshot.books, snapshot.collections]
   );
   const { collectionCounts, genreCounts } = shelfFacets;
+
+  const continueReadingBook = useMemo(
+    () =>
+      selectContinueReadingBook(snapshot.books, snapshot.readingSessions),
+    [snapshot.books, snapshot.readingSessions]
+  );
 
   const handleCreateCollection = useCallback(
     async (input: { name: string; color?: string }): Promise<Collection> => {
@@ -1328,8 +1341,63 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
           onOpenBook={(book) => setOpenBookState({ bookId: book.id })}
           onJumpToShelf={handleJumpToShelfBook}
           onOpenAddModal={() => setShowAddModal(true)}
+          onOpenAutoCategorize={() => setShowAutoCategorize(true)}
           onBulkAction={handleBulkBooksAction}
         />
+      )}
+
+      {/* Calm 1-click "Continue Reading" pill (only when a reading book exists & no modal open) */}
+      {continueReadingBook && !continuePillDismissed && !modalOpen && (
+        <div
+          data-testid="continue-reading-pill"
+          className={`fixed z-[24] flex max-w-[min(calc(100vw-24px),310px)] items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--sheet)]/95 p-1 pl-3 shadow-[var(--shadow-float)] backdrop-blur-md transition-opacity ${
+            isLockedCarouselViewport
+              ? "bottom-[calc(env(safe-area-inset-bottom,0px)+82px)] left-1/2 -translate-x-1/2 md:right-6 md:bottom-14 md:left-auto md:translate-x-0"
+              : "bottom-[calc(env(safe-area-inset-bottom,0px)+82px)] left-1/2 -translate-x-1/2 md:right-6 md:bottom-5 md:left-auto md:translate-x-0"
+          }`}
+        >
+          <button
+            type="button"
+            data-testid="continue-reading-btn"
+            onClick={() =>
+              setOpenBookState({
+                bookId: continueReadingBook.id,
+                initialView: "read"
+              })
+            }
+            className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left transition-colors hover:text-[var(--cobalt)]"
+          >
+            <span
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
+              style={{
+                backgroundColor: continueReadingBook.spineColor,
+                color: continueReadingBook.spineTextColor
+              }}
+              aria-hidden="true"
+            >
+              <BookOpen size={12} weight="fill" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="lbl block text-[8.5px] leading-none text-[var(--cobalt)]">
+                CONTINUE READING
+              </span>
+              <span className="serif mt-0.5 block truncate text-[13px] leading-tight text-[var(--ink)]">
+                {continueReadingBook.title}
+              </span>
+            </span>
+            <span className="mono shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[10px] text-[var(--muted)]">
+              {formatContinueReadingProgress(continueReadingBook)}
+            </span>
+          </button>
+          <button
+            type="button"
+            aria-label="Hide continue reading shortcut"
+            onClick={() => setContinuePillDismissed(true)}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+          >
+            <X size={11} weight="bold" />
+          </button>
+        </div>
       )}
 
       {/* Quiet Editorial Footer Colophon (3D Carousel Shelf View on Tablet & Desktop) */}
