@@ -428,7 +428,7 @@ describe("Legal Ebook Discovery, OPDS Feeds & Ebook Storage Guards", () => {
     expect(attached[1].ebookMatches).toBeUndefined();
   });
 
-  it("enforces approved legal open-access hosts, exact Personal OPDS origins, IPv6 metadata blocks, magic bytes, and multi-pass EPUB XSS sanitization", async () => {
+  it("enforces public HTTPS URLs, exact Personal OPDS origins, private/IPv6 metadata blocks, magic bytes, and multi-pass EPUB XSS sanitization", async () => {
     expect(
       isApprovedRemoteEbookUrl("https://www.gutenberg.org/ebooks/1342.epub.images")
     ).toBe(true);
@@ -439,7 +439,13 @@ describe("Legal Ebook Discovery, OPDS Feeds & Ebook Storage Guards", () => {
       isApprovedRemoteEbookUrl("https://archive.org/download/test/test.pdf")
     ).toBe(true);
     expect(
-      isApprovedRemoteEbookUrl("https://random-unapproved-site.example/book.epub")
+      isApprovedRemoteEbookUrl("https://books.example.edu/open-book.epub")
+    ).toBe(true);
+    expect(
+      isApprovedRemoteEbookUrl("http://books.example.edu/insecure.epub")
+    ).toBe(false);
+    expect(
+      isApprovedRemoteEbookUrl("https://127.0.0.1/local.epub")
     ).toBe(false);
     expect(
       isApprovedRemoteEbookUrl(

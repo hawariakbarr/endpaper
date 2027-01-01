@@ -5154,7 +5154,7 @@ export function EbookReaderPane({
                               top: `${b.top}px`,
                               backgroundColor: pal.swatch
                             }}
-                            className="pointer-events-auto absolute flex h-5 min-w-5 items-center justify-center gap-0.5 rounded-full px-1 text-[9.5px] font-semibold text-white shadow-sm ring-1 ring-white/80 transition-transform hover:scale-110"
+                            className="pointer-events-auto absolute flex h-5 min-w-5 items-center justify-center gap-0.5 rounded-full px-1 text-[9.5px] font-semibold text-white shadow-sm ring-1 ring-white/80 transition-opacity duration-150 hover:opacity-85"
                           >
                             <Note size={10} weight="fill" />
                             {b.noteCount > 1 && <span>{b.noteCount}</span>}
@@ -5264,7 +5264,7 @@ export function EbookReaderPane({
                                       top: `${Math.max(1.5, Math.min(93, lastRect.y * 100 - 0.8))}%`,
                                       backgroundColor: pal.swatch
                                     }}
-                                    className="pointer-events-auto absolute flex h-5 min-w-5 items-center justify-center gap-0.5 rounded-full px-1 text-[9.5px] font-semibold text-white shadow-sm ring-1 ring-white/80 transition-transform hover:scale-110"
+                                    className="pointer-events-auto absolute flex h-5 min-w-5 items-center justify-center gap-0.5 rounded-full px-1 text-[9.5px] font-semibold text-white shadow-sm ring-1 ring-white/80 transition-opacity duration-150 hover:opacity-85"
                                   >
                                     <Note size={10} weight="fill" />
                                     {annNotes.length > 1 && (
@@ -5633,7 +5633,7 @@ export function EbookReaderPane({
               <div
                 data-testid="selection-action-card"
                 data-kindle-chrome="true"
-                className={`pointer-events-auto absolute left-1/2 z-40 w-[min(32rem,calc(100%-1rem))] -translate-x-1/2 rounded-2xl border border-[var(--hairline)] bg-[var(--sheet)]/96 p-2.5 shadow-xl backdrop-blur-md sm:w-[min(32rem,calc(100%-1.5rem))] sm:p-3 ${
+                className={`motion-toast pointer-events-auto absolute left-1/2 z-40 w-[min(32rem,calc(100%-1rem))] -translate-x-1/2 rounded-2xl border border-[var(--hairline)] bg-[var(--sheet)]/96 p-2.5 shadow-xl backdrop-blur-md sm:w-[min(32rem,calc(100%-1.5rem))] sm:p-3 ${
                   activeKindleMode && showKindleUi
                     ? "bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+4.5rem)]"
                     : "bottom-[max(0.5rem,env(safe-area-inset-bottom))]"
@@ -5721,7 +5721,7 @@ export function EbookReaderPane({
                                   false
                                 )
                               }
-                              className={`flex h-7 w-7 items-center justify-center rounded-full border transition-transform hover:scale-110 ${
+                              className={`flex h-7 w-7 items-center justify-center rounded-full border transition-colors duration-150 hover:border-[var(--ink)] ${
                                 readerPrefs.defaultHighlightColor === c.id
                                   ? "border-[var(--ink)] ring-1 ring-[var(--ink)]"
                                   : "border-[var(--hairline)]"
@@ -6193,8 +6193,8 @@ export function EbookReaderPane({
               </div>
               <div className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-[var(--surface)]">
                 <div
-                  className="h-full rounded-full bg-[var(--cobalt)] transition-all duration-300"
-                  style={{ width: `${progressPct}%` }}
+                  className="h-full w-full origin-left rounded-full bg-[var(--cobalt)] transition-transform duration-150 ease-[var(--ease-out)]"
+                  style={{ transform: `scaleX(${Math.max(0, Math.min(100, progressPct)) / 100})` }}
                 />
               </div>
             </div>

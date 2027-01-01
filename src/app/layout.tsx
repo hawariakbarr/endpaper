@@ -1,5 +1,29 @@
 import type { Metadata, Viewport } from "next";
+import Script from "next/script";
+import { Inter_Tight, JetBrains_Mono, Newsreader } from "next/font/google";
 import "./globals.css";
+
+const interTight = Inter_Tight({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  display: "swap",
+  variable: "--font-inter-tight"
+});
+
+const newsreader = Newsreader({
+  subsets: ["latin"],
+  weight: ["400", "500"],
+  style: ["normal", "italic"],
+  display: "swap",
+  variable: "--font-newsreader"
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500"],
+  display: "swap",
+  variable: "--font-jetbrains-mono"
+});
 
 export const metadata: Metadata = {
   title: "Endpaper",
@@ -18,10 +42,15 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#EDEBE6",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#EFECE5" },
+    { media: "(prefers-color-scheme: dark)", color: "#1A1715" }
+  ],
+  colorScheme: "light dark",
   width: "device-width",
   initialScale: 1,
-  viewportFit: "cover"
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content"
 };
 
 export default function RootLayout({
@@ -30,20 +59,19 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" data-theme="paper">
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link
-          rel="preconnect"
-          href="https://fonts.gstatic.com"
-          crossOrigin="anonymous"
+    <html
+      lang="en"
+      data-theme="paper"
+      className={`${interTight.variable} ${newsreader.variable} ${jetbrainsMono.variable}`}
+    >
+      <body>
+        {children}
+        <Script
+          data-goatcounter="/stats/count"
+          src="/stats/count.js"
+          strategy="afterInteractive"
         />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&family=Inter+Tight:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
-        />
-      </head>
-      <body>{children}</body>
+      </body>
     </html>
   );
 }

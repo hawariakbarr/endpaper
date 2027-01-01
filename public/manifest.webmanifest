@@ -4,8 +4,8 @@
   "description": "Your personal 3D bookshelf, reading tracker, and hybrid ink-and-paper journal.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#EDEBE6",
-  "theme_color": "#EDEBE6",
+  "background_color": "#EFECE5",
+  "theme_color": "#EFECE5",
   "orientation": "any",
   "icons": [
     {

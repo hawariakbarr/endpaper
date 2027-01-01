@@ -53,7 +53,7 @@ export function ArchivalStampBadge({
     <button
       type="button"
       onClick={() => onSelect?.(stamp)}
-      className={`group flex flex-col items-center rounded-2xl border p-3.5 text-center transition-all ${
+      className={`group flex flex-col items-center rounded-2xl border p-3.5 text-center transition-colors ${
         selected
           ? "border-[var(--cobalt)] bg-[var(--sheet)] shadow-sm"
           : "border-[var(--hairline)] bg-[var(--surface)]/70 hover:border-[var(--rule)] hover:bg-[var(--sheet)]"
@@ -61,10 +61,8 @@ export function ArchivalStampBadge({
     >
       {/* Perforated archival stamp frame */}
       <div
-        className={`relative flex h-24 w-20 flex-col items-center justify-between rounded-xl border border-dashed p-2 transition-transform duration-200 ${
-          stamp.earned
-            ? "group-hover:-rotate-1"
-            : "opacity-45 grayscale"
+        className={`relative flex h-24 w-20 flex-col items-center justify-between rounded-xl border border-dashed p-2 ${
+          stamp.earned ? "" : "opacity-45 grayscale"
         }`}
         style={{
           borderColor: stamp.earned ? inkColor : "var(--hairline)",

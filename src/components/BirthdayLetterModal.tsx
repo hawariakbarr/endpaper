@@ -35,9 +35,9 @@ export function BirthdayLetterModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="birthday-letter-heading"
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/25 p-4 backdrop-blur-xs sm:p-8"
+      className="motion-backdrop fixed inset-0 z-[80] flex items-center justify-center bg-black/25 p-4 backdrop-blur-xs sm:p-8"
     >
-      <div className="stationery-card relative flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden">
+      <div className="stationery-card motion-modal relative flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden">
         <div className="flex-1 overflow-y-auto overscroll-contain p-5 sm:p-9">
         <div className="mb-5 flex items-start justify-between gap-3 border-b border-[var(--hairline)] pb-4">
           <div className="flex min-w-0 flex-col gap-1.5">

@@ -378,6 +378,9 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
                 name="identifier"
                 type="text"
                 autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                enterKeyHint="next"
                 autoFocus
                 required
                 value={identifier}
@@ -413,6 +416,7 @@ export function AuthGate({ googleEnabled = false }: AuthGateProps) {
                 name="password"
                 type="password"
                 autoComplete="current-password"
+                enterKeyHint="go"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}

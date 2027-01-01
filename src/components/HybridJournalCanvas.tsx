@@ -1532,7 +1532,7 @@ export function HybridJournalCanvas({
             <img
               src={quoteCardPreview.dataUrl}
               alt="Shareable quote card preview"
-              className="h-56 w-auto self-center rounded-xl border border-[var(--hairline)] object-contain shadow-xs"
+              className="aspect-[4/5] h-56 w-auto self-center rounded-xl border border-[var(--hairline)] object-contain shadow-xs"
             />
             <div className="flex flex-1 flex-col gap-3">
               <div className="flex items-center justify-between">

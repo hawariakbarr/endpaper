@@ -260,7 +260,7 @@ export function BookNotesTab({
         <div
           role="status"
           data-testid="book-notes-toast"
-          className="mt-4 rounded-xl border border-[var(--hairline)] bg-[var(--cobalt-soft)] px-3.5 py-2 text-xs font-medium text-[var(--cobalt)]"
+          className="motion-toast mt-4 rounded-xl border border-[var(--hairline)] bg-[var(--cobalt-soft)] px-3.5 py-2 text-xs font-medium text-[var(--cobalt)]"
         >
           {toast}
         </div>

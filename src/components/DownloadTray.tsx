@@ -90,7 +90,7 @@ export function DownloadTray({
         data-collapsed="true"
         role="region"
         aria-label="Background ebook downloads"
-        className="fixed right-4 bottom-20 z-[65] max-w-[calc(100vw-2rem)] md:bottom-5"
+        className="motion-tray fixed right-4 bottom-20 z-[65] max-w-[calc(100vw-2rem)] md:bottom-5"
       >
         <button
           type="button"
@@ -117,7 +117,7 @@ export function DownloadTray({
       data-testid="download-tray"
       data-collapsed="false"
       aria-label="Background ebook downloads"
-      className="fixed right-4 bottom-20 z-[65] flex max-h-[calc(100dvh-6.5rem)] w-[min(23rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-[var(--hairline)] bg-[var(--sheet)] shadow-lg md:bottom-5"
+      className="motion-tray fixed right-4 bottom-20 z-[65] flex max-h-[calc(100dvh-6.5rem)] w-[min(23rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-[var(--hairline)] bg-[var(--sheet)] shadow-lg md:bottom-5"
     >
       {/* Header */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--hairline)] px-3.5 py-2.5">

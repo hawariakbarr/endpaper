@@ -38,8 +38,8 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 ## Features
 
-- [Auth and active sessions](./auth-sessions.md) covers sign-in with sliding 30-day vs 24-hour shared session, Active Sessions viewing, and SQLite session persistence.
-- [Profile update](./profile-update.md) covers editing Display Name in Account modal, immediate header update without refresh, and persistence across reload.
-- [Add book](./add-book.md) covers Add Book modal header copy, switching between Search, Upload File, and Manual Entry without overlap, and persisting a new book.
-- [Shelf and personal journal](./shelf-and-journal.md) covers opening the Personal Journal from the library topbar and verifying shelf state.
-- [PDF-to-EPUB service health](./pdf2epub-health.md) covers verifying the local `pdf2epub` FastAPI and worker service readiness endpoint.
+- [Auth and active sessions](./auth-sessions.md) covers sign-in with sliding 30-day vs 24-hour shared session, Active Sessions viewing and revocation, session-expired recovery, and SQLite session persistence.
+- [Profile update](./profile-update.md) covers editing Display Name and Username in the Account modal, immediate header update without refresh, and persistence across reload.
+- [Add book](./add-book.md) covers Add Book modal header copy, switching across Search, Upload File, Manual Entry, and optional Personal Library tabs without overlap, and persisting a new book.
+- [Shelf and personal journal](./shelf-and-journal.md) covers the 3D bookshelf, Shelf Switcher, Catalog Index, and opening the Personal Journal from the library topbar or mobile dock.
+- [PDF-to-EPUB service health](./pdf2epub-health.md) covers verifying the local `pdf2epub` FastAPI and worker service readiness endpoint and Python test suite.

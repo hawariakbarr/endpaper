@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import {
+  APPROVED_REMOTE_EBOOK_HOST_ERROR,
   MAX_EBOOK_BYTES,
   fetchApprovedRemoteBuffer,
   isAbortError,
@@ -181,7 +182,7 @@ export interface StartRemoteAttachJobParams {
 export function startRemoteAttachJob(
   params: StartRemoteAttachJobParams
 ): EbookAttachJobSnapshot {
-  // Validate sourceRef / ADR-0002 allowlist synchronously so invalid requests fail immediately on POST
+  // Validate sourceRef / remote download host allowlist synchronously so invalid requests fail immediately on POST
   const parsedWelibMd5 =
     params.source === "welib" ? parseWelibSourceRef(params.sourceRef) : null;
   if (params.source === "zlib") {
@@ -194,9 +195,7 @@ export function startRemoteAttachJob(
     params.source === "remote_url" &&
     !isApprovedRemoteEbookUrl(params.sourceRef, params.configuredOpdsUrl)
   ) {
-    throw new Error(
-      "Only approved open-access hosts (Project Gutenberg, Standard Ebooks, Internet Archive, DOAB / OAPEN) or your configured Personal OPDS server are allowed."
-    );
+    throw new Error(APPROVED_REMOTE_EBOOK_HOST_ERROR);
   }
 
   const registry = getRegistry();
@@ -380,7 +379,7 @@ export function startRemoteAttachJob(
         const buffer = await fetchRemoteUrlFn(params.sourceRef, {
           configuredOpdsUrl: params.configuredOpdsUrl,
           maxBytes: MAX_EBOOK_BYTES,
-          timeoutMs: 25000,
+          timeoutMs: 180000,
           signal: abortController.signal,
           onProgress: (ev) => applyByteProgress(remoteLabel, ev)
         });

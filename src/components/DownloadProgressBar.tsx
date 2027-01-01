@@ -56,8 +56,8 @@ export function DownloadProgressBar({
     >
       {determinatePercent !== null ? (
         <div
-          className={`h-full rounded-full bg-[var(--cobalt)] transition-[width] ease-out ${barClassName}`}
-          style={{ width: `${determinatePercent}%` }}
+          className={`h-full w-full origin-left rounded-full bg-[var(--cobalt)] transition-transform ease-[var(--ease-out)] ${barClassName}`}
+          style={{ transform: `scaleX(${determinatePercent / 100})` }}
         />
       ) : (
         <div className="download-indeterminate-bar h-full rounded-full bg-[var(--cobalt)]" />

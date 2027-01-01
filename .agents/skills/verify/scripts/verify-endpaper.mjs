@@ -82,7 +82,21 @@ function readGitSha() {
   }
 }
 
-async function waitForReady(url, dbPath, timeoutMs = 45_000) {
+async function waitForHttp(url, timeoutMs = 20_000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(`${url}/api/auth`, { cache: "no-store" });
+      if (res.ok) return true;
+    } catch {
+      // Server still booting
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return false;
+}
+
+async function waitForReady(url, dbPath, timeoutMs = 15_000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     try {
@@ -149,6 +163,7 @@ async function cmdLaunch(flags) {
   for (const entry of [
     "package.json",
     "next.config.ts",
+    "config",
     "public",
     "node_modules",
     ".next"
@@ -216,12 +231,11 @@ async function cmdLaunch(flags) {
     JSON.stringify(state, null, 2)
   );
 
-  // Trigger initial SQLite init & owner seed via GET /api/auth + GET /
-  const ready = await waitForReady(url, dbPath);
-  if (!ready) {
-    // Also hit / to ensure DB creation if /api/auth didn't open DB on empty cookie
+  // Wait for HTTP readiness first, then trigger SQLite init & owner seed if DB does not exist yet
+  const httpUp = await waitForHttp(url, 25_000);
+  if (httpUp && !fs.existsSync(dbPath)) {
     try {
-      await fetch(`${url}/api/auth`, {
+      const seedRes = await fetch(`${url}/api/auth`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -229,8 +243,16 @@ async function cmdLaunch(flags) {
           password: OWNER_PASSWORD
         })
       });
+      const setCookie = seedRes.headers.get("set-cookie");
+      if (setCookie) {
+        const cookiePair = setCookie.split(";")[0];
+        await fetch(`${url}/api/auth`, {
+          method: "DELETE",
+          headers: { Cookie: cookiePair }
+        });
+      }
     } catch {
-      // ignore
+      // ignore; waitForReady below will report failure if seeding did not complete
     }
   }
 
@@ -410,7 +432,7 @@ async function cmdDrive(flags) {
       const targetName = `Verify Reader ${state.runId.slice(-4)}`;
       await page.locator("#account-display-name").fill(targetName);
       await page.getByRole("button", { name: /save profile/i }).click();
-      await page.locator("[role='status']").waitFor({ state: "visible" });
+      await page.locator("[role='status']").first().waitFor({ state: "visible" });
 
       const headerTextBeforeReload = await page
         .getByTestId("desktop-account-btn")
@@ -441,6 +463,12 @@ async function cmdDrive(flags) {
         headerTextAfterReload,
         ...(await capture("03-after-reload"))
       });
+
+      if (!headerTextAfterReload.includes(targetName)) {
+        throw new Error(
+          `Header did not persist after reload. Expected "${targetName}", got "${headerTextAfterReload}".`
+        );
+      }
 
       const db = new DatabaseSync(state.dbPath, { readOnly: true });
       try {
@@ -476,16 +504,51 @@ async function cmdDrive(flags) {
       steps.push({ step: "active-sessions-modal", ...(await capture("02-active-sessions")) });
 
       const db = new DatabaseSync(state.dbPath, { readOnly: true });
+      let countBeforeSignOut = 0;
+      let sessionsBeforeSignOut = [];
       try {
         const rows = db
           .prepare("SELECT id, remember_me, expires_at FROM auth_sessions")
           .all();
-        dbCheck = { activeSessionCount: rows.length, sessions: rows };
-        if (rows.length < 1 || Number(rows[0].remember_me) !== 1) {
+        countBeforeSignOut = rows.length;
+        sessionsBeforeSignOut = rows;
+        if (rows.length < 1 || !rows.some((r) => Number(r.remember_me) === 1)) {
           throw new Error(`Unexpected auth_sessions state: ${JSON.stringify(rows)}`);
         }
       } finally {
         db.close();
+      }
+
+      await page.getByRole("button", { name: /^sign out$/i }).click();
+      await page.locator("#auth-identifier").waitFor({ state: "visible", timeout: 15_000 });
+      const cookiesAfterSignOut = await context.cookies();
+      const remainingSessionCookies = cookiesAfterSignOut.filter(
+        (c) => c.name === "endpaper_session" || c.name === "ex_libris_mila_session"
+      );
+      if (remainingSessionCookies.length > 0) {
+        throw new Error(
+          `Expected session cookies to be cleared on Sign Out, found: ${JSON.stringify(remainingSessionCookies)}`
+        );
+      }
+      steps.push({ step: "signed-out", ...(await capture("03-after-signout")) });
+
+      const dbAfter = new DatabaseSync(state.dbPath, { readOnly: true });
+      try {
+        const rowsAfter = dbAfter
+          .prepare("SELECT id, remember_me, expires_at FROM auth_sessions")
+          .all();
+        dbCheck = {
+          activeSessionCount: countBeforeSignOut,
+          activeSessionCountAfterSignOut: rowsAfter.length,
+          sessions: sessionsBeforeSignOut
+        };
+        if (rowsAfter.length >= countBeforeSignOut) {
+          throw new Error(
+            `Expected auth_sessions count to decrease after Sign Out (before=${countBeforeSignOut}, after=${rowsAfter.length}).`
+          );
+        }
+      } finally {
+        dbAfter.close();
       }
     } else if (feature === "add-book") {
       await signInOwner();
@@ -521,14 +584,25 @@ async function cmdDrive(flags) {
       }
     } else if (feature === "shelf-and-journal") {
       await signInOwner();
-      await page.getByRole("button", { name: /open your personal journal/i }).first().click();
-      await page.getByRole("dialog").waitFor({ state: "visible" });
+      await page.getByRole("button", { name: "Journal", exact: true }).click();
+      await page.getByRole("dialog", { name: /journal/i }).waitFor({ state: "visible" });
+      await page.getByTestId("book-detail-header").waitFor({ state: "visible" });
       steps.push({ step: "journal-open", ...(await capture("01-journal-open")) });
 
       const db = new DatabaseSync(state.dbPath, { readOnly: true });
       try {
         const count = db.prepare("SELECT COUNT(*) AS cnt FROM books").get();
-        dbCheck = { totalBooks: Number(count?.cnt ?? 0) };
+        const journalCount = db
+          .prepare("SELECT COUNT(*) AS cnt FROM books WHERE is_personal_journal = 1")
+          .get();
+        const totalBooks = Number(count?.cnt ?? 0);
+        const personalJournals = Number(journalCount?.cnt ?? 0);
+        dbCheck = { totalBooks, personalJournals };
+        if (totalBooks < 1 || personalJournals < 1) {
+          throw new Error(
+            `Expected at least 1 book and 1 personal journal in SQLite, got ${JSON.stringify(dbCheck)}.`
+          );
+        }
       } finally {
         db.close();
       }

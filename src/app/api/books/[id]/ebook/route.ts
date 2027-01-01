@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSessionUser } from "@/lib/auth";
 import {
+  APPROVED_REMOTE_EBOOK_HOST_ERROR,
   deleteEbookFile,
   isApprovedRemoteEbookUrl,
   MAX_EBOOK_BYTES,
@@ -340,8 +341,7 @@ export async function POST(
         ) {
           return NextResponse.json(
             {
-              error:
-                "Only approved open-access hosts (Project Gutenberg, Standard Ebooks, Internet Archive, DOAB / OAPEN) or your configured Personal OPDS server are allowed."
+              error: APPROVED_REMOTE_EBOOK_HOST_ERROR
             },
             { status: 403 }
           );

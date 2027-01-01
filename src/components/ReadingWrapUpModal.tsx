@@ -293,9 +293,7 @@ function WrapUpBookThumb({
 
   const body = (
     <div
-      className={`relative aspect-[2/3] w-full overflow-hidden rounded-[6px] shadow-[0_6px_16px_rgba(24,18,12,0.22)] transition-transform duration-200 ${
-        onClick ? "group-hover:-translate-y-0.5" : ""
-      } ${className}`}
+      className={`relative aspect-[2/3] w-full overflow-hidden rounded-[6px] shadow-[0_6px_16px_rgba(24,18,12,0.22)] ${className}`}
       style={{
         backgroundColor: book.spineColor || "#2B4C7E",
         color: textColor,
@@ -380,34 +378,22 @@ function WrappedCardDecorations({
         className="pointer-events-none absolute inset-0 overflow-hidden"
       >
         <div
-          className="wrap-up-aura-orb absolute -top-16 -right-14 h-56 w-56 rounded-full opacity-55 blur-3xl"
-          style={
-            {
-              background: `radial-gradient(circle, ${visual.orbColors[0]} 0%, transparent 72%)`,
-              "--orb-duration": "12s",
-              "--orb-delay": "0s"
-            } as CSSProperties
-          }
+          className="absolute -top-16 -right-14 h-56 w-56 rounded-full opacity-55 blur-3xl"
+          style={{
+            background: `radial-gradient(circle, ${visual.orbColors[0]} 0%, transparent 72%)`
+          }}
         />
         <div
-          className="wrap-up-aura-orb absolute -bottom-20 -left-16 h-64 w-64 rounded-full opacity-50 blur-3xl"
-          style={
-            {
-              background: `radial-gradient(circle, ${visual.orbColors[1]} 0%, transparent 72%)`,
-              "--orb-duration": "14s",
-              "--orb-delay": "-3s"
-            } as CSSProperties
-          }
+          className="absolute -bottom-20 -left-16 h-64 w-64 rounded-full opacity-50 blur-3xl"
+          style={{
+            background: `radial-gradient(circle, ${visual.orbColors[1]} 0%, transparent 72%)`
+          }}
         />
         <div
-          className="wrap-up-aura-orb absolute top-1/2 left-1/2 h-44 w-44 -translate-x-1/2 -translate-y-1/2 rounded-full opacity-35 blur-3xl"
-          style={
-            {
-              background: `radial-gradient(circle, ${visual.orbColors[2]} 0%, transparent 70%)`,
-              "--orb-duration": "10s",
-              "--orb-delay": "-5s"
-            } as CSSProperties
-          }
+          className="absolute top-1/2 left-1/2 h-44 w-44 -translate-x-1/2 -translate-y-1/2 rounded-full opacity-35 blur-3xl"
+          style={{
+            background: `radial-gradient(circle, ${visual.orbColors[2]} 0%, transparent 70%)`
+          }}
         />
       </div>
 
@@ -2465,7 +2451,7 @@ function OverviewReport({
       >
         <div
           aria-hidden="true"
-          className="wrap-up-aura-orb pointer-events-none absolute -top-12 -right-10 h-44 w-44 rounded-full opacity-45 blur-3xl"
+          className="pointer-events-none absolute -top-12 -right-10 h-44 w-44 rounded-full opacity-45 blur-3xl"
           style={{
             background: `radial-gradient(circle, ${summary.readingAura.tertiaryHex} 0%, transparent 72%)`
           }}
@@ -2604,9 +2590,9 @@ function OverviewReport({
             </div>
             <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--sheet)]">
               <div
-                className="h-full rounded-full bg-[var(--accent)] transition-all"
+                className="h-full w-full origin-left rounded-full bg-[var(--accent)] transition-transform duration-200 ease-[var(--ease-out)]"
                 style={{
-                  width: `${Math.max(0, Math.min(100, summary.goalPct))}%`
+                  transform: `scaleX(${Math.max(0, Math.min(100, summary.goalPct)) / 100})`
                 }}
               />
             </div>
@@ -2756,7 +2742,7 @@ function OverviewReport({
                 >
                   <div className="flex w-full flex-1 items-end justify-center">
                     <div
-                      className={`w-full max-w-[26px] rounded-t-sm transition-all ${
+                      className={`w-full max-w-[26px] rounded-t-sm ${
                         val === 0
                           ? "bg-[var(--sheet)]"
                           : isPeak

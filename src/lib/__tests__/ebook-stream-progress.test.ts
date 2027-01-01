@@ -109,6 +109,50 @@ describe("Streaming byte progress across remote Ebook Sources", () => {
     );
   });
 
+  it("recovers from Internet Archive HTTP 404 by resolving the actual filename from /metadata/<id>/files", async () => {
+    const pdfPayload = Buffer.from("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF");
+    const requested: string[] = [];
+
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = String(input);
+      requested.push(url);
+      if (url === "https://archive.org/download/Play-Graph-1975-10/Play-Graph-1975-10.pdf") {
+        return new Response("Not Found", { status: 404 });
+      }
+      if (url === "https://archive.org/metadata/Play-Graph-1975-10/files") {
+        return new Response(
+          JSON.stringify({
+            result: [
+              { name: "Play Graph 1975 10_bw.pdf", format: "Image Container PDF", size: "50000" },
+              { name: "Play Graph 1975 10.pdf", format: "Text PDF", size: "120130961" }
+            ]
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url === "https://archive.org/download/Play-Graph-1975-10/Play%20Graph%201975%2010.pdf") {
+        return new Response(pdfPayload, {
+          status: 200,
+          headers: {
+            "content-type": "application/pdf",
+            "content-length": String(pdfPayload.length)
+          }
+        });
+      }
+      return new Response("Unexpected URL", { status: 500 });
+    }) as typeof fetch;
+
+    const buf = await fetchApprovedRemoteBuffer(
+      "https://archive.org/download/Play-Graph-1975-10/Play-Graph-1975-10.pdf"
+    );
+    expect(buf.equals(pdfPayload)).toBe(true);
+    expect(requested).toEqual([
+      "https://archive.org/download/Play-Graph-1975-10/Play-Graph-1975-10.pdf",
+      "https://archive.org/metadata/Play-Graph-1975-10/files",
+      "https://archive.org/download/Play-Graph-1975-10/Play%20Graph%201975%2010.pdf"
+    ]);
+  });
+
   it("resolveZlibBuffer emits byte progress from chunked CDN ReadableStream", async () => {
     process.env.ZLIB_EMAIL = "reader@example.com";
     process.env.ZLIB_PASSWORD = "secret";

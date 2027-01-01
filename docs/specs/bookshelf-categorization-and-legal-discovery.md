@@ -93,7 +93,7 @@ Introduce a calm, editorial bookshelf categorization system paired with expanded
 
 ### Domain Model and Schema Changes
 
-- Follow the canonical vocabulary in the project domain glossary (`Book`, `Personal Journal`, `Reading Status`, `Collection`, `Genre`, `Raw Subjects`, `Shelf View`, `Ebook Source`, `Personal OPDS`) and honor ADR-0001 and ADR-0002 across all types, APIs, UI copy, and tests.
+- Follow the canonical vocabulary in the project domain glossary (`Book`, `Personal Journal`, `Reading Status`, `Collection`, `Genre`, `Raw Subjects`, `Shelf View`, `Ebook Source`, `Personal OPDS`) and honor ADR-0001 across all types, APIs, UI copy, and tests.
 - Define a `BookGenre` union and ordered taxonomy constant containing exactly 14 curated Genres: `Literary Fiction`, `Japanese and Asian Lit`, `Fantasy`, `Romance`, `Mystery and Thriller`, `Sci-Fi`, `Historical`, `Manga and Comics`, `Essays`, `Self-Growth`, `Poetry`, `Non-Fiction`, `Children and YA`, `Other`.
 - Define a `Collection` domain entity with:
   - `id`: unique string identifier (slug/random suffix).
@@ -225,5 +225,5 @@ Introduce a calm, editorial bookshelf categorization system paired with expanded
 
 ## Further Notes
 
-- Grounded directly in the project's domain glossary (`CONTEXT.md`) and architectural decision records (`ADR-0001` Dual Collections and Fixed Genre Taxonomy; `ADR-0002` Legal Open-Access and Personal OPDS Ebook Boundary).
+- Grounded directly in the project's domain glossary (`CONTEXT.md`) and architectural decision records (`ADR-0001` Dual Collections and Fixed Genre Taxonomy).
 - Production rollout note: when deploying to the live VPS running local JSON storage, existing books retain all their journal pages, covers, attached EPUB/PDF files, and reading sessions intact; Genres backfill automatically on load and zero unwanted starter Collections are injected into the existing library. If Supabase is later enabled, applying the additive SQL migration adds the `collections`, `book_collections`, and `books.genre` schema cleanly.

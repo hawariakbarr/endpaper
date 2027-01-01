@@ -58,11 +58,11 @@ node .agents/skills/verify/scripts/verify-endpaper.mjs drive \
 
 Available `--feature` values (documented in [features/README.md](./features/README.md)):
 
-- `auth-sessions` — Sign-in form (`#auth-identifier`, `#auth-password`, `#auth-remember-me`), `bookshelf-3d` load, Account modal `active-sessions-section` (`This device`), and `auth_sessions` SQLite row verification.
-- `profile-update` — Edit Display Name in Account modal (`#account-display-name`), immediate header update (`desktop-account-btn`) without page refresh, persistence after reload, and `users.display_name` SQLite check.
+- `auth-sessions` — Sign-in form (`#auth-identifier`, `#auth-password`, `#auth-remember-me`), `bookshelf-3d` load, Account modal `active-sessions-section` (`This device`), `auth_sessions` SQLite row verification, and `Sign Out` cookie/DB cleanup.
+- `profile-update` — Edit Display Name in Account modal (`#account-display-name`), immediate header update (`desktop-account-btn`) without page refresh, asserted persistence after reload, and `users.display_name` SQLite check.
 - `add-book` — Open Add Book dialog (`#add-book-heading` generic check), switch to `Upload File / Kindle / Cover`, create a book via `Manual Entry`, and verify `books` row in SQLite.
-- `shelf-and-journal` — Open Personal Journal from topbar (`Open your Personal Journal`), verify dialog renders with zero runtime errors, and read SQLite book count.
-- `pdf2epub-health` — Verify `http://127.0.0.1:8080/readyz` returns HTTP `200` and record response body.
+- `shelf-and-journal` — Open Personal Journal from topbar (`Journal`, `exact: true`), verify `dialog` (`name: /journal/i`) and `book-detail-header` render with zero runtime errors, and assert SQLite `books` and `is_personal_journal = 1` counts.
+- `pdf2epub-health` — Verify `http://127.0.0.1:8080/readyz` returns HTTP `200` and record response body (`status`, `worker_heartbeat_age_sec`, `disk_free_gb`, `detail`).
 
 For deeper cross-viewport geometric checks (`375px`, `768px`, `1280px`), run the repo Playwright suites against Chromium:
 

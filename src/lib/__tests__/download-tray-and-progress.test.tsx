@@ -48,7 +48,7 @@ describe("DownloadProgressBar and DownloadTray controls", () => {
     );
     expect(detHtml).toContain('role="progressbar"');
     expect(detHtml).toContain('aria-valuenow="64"');
-    expect(detHtml).toContain("width:64%");
+    expect(detHtml).toContain("transform:scaleX(0.64)");
     expect(detHtml).not.toContain("data-indeterminate");
     expect(detHtml).not.toContain("download-indeterminate-bar");
 
