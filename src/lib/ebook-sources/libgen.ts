@@ -256,8 +256,13 @@ async function fetchWithSafeRedirects(
   initialUrl: string,
   init: RequestInit & { timeoutMs: number }
 ): Promise<Response> {
+  const deadline = Date.now() + init.timeoutMs;
   let currentUrl = initialUrl;
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      throw createAbortError(init.signal ?? undefined);
+    }
     const parsed = new URL(currentUrl);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       throw new LibgenDownloadError(
@@ -274,6 +279,7 @@ async function fetchWithSafeRedirects(
     try {
       res = await fetchWithTimeout(currentUrl, {
         ...init,
+        timeoutMs: remainingMs,
         redirect: "manual"
       });
     } catch (err) {
@@ -600,14 +606,16 @@ function rankByPreferredSize(matches: EbookMatch[]): EbookMatch[] {
 /** Never throws. Search libgen.li anonymously and return epub/pdf matches (cap 10). */
 export async function searchLibgen(
   query: string,
-  timeoutMs = DEFAULT_SEARCH_TIMEOUT_MS
+  timeoutMs = DEFAULT_SEARCH_TIMEOUT_MS,
+  signal?: AbortSignal
 ): Promise<EbookMatch[]> {
   const trimmed = query.trim();
-  if (!trimmed) return [];
+  if (!trimmed || signal?.aborted) return [];
   try {
     const url = `${getLibgenDomain()}/index.php?req=${encodeURIComponent(trimmed)}&res=25`;
     const res = await fetchWithSafeRedirects(url, {
       timeoutMs,
+      signal,
       headers: { "user-agent": BROWSER_UA }
     });
     if (!res.ok) return [];

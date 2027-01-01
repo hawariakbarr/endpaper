@@ -1,9 +1,19 @@
 import type { EbookFormat, EbookMatch } from "@/types/library";
 import { isApprovedRemoteEbookUrl } from "@/lib/ebook-storage";
 import { normalizeToIsoLanguage } from "@/lib/language";
+import {
+  BoundedLruCache,
+  createBudgetSignal
+} from "@/lib/search/federation";
+import {
+  countWholeTokenMatches,
+  normalizeSearchText,
+  tokenizeSearchText
+} from "@/lib/search/text";
 
 const DEFAULT_TIMEOUT_MS = 2400;
 const CATALOG_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+const OTL_CACHE_MAX_ENTRIES = 100;
 
 const IA_ENCRYPTED_FORMATS = new Set([
   "ACS Encrypted EPUB",
@@ -46,11 +56,42 @@ interface OpenTextbookItem {
   }>;
 }
 
+export type WikisourceLang = "en" | "id" | "fr" | "de" | "es" | "ja";
+
+export interface MitOcwContentFile {
+  key?: string;
+  url?: string;
+  file_type?: string;
+  content_type?: string;
+  title?: string;
+}
+
+interface MitOcwRun {
+  instructors?: Array<
+    { full_name?: string; first_name?: string; last_name?: string } | string
+  >;
+}
+
+interface MitOcwResourceItem {
+  id?: number | string;
+  title?: string;
+  description?: string;
+  image?: { url?: string };
+  departments?: Array<{ name?: string } | string>;
+  topics?: Array<{ name?: string } | string>;
+  runs?: MitOcwRun[];
+  content_files?: MitOcwContentFile[];
+}
+
 let openStaxCache: CacheEntry<OpenStaxApiItem[]> | null = null;
-const otlQueryCache = new Map<string, CacheEntry<OpenTextbookItem[]>>();
+let mitOcwCache: CacheEntry<MitOcwResourceItem[]> | null = null;
+const otlQueryCache = new BoundedLruCache<OpenTextbookItem[]>(
+  OTL_CACHE_MAX_ENTRIES
+);
 
 export function clearOpenCatalogCaches(): void {
   openStaxCache = null;
+  mitOcwCache = null;
   otlQueryCache.clear();
 }
 
@@ -68,35 +109,37 @@ function stripHtmlTags(raw?: string): string | undefined {
 }
 
 function normalizeTokens(value: string): string[] {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .split(/\s+/)
-    .filter((t) => t.length >= 2);
+  return tokenizeSearchText(value, 2);
 }
 
 async function fetchJsonWithTimeout<T>(
   url: string,
-  timeoutMs = DEFAULT_TIMEOUT_MS
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  parentSignal?: AbortSignal
 ): Promise<T | null> {
+  if (parentSignal?.aborted) return null;
+  const budget = createBudgetSignal(timeoutMs, parentSignal);
   try {
     const res = await fetch(url, {
       headers: {
         Accept: "application/json",
         "User-Agent": "ExLibrisMila/1.0 (https://github.com/hawariakbarr/endpaper)"
       },
-      signal: AbortSignal.timeout(timeoutMs)
+      signal: budget.signal
     });
     if (!res.ok) return null;
     return (await res.json()) as T;
   } catch {
     return null;
+  } finally {
+    budget.cleanup();
   }
 }
 
 export async function searchInternetArchive(
   query: string,
-  timeoutMs = DEFAULT_TIMEOUT_MS
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  signal?: AbortSignal
 ): Promise<EbookMatch[]> {
   const tokens = normalizeTokens(query).slice(0, 6);
   if (tokens.length === 0) return [];
@@ -123,7 +166,7 @@ export async function searchInternetArchive(
         language?: string | string[];
       }>;
     };
-  }>(`https://archive.org/advancedsearch.php?${params.toString()}`, timeoutMs);
+  }>(`https://archive.org/advancedsearch.php?${params.toString()}`, timeoutMs, signal);
 
   const docs = data?.response?.docs ?? [];
   const matches: EbookMatch[] = [];
@@ -192,58 +235,99 @@ export async function searchInternetArchive(
   return matches.slice(0, 8);
 }
 
+const FRENCH_HINT_RE =
+  /\b(?:le|la|les|du|des|un|une|dans|sur|pour|avec|et|ou|d|l)\b/i;
+
+export function selectWikisourceLanguages(
+  query: string
+): readonly WikisourceLang[] {
+  if (/[\u3040-\u30ff\u4e00-\u9faf]/.test(query)) return ["ja", "en"];
+  if (/[äöüßÄÖÜ]/.test(query)) return ["de", "en"];
+  if (/[ñ¡¿]/.test(query)) return ["es", "en"];
+  if (/[èêëàâùûçœæÈÊËÀÂÙÛÇŒÆ]/.test(query)) return ["fr", "en"];
+  if (/[áíóúÁÍÓÚ]/.test(query)) return ["es", "en"];
+  if (/[éÉ]/.test(query)) {
+    return FRENCH_HINT_RE.test(query) ? ["fr", "en"] : ["es", "fr", "en"];
+  }
+  return ["en", "id"];
+}
+
 export async function searchWikisource(
   query: string,
-  timeoutMs = DEFAULT_TIMEOUT_MS
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  signal?: AbortSignal
 ): Promise<EbookMatch[]> {
   const trimmed = query.trim();
   if (!trimmed) return [];
 
-  const params = new URLSearchParams({
-    action: "query",
-    list: "search",
-    srsearch: trimmed,
-    srnamespace: "0",
-    srlimit: "6",
-    format: "json"
-  });
+  const langs = selectWikisourceLanguages(trimmed);
+  const perLang = await Promise.all(
+    langs.map(async (lang): Promise<EbookMatch[]> => {
+      const params = new URLSearchParams({
+        action: "query",
+        list: "search",
+        srsearch: trimmed,
+        srnamespace: "0",
+        srlimit: lang === "en" ? "6" : "4",
+        format: "json"
+      });
 
-  const data = await fetchJsonWithTimeout<{
-    query?: {
-      search?: Array<{
-        title?: string;
-        snippet?: string;
-      }>;
-    };
-  }>(`https://en.wikisource.org/w/api.php?${params.toString()}`, timeoutMs);
+      const data = await fetchJsonWithTimeout<{
+        query?: {
+          search?: Array<{
+            title?: string;
+            snippet?: string;
+          }>;
+        };
+      }>(`https://${lang}.wikisource.org/w/api.php?${params.toString()}`, timeoutMs, signal);
 
-  const hits = data?.query?.search ?? [];
-  const matches: EbookMatch[] = [];
+      const hits = data?.query?.search ?? [];
+      const langMatches: EbookMatch[] = [];
 
-  for (const hit of hits) {
-    const title = hit.title?.trim();
-    if (!title) continue;
-    const slug = title.replace(/\s+/g, "_");
-    const downloadUrl = `https://ws-export.wmcloud.org/?format=epub&lang=en&page=${encodeURIComponent(slug)}`;
+      for (const hit of hits) {
+        const title = hit.title?.trim();
+        if (!title) continue;
+        const slug = title.replace(/\s+/g, "_");
+        const downloadUrl = `https://ws-export.wmcloud.org/?format=epub&lang=${lang}&page=${encodeURIComponent(slug)}`;
 
-    matches.push({
-      format: "epub",
-      source: "wikisource",
-      label: "EPUB · Wikisource",
-      downloadUrl,
-      title,
-      authors: [],
-      synopsis: stripHtmlTags(hit.snippet),
-      language: "en"
-    });
+        langMatches.push({
+          format: "epub",
+          source: "wikisource",
+          label:
+            lang === "en"
+              ? "EPUB · Wikisource"
+              : `EPUB · Wikisource (${lang.toUpperCase()})`,
+          downloadUrl,
+          title,
+          authors: [],
+          synopsis: stripHtmlTags(hit.snippet),
+          language: lang
+        });
+      }
+
+      return langMatches;
+    })
+  );
+
+  const seen = new Set<string>();
+  const merged: EbookMatch[] = [];
+  for (const langMatches of perLang) {
+    for (const match of langMatches) {
+      const key = `${match.language ?? "en"}::${(match.title ?? "").toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(match);
+      if (merged.length >= 8) return merged;
+    }
   }
 
-  return matches;
+  return merged;
 }
 
 export async function searchOpenStax(
   query: string,
-  timeoutMs = DEFAULT_TIMEOUT_MS
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  signal?: AbortSignal
 ): Promise<EbookMatch[]> {
   const queryTokens = normalizeTokens(query);
   if (queryTokens.length === 0) return [];
@@ -257,16 +341,20 @@ export async function searchOpenStax(
       "https://openstax.org/apps/cms/api/v2/pages/?type=books.Book&fields=title,description,cover_url,authors,pdf_url,high_resolution_pdf_url&limit=200";
     const data = await fetchJsonWithTimeout<{ items?: OpenStaxApiItem[] }>(
       url,
-      timeoutMs
+      timeoutMs,
+      signal
     );
     if (!data?.items) return [];
     items = data.items;
-    openStaxCache = {
-      expiresAt: now + CATALOG_CACHE_TTL_MS,
-      data: items
-    };
+    if (items.length > 0) {
+      openStaxCache = {
+        expiresAt: now + CATALOG_CACHE_TTL_MS,
+        data: items
+      };
+    }
   }
 
+  const normQuery = normalizeSearchText(query);
   const scored: Array<{ score: number; match: EbookMatch }> = [];
 
   for (const item of items) {
@@ -284,16 +372,19 @@ export async function searchOpenStax(
       })
       .filter(Boolean);
     const synopsis = stripHtmlTags(item.description);
-    const haystack = `${title} ${authors.join(" ")} ${synopsis ?? ""}`.toLowerCase();
-
-    let hits = 0;
-    for (const tok of queryTokens) {
-      if (haystack.includes(tok)) hits += 1;
-    }
+    const haystack = `${title} ${authors.join(" ")} ${synopsis ?? ""}`;
+    const hits = countWholeTokenMatches(haystack, queryTokens);
     if (hits === 0) continue;
 
+    const normTitle = normalizeSearchText(title);
     scored.push({
-      score: hits + (title.toLowerCase().includes(query.trim().toLowerCase()) ? 3 : 0),
+      score:
+        hits +
+        (normTitle === normQuery
+          ? 5
+          : normQuery && normTitle.includes(normQuery)
+            ? 3
+            : 0),
       match: {
         format: "pdf",
         source: "openstax",
@@ -312,29 +403,165 @@ export async function searchOpenStax(
   return scored.slice(0, 6).map((s) => s.match);
 }
 
+const MIT_OCW_PDF_KEY_RE = /^(courses\/[^/]+)\/resources\/([^/]+)_pdf\/?$/i;
+const MIT_OCW_CATALOG_URL =
+  "https://api.learn.mit.edu/api/v1/learning_resources_search/?offered_by=ocw&resource_type=document&course_feature=Open%20Textbooks&limit=100";
+
+export function resolveMitOcwPdfUrl(
+  files?: MitOcwContentFile[]
+): string | null {
+  if (!Array.isArray(files) || files.length === 0) return null;
+
+  for (const file of files) {
+    if (!file || typeof file !== "object") continue;
+
+    const rawKey =
+      typeof file.key === "string" ? file.key.trim().replace(/^\/+/, "") : "";
+    if (rawKey) {
+      const match = MIT_OCW_PDF_KEY_RE.exec(rawKey);
+      if (match && !match[1].includes("..") && !match[2].includes("..")) {
+        const candidate = `https://ocw.mit.edu/${match[1]}/${match[2]}.pdf`;
+        if (isApprovedRemoteEbookUrl(candidate)) {
+          return candidate;
+        }
+      }
+    }
+
+    const rawUrl = typeof file.url === "string" ? file.url.trim() : "";
+    if (rawUrl) {
+      try {
+        const parsed = new URL(rawUrl);
+        if (
+          parsed.protocol === "https:" &&
+          parsed.hostname.toLowerCase() === "ocw.mit.edu" &&
+          /\.pdf$/i.test(parsed.pathname) &&
+          isApprovedRemoteEbookUrl(rawUrl)
+        ) {
+          return rawUrl;
+        }
+      } catch {
+        // ignore malformed URL
+      }
+    }
+  }
+
+  return null;
+}
+
+function extractNamedList(
+  items?: Array<{ name?: string } | string>
+): string[] {
+  return (items ?? [])
+    .map((entry) =>
+      typeof entry === "string" ? entry.trim() : entry?.name?.trim() ?? ""
+    )
+    .filter(Boolean);
+}
+
+export async function searchMitOcw(
+  query: string,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  signal?: AbortSignal
+): Promise<EbookMatch[]> {
+  const queryTokens = normalizeTokens(query);
+  if (queryTokens.length === 0) return [];
+
+  const now = Date.now();
+  let items: MitOcwResourceItem[] | null =
+    mitOcwCache && mitOcwCache.expiresAt > now ? mitOcwCache.data : null;
+
+  if (!items) {
+    const data = await fetchJsonWithTimeout<{ results?: MitOcwResourceItem[] }>(
+      MIT_OCW_CATALOG_URL,
+      timeoutMs,
+      signal
+    );
+    if (!data?.results) return [];
+    items = data.results;
+    if (items.length > 0) {
+      mitOcwCache = {
+        expiresAt: now + CATALOG_CACHE_TTL_MS,
+        data: items
+      };
+    }
+  }
+
+  const normalizedQuery = normalizeSearchText(query);
+  const scored: Array<{ score: number; match: EbookMatch }> = [];
+
+  for (const item of items) {
+    const title = item.title?.trim();
+    const pdfUrl = resolveMitOcwPdfUrl(item.content_files);
+    if (!title || !pdfUrl) continue;
+
+    const rawInstructors = item.runs?.[0]?.instructors ?? [];
+    const instructors = rawInstructors
+      .map((inst) => {
+        if (typeof inst === "string") return inst.trim();
+        return (
+          inst.full_name?.trim() ||
+          [inst.first_name, inst.last_name].filter(Boolean).join(" ").trim()
+        );
+      })
+      .filter(Boolean);
+    const authors =
+      instructors.length > 0 ? instructors : ["MIT OpenCourseWare"];
+
+    const departments = extractNamedList(item.departments);
+    const topics = extractNamedList(item.topics);
+    const synopsis = stripHtmlTags(item.description);
+    const haystack = `${title} ${authors.join(" ")} ${departments.join(" ")} ${topics.join(" ")} ${synopsis ?? ""}`;
+    const hits = countWholeTokenMatches(haystack, queryTokens);
+    if (hits === 0) continue;
+
+    const normTitle = normalizeSearchText(title);
+    const coverUrl = item.image?.url?.trim() || undefined;
+    scored.push({
+      score:
+        hits +
+        (normTitle === normalizedQuery
+          ? 5
+          : normalizedQuery && normTitle.includes(normalizedQuery)
+            ? 3
+            : 0),
+      match: {
+        format: "pdf",
+        source: "mit_ocw",
+        label: "PDF · MIT OpenCourseWare",
+        downloadUrl: pdfUrl,
+        title,
+        authors,
+        ...(synopsis ? { synopsis } : {}),
+        ...(coverUrl ? { coverUrl } : {}),
+        language: "en"
+      }
+    });
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, 6).map((s) => s.match);
+}
+
 export async function searchOpenTextbookLibrary(
   query: string,
-  timeoutMs = DEFAULT_TIMEOUT_MS
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  signal?: AbortSignal
 ): Promise<EbookMatch[]> {
   const trimmed = query.trim().toLowerCase();
   if (!trimmed) return [];
 
-  const now = Date.now();
-  const cached = otlQueryCache.get(trimmed);
-  let rows: OpenTextbookItem[] | null =
-    cached && cached.expiresAt > now ? cached.data : null;
-
+  let rows = otlQueryCache.get(trimmed);
   if (!rows) {
     const data = await fetchJsonWithTimeout<{ data?: OpenTextbookItem[] }>(
       `https://open.umn.edu/opentextbooks/textbooks.json?q=${encodeURIComponent(trimmed)}`,
-      timeoutMs
+      timeoutMs,
+      signal
     );
     if (!data?.data) return [];
     rows = data.data;
-    otlQueryCache.set(trimmed, {
-      expiresAt: now + CATALOG_CACHE_TTL_MS,
-      data: rows
-    });
+    if (rows.length > 0) {
+      otlQueryCache.set(trimmed, rows, CATALOG_CACHE_TTL_MS);
+    }
   }
 
   const matches: EbookMatch[] = [];

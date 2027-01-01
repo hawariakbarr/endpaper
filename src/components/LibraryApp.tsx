@@ -634,9 +634,21 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
     }
   }, [openBookState?.bookId, persistDismissedJobs]);
 
-  // Sync theme attribute onto <html>
+  // Sync theme attribute onto <html> and update mobile browser status bar theme-color
   useEffect(() => {
-    document.documentElement.dataset.theme = snapshot.settings.theme;
+    const theme = snapshot.settings.theme;
+    document.documentElement.dataset.theme = theme;
+    const color = theme === "night" ? "#1A1715" : "#EFECE5";
+    let meta = document.querySelector<HTMLMetaElement>(
+      'meta[name="theme-color"][data-dynamic-theme="true"]'
+    );
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.name = "theme-color";
+      meta.dataset.dynamicTheme = "true";
+      document.head.appendChild(meta);
+    }
+    meta.content = color;
   }, [snapshot.settings.theme]);
 
   // Global Cmd/Ctrl+K quick search shortcut
@@ -1252,6 +1264,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
           books={snapshot.books}
           collections={snapshot.collections}
           journalPages={snapshot.journalPages}
+          readerAnnotations={snapshot.readerAnnotations}
           shelfScope={shelfScope}
           activeTab={activeTab}
           onSelectScope={handleSelectScope}

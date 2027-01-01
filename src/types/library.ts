@@ -164,7 +164,13 @@ export interface EbookMatch {
     | "doab"
     | "wikisource"
     | "openstax"
+    | "mit_ocw"
     | "open_textbook_library"
+    | "bne_digital"
+    | "gallica"
+    | "manybooks"
+    | "feedbooks"
+    | "catalog_index"
     | "zlib"
     | "welib"
     | "libgen";
@@ -179,6 +185,9 @@ export interface EbookMatch {
   coverUrl?: string;
   /** ISO 639-1 code when the source provides it (e.g. "en", "de"). */
   language?: string;
+  ocrQuality?: "ok" | "low";
+  sourceSubstitutedFrom?: string;
+  registrySourceId?: string;
 }
 
 export type PaperStyle = "plain" | "dots" | "ruled";
@@ -394,7 +403,13 @@ export interface BookSearchCandidate {
     | "internet_archive"
     | "wikisource"
     | "openstax"
+    | "mit_ocw"
     | "open_textbook_library"
+    | "bne_digital"
+    | "gallica"
+    | "manybooks"
+    | "feedbooks"
+    | "catalog_index"
     | "zlib"
     | "welib"
     | "libgen";

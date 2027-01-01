@@ -85,7 +85,9 @@ export function Bookshelf3D({
   const tabBtnRefs = useRef<Map<ShelfTabId, HTMLButtonElement>>(new Map());
   const bookRefs = useRef<Array<HTMLDivElement | null>>([]);
   const spineRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const spineShadeRefs = useRef<Array<HTMLDivElement | null>>([]);
   const coverRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const coverShadeRefs = useRef<Array<HTMLDivElement | null>>([]);
   const pagesEdgeRefs = useRef<Array<HTMLDivElement | null>>([]);
 
   const count = books.length;
@@ -272,6 +274,7 @@ export function Bookshelf3D({
       if (pausedRef.current) return;
       if (e.button !== 0 && e.pointerType === "mouse") return;
       const st = animState.current;
+      if (st.dragging) return;
       st.dragging = true;
       st.dragMoved = false;
       st.dragStartX = e.clientX;
@@ -436,23 +439,28 @@ export function Bookshelf3D({
         // Project each face with one combined 4x4 3D matrix (no preserve-3d nesting),
         // keeping Chromium and Safari WebKit 100% visually identical with zero flattening.
         const sp = spineRefs.current[v];
+        const spShade = spineShadeRefs.current[v];
         const cv = coverRefs.current[v];
+        const cvShade = coverShadeRefs.current[v];
         const pg = pagesEdgeRefs.current[v];
         if (sp) {
-          sp.style.setProperty("--shade", pose.spineShade.toFixed(3));
           const showSpine = pose.rotY > -88.5;
           sp.style.visibility = showSpine ? "visible" : "hidden";
           if (showSpine) {
             sp.style.transform = `perspective(2200px) ${pose.transform} translateZ(${halfD}px)`;
+            if (spShade) {
+              spShade.style.opacity = pose.spineShade.toFixed(3);
+            }
           }
         }
         if (cv) {
-          cv.style.setProperty("--shade", pose.coverShade.toFixed(3));
-          cv.style.setProperty("--open", pose.o.toFixed(3));
           const showCover = pose.rotY < -1;
           cv.style.visibility = showCover ? "visible" : "hidden";
           if (showCover) {
             cv.style.transform = `perspective(2200px) ${pose.transform} rotateY(90deg) translateZ(${halfWs}px)`;
+            if (cvShade) {
+              cvShade.style.opacity = pose.coverShade.toFixed(3);
+            }
           }
         }
         if (pg) {
@@ -476,9 +484,7 @@ export function Bookshelf3D({
           ? st.shelfCy + 0.34 * st.dims.H
           : st.shelfCy + 0.36 * st.dims.H;
         const visualScale = isCompactLandscape ? scale * 0.82 : scale;
-        ring.style.left = `${left.toFixed(1)}px`;
-        ring.style.top = `${top.toFixed(1)}px`;
-        ring.style.transform = `scale(${visualScale.toFixed(4)})`;
+        ring.style.transform = `translate3d(${left.toFixed(1)}px, ${top.toFixed(1)}px, 0) scale(${visualScale.toFixed(4)})`;
         ring.style.pointerEvents =
           scale > 0.25 && !pausedRef.current ? "auto" : "none";
       }
@@ -546,13 +552,17 @@ export function Bookshelf3D({
       <nav className="tabs-nav" aria-label="Book shelves">
         <ShelfSwitcher
           totalBooksCount={totalBooksCount}
+          matchingCount={books.length}
           collections={collections}
           collectionCounts={collectionCounts}
           genreCounts={genreCounts}
           activeScope={activeScope}
+          activeTab={activeTab}
+          tabCounts={tabCounts}
           open={switcherOpen}
           onOpenChange={onSwitcherOpenChange}
           onSelectScope={onSelectScope}
+          onSelectTab={onSelectTab}
           onCreateCollection={onCreateCollection}
         />
         <div className="tabs-divider" aria-hidden="true" />
@@ -689,6 +699,13 @@ export function Bookshelf3D({
                     }}
                   >
                     <BookSpineGraphic book={book} />
+                    <div
+                      className="book-face-shade"
+                      aria-hidden="true"
+                      ref={(el) => {
+                        spineShadeRefs.current[v] = el;
+                      }}
+                    />
                   </div>
                   <div
                     className="book-face book-cover-face"
@@ -697,6 +714,13 @@ export function Bookshelf3D({
                     }}
                   >
                     <BookCoverGraphic book={book} />
+                    <div
+                      className="book-face-shade"
+                      aria-hidden="true"
+                      ref={(el) => {
+                        coverShadeRefs.current[v] = el;
+                      }}
+                    />
                   </div>
                   <div
                     className="book-pages-edge"

@@ -1,32 +1,34 @@
 # Profile update
 
-Profile update lets a signed-in user edit their Display Name and Username in the Account modal and immediately see the updated label in the top navigation bar without a manual browser refresh.
+Profile update lets a signed-in user edit their Display Name and optional Username in the Account modal and immediately see the updated label in the desktop top navigation bar without a manual browser refresh.
 
 ## Sub-features
 
-- `profile-edit-open` opens the inline Edit Profile form inside the Account modal.
-- `profile-save-immediate` persists changes via `PATCH /api/auth` and updates the top-right Account button text and `title` attribute immediately.
+- `profile-edit-open` opens the inline Edit Profile form (`#account-display-name` and `Username (optional)`) inside the Account modal.
+- `profile-save-immediate` persists changes via `PATCH /api/auth` and updates `desktop-account-btn` text and `title` attribute (`displayName || email`) immediately.
 - `profile-persist-reload` retains the updated Display Name across a full page reload and in SQLite `users.display_name`.
 
 ## How to get to it (user POV)
 
-- Click the top-right Account button (`desktop-account-btn` on desktop or `mobile-account-btn` on mobile).
-- Click `Edit` next to `Profile`, update `Display Name` or `Username`, and click `Save Profile`.
+- Open the Account modal from the top-right desktop Account button (`desktop-account-btn`, `>= 768px`) or the bottom mobile navigation dock (`mobile-dock` -> `mobile-account-btn`, `< 768px`, static `Account` label with no `title`).
+- Click `Edit` next to `Profile`, update `Display Name` or `Username (optional)`, and click `Save Profile`.
 
 ## Driving it with verify-endpaper
 
 Preconditions:
 
 - An isolated Endpaper instance is launched and `doctor` reports `"ok": true`.
-- Desktop viewport (`1280x800`) is used so `desktop-account-btn` displays the text label.
+- Desktop viewport (`1280x800`, `>= 1024px`) is used so `desktop-account-btn` renders the visible text span (`lg:inline`).
 
 - **Check health.** Run `node .agents/skills/verify/scripts/verify-endpaper.mjs doctor --run-id "$RUN_ID"`. Output confirms isolated `dataDir` and matching `buildId`.
-- **Drive immediate update and reload.** Run `node .agents/skills/verify/scripts/verify-endpaper.mjs drive --run-id "$RUN_ID" --feature profile-update`. The driver signs in, opens `desktop-account-btn`, clicks `Edit`, fills `#account-display-name` with `Verify Reader <suffix>`, clicks `Save Profile`, confirms `[role='status']` appears and `desktop-account-btn` updates immediately before reload, then reloads and re-checks both the header and SQLite `users.display_name`.
+- **Drive immediate update and reload.** Run `node .agents/skills/verify/scripts/verify-endpaper.mjs drive --run-id "$RUN_ID" --feature profile-update`. The driver signs in, opens `desktop-account-btn`, clicks `Edit`, fills `#account-display-name` with `Verify Reader <suffix>`, clicks `Save Profile`, confirms `[role='status']` appears and `desktop-account-btn` updates immediately before reload, then reloads and asserts both `desktop-account-btn` text and SQLite `users.display_name` match the new name.
 - **Inspect proof.** Check `/tmp/endpaper-verify-evidence/$RUN_ID/profile-update/transcript.json` and screenshots `01-before-profile.png`, `02-after-save-immediate.png`, and `03-after-reload.png`. Both `headerTextBeforeReload` and `headerTextAfterReload` contain the new name, and `dbCheck.userRow.display_name` matches.
 - **Clean up.** Run `node .agents/skills/verify/scripts/verify-endpaper.mjs cleanup --run-id "$RUN_ID"`. The instance directory is removed while `/tmp/endpaper-verify-evidence/$RUN_ID/profile-update/` remains.
 
 ## Gotchas
 
-- Below the `lg` breakpoint (`< 1024px`), the Account button hides the text span and shows only the icon; always verify the visible header name at `>= 1280px` (or check the `title` attribute).
-- Saving an already-taken username returns HTTP `409`; use a unique username if testing username changes.
-- Updating `LibraryApp.tsx` requires running `npm run build` before `launch` because the isolated driver runs `next start` against `.next/`.
+- Viewport breakpoints differ across three ranges: `>= 1024px` (`lg:inline`) shows icon plus Display Name on `desktop-account-btn`; `768px–1023px` shows icon-only with `title={displayName || email}`; `< 768px` hides `desktop-account-btn` and renders `mobile-account-btn` in the bottom `mobile-dock` with static `Account` text.
+- Because `desktop-account-btn` sets `title={displayName || email}`, updating only `Username (optional)` while Display Name is empty leaves `title` as the email address.
+- `AccountModal` has two `[role='status']` elements (profile save and password change); target `.first()` or match the status text when both forms are active.
+- `PATCH /api/auth` lowercases usernames, returns HTTP `400` on invalid length/characters, and returns HTTP `409` if the username is already taken.
+- Editing any application source file requires running `npm run build` before `launch` because the isolated driver runs `next start` against `.next/`.

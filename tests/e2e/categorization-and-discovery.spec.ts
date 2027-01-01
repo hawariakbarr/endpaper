@@ -64,10 +64,17 @@ test.describe.serial("Bookshelf Categorization & Legal Discovery E2E", () => {
     await assertWithinViewport(page, tabsNav, "Shelf tabs + switcher bar");
     await assertNoOverlap(topbar, tabsNav, "Topbar vs shelf tabs bar");
 
-    // Open Shelf Switcher popover and verify geometry fits cleanly on phone & desktop
+    // Open Shelf Switcher (Base UI Filter Drawer on <=1024px/touch; floating popover on desktop)
     await trigger.click();
     const popover = page.getByTestId("shelf-switcher-popover");
     await expect(popover).toBeVisible();
+    const vp = page.viewportSize()!;
+    if (vp.width <= 1024) {
+      await expect(popover).toHaveAttribute("data-drawer", "filter");
+      await popover.evaluate((el) =>
+        Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
+      );
+    }
     await assertWithinViewport(page, popover, "Shelf Switcher popover");
     await assertNoHorizontalOverflow(page, "Shelf Switcher popover open");
 
@@ -234,15 +241,42 @@ test.describe.serial("Bookshelf Categorization & Legal Discovery E2E", () => {
     await assertNoHorizontalOverflow(page, "Index Collections in Night Paper");
 
     // Test Index Genre filter for Literary Fiction (includes Pachinko, excludes Mila's Journal)
-    const indexGenreFilter = page.getByTestId("index-genre-filter");
-    await indexGenreFilter.selectOption("Literary Fiction");
-    await expect(
-      page.getByRole("button", { name: "Pachinko", exact: true })
-    ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Mila's Journal", exact: true })
-    ).toHaveCount(0);
-    await indexGenreFilter.selectOption("all");
+    const vp = page.viewportSize()!;
+    if (vp.width <= 1024) {
+      const filterTrigger = page.getByTestId("index-filter-drawer-trigger");
+      await expect(filterTrigger).toBeVisible();
+      await filterTrigger.click();
+      const drawer = page.getByTestId("index-filter-drawer");
+      await expect(drawer).toBeVisible();
+      await drawer.evaluate((el) =>
+        Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
+      );
+      await assertWithinViewport(page, drawer, "Index Filter Drawer");
+      await drawer.getByRole("button", { name: /Literary Fiction/i }).click();
+      await drawer.getByRole("button", { name: /^Show \d+ books?$/i }).click();
+      await expect(drawer).toBeHidden();
+      await expect(
+        page.getByRole("button", { name: "Pachinko", exact: true })
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Mila's Journal", exact: true })
+      ).toHaveCount(0);
+      await filterTrigger.click();
+      await expect(drawer).toBeVisible();
+      await drawer.getByTestId("filter-drawer-reset").click();
+      await drawer.getByRole("button", { name: /^Show \d+ books?$/i }).click();
+      await expect(drawer).toBeHidden();
+    } else {
+      const indexGenreFilter = page.getByTestId("index-genre-filter");
+      await indexGenreFilter.selectOption("Literary Fiction");
+      await expect(
+        page.getByRole("button", { name: "Pachinko", exact: true })
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Mila's Journal", exact: true })
+      ).toHaveCount(0);
+      await indexGenreFilter.selectOption("all");
+    }
 
     // Verify Collection Banner Back to All button works
     await page

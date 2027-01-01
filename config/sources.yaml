@@ -1,0 +1,332 @@
+# Endpaper Open-Access Source Registry
+# Single source of truth for open-access catalog discovery, harvesting, rate limits,
+# pre-flight health checks, and fallback substitution.
+
+sources:
+  # ---------------------------------------------------------------------------
+  # Harvest sources (S1-S4): rate-limited offline/CLI harvesters -> SQLite index
+  # ---------------------------------------------------------------------------
+  - id: bne_digital
+    name: BNE Digital (Biblioteca Nacional de España)
+    priority: 1
+    enabled: true
+    mode: harvest
+    engine: html
+    language: es
+    entry:
+      - https://bnedigital.bne.es
+    rights_marker:
+      - acceso libre
+      - dominio público
+    discover:
+      min_pages: 10
+      max_pages: 100
+      pagination_selector: "a[rel='next'], a.next, a[href*='page='], a[href*='pagina=']"
+    extract:
+      format_preference:
+        - epub
+        - pdf
+      view_only_markers:
+        - solo consulta
+        - vista en sala
+        - view only
+        - no descargable
+        - consulta en sala
+    pre_flight:
+      down_markers:
+        - cf-mitigated
+        - Attention Required!
+        - Just a moment
+      max_retries: 1
+    fallback_sources:
+      - gutendex
+      - standard_ebooks
+    rate:
+      rps: 0.5
+      concurrency: 2
+    synopsis: Open-access Spanish public-domain edition from Biblioteca Nacional de España.
+    confidence_note: Public-domain edition via BNE Digital
+    quirks: >-
+      Catalog mixes downloadable public-domain books with view-only items ("solo consulta"
+      / "vista en sala"); skip view-only items and prefer EPUB over PDF when both exist.
+    notes: >-
+      Priority S1 Spanish open-access harvester. Paginate 10-100 pages per harvest pass
+      respecting 0.5 rps and concurrency 2.
+
+  - id: gallica
+    name: Gallica (BnF)
+    priority: 2
+    enabled: true
+    mode: harvest
+    engine: sru
+    language: fr
+    entry:
+      - https://gallica.bnf.fr/SRU?operation=searchRetrieve&version=1.2&maximumRecords=50&query=<<CQL>>
+    rights_marker:
+      - libre accès
+      - domaine public
+    discover:
+      default_cql: 'dc.type all "monographie" and dc.language all "fre"'
+      max_pages: 50
+    extract:
+      format_preference:
+        - epub
+        - pdf
+      url_templates:
+        epub: https://gallica.bnf.fr/ark:/12148/<<ARK>>.epub
+        pdf: https://gallica.bnf.fr/ark:/12148/<<ARK>>.pdf
+      skip_formats:
+        - txt
+      ocr_check: true
+    pre_flight:
+      check_url: https://gallica.bnf.fr/SRU?operation=searchRetrieve&version=1.2&maximumRecords=1&query=dc.type%20all%20%22monographie%22
+      down_markers:
+        - cf-mitigated
+        - Attention Required!
+        - Just a moment
+        - scheduled maintenance
+      max_retries: 1
+    fallback_sources:
+      - gutendex
+      - standard_ebooks
+    rate:
+      rps: 0.5
+      concurrency: 2
+    synopsis: Open-access French public-domain edition from Gallica (Bibliothèque nationale de France).
+    confidence_note: Public-domain edition via Gallica (BnF)
+    quirks: >-
+      Older digitized scans can contain noisy OCR; flag OCR quality as "low" whenever
+      more than 5% of a 500-word text sample consists of garbled or non-word tokens.
+    notes: >-
+      Priority S2 French open-access harvester via SRU 1.2 XML. Probe .epub first, then
+      fall back to .pdf; skip .txt-only records.
+
+  - id: manybooks
+    name: ManyBooks
+    priority: 3
+    enabled: true
+    mode: harvest
+    engine: html
+    language: en
+    entry:
+      - https://manybooks.net/categories
+      - https://manybooks.net/archive
+      - https://manybooks.net/search?search=<<QUERY>>
+    rights_marker:
+      - public domain
+      - free
+    discover:
+      max_pages: 50
+    extract:
+      format_preference:
+        - epub
+        - pdf
+      skip_formats:
+        - mobi
+        - txt
+      skip_markers:
+        - "$0.99"
+        - amazon.com
+    pre_flight:
+      check_url: https://manybooks.net/categories
+      down_markers:
+        - cf-mitigated
+        - Attention Required!
+        - Just a moment
+        - scheduled maintenance
+      max_retries: 1
+    fallback_sources:
+      - gutendex
+      - standard_ebooks
+    rate:
+      rps: 0.5
+      concurrency: 1
+    synopsis: Free public-domain edition harvested from ManyBooks.
+    confidence_note: Public-domain edition via ManyBooks
+    quirks: >-
+      Listings mix public-domain free downloads with commercial $0.99 / Amazon referral
+      cards; skip commercial markers and MOBI/TXT-only entries.
+    notes: Priority S3 English open-access harvester. Keep concurrency at 1.
+
+  - id: feedbooks
+    name: Feedbooks Public Domain
+    priority: 4
+    enabled: true
+    mode: harvest
+    engine: html
+    language: en
+    entry:
+      - https://www.feedbooks.com/publicdomain
+    rights_marker:
+      - public domain
+    discover:
+      max_pages: 50
+    extract:
+      format_preference:
+        - epub
+        - pdf
+    pre_flight:
+      down_markers:
+        - scheduled maintenance
+        - Attention Required!
+        - Just a moment
+      max_retries: 1
+    fallback_sources:
+      - gallica
+      - manybooks
+      - gutendex
+      - standard_ebooks
+    rate:
+      rps: 0.5
+      concurrency: 1
+    synopsis: Public-domain EPUB edition from Feedbooks Public Domain.
+    confidence_note: Public-domain edition via Feedbooks
+    quirks: >-
+      Frequently gated by Cloudflare challenge or scheduled maintenance pages; detect DOWN
+      during pre-flight after at most 1 retry and substitute via fallback sources.
+    notes: Priority S4 public-domain harvester.
+
+  # ---------------------------------------------------------------------------
+  # Live open-access sources: queried directly during search with tight budgets
+  # ---------------------------------------------------------------------------
+  - id: standard_ebooks
+    name: Standard Ebooks
+    priority: 10
+    enabled: true
+    mode: live
+    engine: builtin
+    language: en
+    rate:
+      rps: 2
+      concurrency: 2
+    synopsis: Curated public-domain edition from Standard Ebooks.
+    confidence_note: Public-domain edition via Standard Ebooks
+
+  - id: gutendex
+    name: Project Gutenberg (Gutendex)
+    priority: 20
+    enabled: true
+    mode: live
+    engine: builtin
+    rate:
+      rps: 2
+      concurrency: 2
+    synopsis: Public-domain edition from Project Gutenberg.
+    confidence_note: Public-domain edition via Project Gutenberg
+
+  - id: openstax
+    name: OpenStax
+    priority: 30
+    enabled: true
+    mode: live
+    engine: builtin
+    language: en
+    rate:
+      rps: 2
+      concurrency: 2
+    synopsis: Peer-reviewed open textbook from OpenStax.
+    confidence_note: Open textbook via OpenStax
+
+  - id: mit_ocw
+    name: MIT OpenCourseWare
+    priority: 40
+    enabled: true
+    mode: live
+    engine: builtin
+    language: en
+    rate:
+      rps: 2
+      concurrency: 2
+    synopsis: Open course textbook from MIT OpenCourseWare.
+    confidence_note: Open textbook via MIT OpenCourseWare
+
+  - id: open_textbook_library
+    name: Open Textbook Library
+    priority: 50
+    enabled: true
+    mode: live
+    engine: builtin
+    language: en
+    rate:
+      rps: 2
+      concurrency: 2
+    synopsis: Faculty-reviewed open textbook from the Open Textbook Library.
+    confidence_note: Open textbook via Open Textbook Library
+
+  - id: wikisource
+    name: Wikisource
+    priority: 60
+    enabled: true
+    mode: live
+    engine: builtin
+    rate:
+      rps: 2
+      concurrency: 2
+    synopsis: Public-domain edition exported from Wikisource.
+    confidence_note: Public-domain edition via Wikisource
+
+  - id: internet_archive
+    name: Internet Archive
+    priority: 70
+    enabled: true
+    mode: live
+    engine: builtin
+    rate:
+      rps: 2
+      concurrency: 2
+    synopsis: DRM-free open-access edition from the Internet Archive.
+    confidence_note: DRM-free edition via Internet Archive
+
+  - id: doab
+    name: DOAB / OAPEN
+    priority: 80
+    enabled: false
+    mode: live
+    engine: builtin
+    rate:
+      rps: 1
+      concurrency: 1
+    synopsis: Open-access edition from the Directory of Open Access Books (DOAB / OAPEN).
+    confidence_note: Open-access edition via DOAB / OAPEN
+    notes: >-
+      Disabled for live search: DOAB /rest/* returns HTTP 403 ("address not allowed")
+      and OAPEN /bitstream/* downloads are gated behind an Anubis anti-bot PoW challenge.
+
+  # ---------------------------------------------------------------------------
+  # Shadow catalog connectors: explicitly feature-gated in the same registry
+  # ---------------------------------------------------------------------------
+  - id: zlib
+    name: Z-Library
+    priority: 90
+    enabled: true
+    mode: live
+    engine: builtin
+    rate:
+      rps: 1
+      concurrency: 1
+    synopsis: Ebook edition from Z-Library.
+    confidence_note: Catalog match via Z-Library
+
+  - id: welib
+    name: WeLib
+    priority: 95
+    enabled: true
+    mode: live
+    engine: builtin
+    rate:
+      rps: 1
+      concurrency: 1
+    synopsis: Ebook edition from WeLib.
+    confidence_note: Catalog match via WeLib
+
+  - id: libgen
+    name: Library Genesis
+    priority: 100
+    enabled: true
+    mode: live
+    engine: builtin
+    rate:
+      rps: 1
+      concurrency: 1
+    synopsis: Ebook edition from Library Genesis.
+    confidence_note: Catalog match via LibGen

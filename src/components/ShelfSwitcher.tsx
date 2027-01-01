@@ -9,21 +9,31 @@ import {
   Plus,
   X
 } from "@phosphor-icons/react";
-import type { BookGenre, Collection, ShelfScope } from "@/types/library";
+import type {
+  BookGenre,
+  Collection,
+  ShelfScope,
+  ShelfTabId
+} from "@/types/library";
 import {
   COLLECTION_DOT_SWATCHES,
   DEFAULT_COLLECTION_COLOR
 } from "@/lib/categorization";
+import { FilterDrawer, useCompactFilterDrawer } from "@/components/FilterDrawer";
 
 interface ShelfSwitcherProps {
   totalBooksCount: number;
+  matchingCount?: number;
   collections: Collection[];
   collectionCounts: Record<string, number>;
   genreCounts: Array<{ genre: BookGenre; count: number }>;
   activeScope: ShelfScope;
+  activeTab?: ShelfTabId;
+  tabCounts?: Record<ShelfTabId, number>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSelectScope: (scope: ShelfScope) => void;
+  onSelectTab?: (tab: ShelfTabId) => void;
   onCreateCollection: (input: {
     name: string;
     color?: string;
@@ -32,15 +42,20 @@ interface ShelfSwitcherProps {
 
 export function ShelfSwitcher({
   totalBooksCount,
+  matchingCount,
   collections,
   collectionCounts,
   genreCounts,
   activeScope,
+  activeTab,
+  tabCounts,
   open,
   onOpenChange,
   onSelectScope,
+  onSelectTab,
   onCreateCollection
 }: ShelfSwitcherProps) {
+  const isCompactDrawer = useCompactFilterDrawer();
   const triggerRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
@@ -64,10 +79,10 @@ export function ShelfSwitcher({
     [activeScope, collections]
   );
 
-  // Position popover directly beneath the floating filter bar in viewport coordinates
+  // Position desktop popover directly beneath the floating filter bar in viewport coordinates
   // (portaled to document.body so .tabs-nav's transform never traps position: fixed)
   useEffect(() => {
-    if (!open) {
+    if (!open || isCompactDrawer) {
       setCreating(false);
       setError(null);
       return;
@@ -113,7 +128,7 @@ export function ShelfSwitcher({
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("pointerdown", onPointerDown);
     };
-  }, [open, onOpenChange]);
+  }, [open, isCompactDrawer, onOpenChange]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -177,7 +192,7 @@ export function ShelfSwitcher({
         <CaretDown
           size={11}
           weight="bold"
-          className={`shrink-0 text-[var(--muted)] transition-transform ${
+          className={`shrink-0 text-[var(--muted)] transition-transform duration-150 ease-[var(--ease-out)] ${
             open ? "rotate-180" : ""
           }`}
         />
@@ -199,7 +214,36 @@ export function ShelfSwitcher({
         </button>
       )}
 
-      {open &&
+      {isCompactDrawer ? (
+        <FilterDrawer
+          open={open}
+          onOpenChange={onOpenChange}
+          title="SHELF FILTERS"
+          ariaLabel="Switch shelf collection, genre, or status"
+          popupTestId="shelf-switcher-popover"
+          totalBooksCount={totalBooksCount}
+          matchingCount={matchingCount}
+          collections={collections}
+          collectionCounts={collectionCounts}
+          genreCounts={genreCounts}
+          activeScope={activeScope}
+          onSelectScope={onSelectScope}
+          onCreateCollection={onCreateCollection}
+          activeTab={activeTab}
+          tabCounts={tabCounts}
+          onSelectTab={onSelectTab}
+          hasActiveFilters={
+            activeScope.kind !== "all" ||
+            (activeTab !== undefined && activeTab !== "all")
+          }
+          onResetAll={() => {
+            onSelectScope({ kind: "all" });
+            onSelectTab?.("all");
+          }}
+          closeOnSelectScope
+        />
+      ) : (
+        open &&
         typeof document !== "undefined" &&
         createPortal(
           <div
@@ -212,7 +256,7 @@ export function ShelfSwitcher({
               top: `${popoverBounds.top}px`,
               maxHeight: `${popoverBounds.maxHeight}px`
             }}
-            className="fixed left-1/2 z-[60] w-[min(calc(100vw-24px),340px)] -translate-x-1/2 overflow-y-auto rounded-2xl border border-[var(--rule)] bg-[var(--sheet)] p-3 shadow-[var(--shadow-card)]"
+            className="motion-popover fixed left-1/2 z-[60] w-[min(calc(100vw-24px),340px)] -translate-x-1/2 overflow-y-auto rounded-2xl border border-[var(--rule)] bg-[var(--sheet)] p-3 shadow-[var(--shadow-card)]"
           >
           <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-2.5">
             <span className="lbl text-[10.5px] text-[var(--muted)]">
@@ -437,7 +481,7 @@ export function ShelfSwitcher({
           )}
         </div>,
         document.body
-      )}
+      ))}
     </div>
   );
 }

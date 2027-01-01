@@ -13,11 +13,14 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "catalog:harvest": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/register-alias.mjs scripts/harvest-catalog.ts",
     "deploy:vps": "powershell -ExecutionPolicy Bypass -File scripts/deploy-vps.ps1"
   },
   "dependencies": {
+    "@base-ui/react": "^1.9.0",
     "@phosphor-icons/react": "^2.1.7",
     "@supabase/supabase-js": "^2.49.4",
+    "cheerio": "^1.2.0",
     "epubjs": "^0.3.93",
     "jszip": "^3.10.1",
     "next": "^16.4.6",
@@ -28,6 +31,7 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "socks-proxy-agent": "^10.1.0",
+    "yaml": "^2.9.1",
     "zod": "^3.24.4"
   },
   "devDependencies": {

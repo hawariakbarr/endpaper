@@ -1099,7 +1099,7 @@ export function BookDetailSheet({
       role="dialog"
       aria-modal="true"
       aria-label={book.title}
-      className="fixed inset-0 z-[70] flex h-[100dvh] flex-col overflow-hidden bg-[var(--sheet)]"
+      className="motion-sheet fixed inset-0 z-[70] flex h-[100dvh] flex-col overflow-hidden bg-[var(--sheet)]"
     >
       {/* Warm Tactile Stationery Sheet Top Bar */}
       {!hideSheetHeader && (
@@ -2258,8 +2258,12 @@ export function BookDetailSheet({
                 {editingDetails && editDraft ? (
                   editDraft.coverUrl.trim() && (
                     <img
+                      key={editDraft.coverUrl.trim()}
                       src={editDraft.coverUrl.trim()}
                       alt={`Cover preview of ${editDraft.title || book.title}`}
+                      onError={(e) => {
+                        e.currentTarget.style.display = "none";
+                      }}
                       className="absolute inset-0 z-30 h-full w-full object-cover"
                     />
                   )

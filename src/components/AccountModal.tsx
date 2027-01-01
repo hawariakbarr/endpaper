@@ -254,7 +254,7 @@ export function AccountModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--ink)]/35 p-4 backdrop-blur-xs"
+      className="motion-backdrop fixed inset-0 z-50 flex items-center justify-center bg-[var(--ink)]/35 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="account-modal-title"
@@ -262,7 +262,7 @@ export function AccountModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="stationery-card max-h-[90dvh] w-full max-w-md overflow-y-auto p-5 sm:p-6">
+      <div className="stationery-card motion-modal max-h-[90dvh] w-full max-w-md overflow-y-auto p-5 sm:p-6">
         <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-3">
           <div className="flex items-center gap-2.5">
             <UserCircle size={22} className="text-[var(--cobalt)]" />
@@ -327,6 +327,8 @@ export function AccountModal({
               <input
                 id="account-username"
                 type="text"
+                autoCapitalize="none"
+                autoCorrect="off"
                 maxLength={32}
                 value={usernameInput}
                 onChange={(e) => setUsernameInput(e.target.value)}
@@ -336,7 +338,12 @@ export function AccountModal({
             </div>
             <div>
               <span className="lbl block text-[var(--muted)]">Email (read-only)</span>
-              <p className="mt-1 truncate text-xs text-[var(--muted)]">{user.email}</p>
+              <p
+                title={user.email}
+                className="mt-1 truncate text-xs text-[var(--muted)]"
+              >
+                {user.email}
+              </p>
             </div>
             {profileError && (
               <p role="alert" className="text-xs text-[var(--danger)]">
@@ -378,19 +385,28 @@ export function AccountModal({
             <dl className="space-y-3 text-sm">
               <div className="flex items-baseline justify-between gap-4 border-b border-[var(--hairline)] pb-2.5">
                 <dt className="lbl shrink-0 text-[var(--muted)]">Display Name</dt>
-                <dd className="min-w-0 truncate text-right font-medium text-[var(--ink)]">
+                <dd
+                  title={user.displayName || user.username || "Reader"}
+                  className="min-w-0 truncate text-right font-medium text-[var(--ink)]"
+                >
                   {user.displayName || user.username || "Reader"}
                 </dd>
               </div>
               <div className="flex items-baseline justify-between gap-4 border-b border-[var(--hairline)] pb-2.5">
                 <dt className="lbl shrink-0 text-[var(--muted)]">Username</dt>
-                <dd className="mono min-w-0 truncate text-right text-xs text-[var(--ink)]">
+                <dd
+                  title={user.username ? `@${user.username}` : "Not set"}
+                  className="mono min-w-0 truncate text-right text-xs text-[var(--ink)]"
+                >
                   {user.username ? `@${user.username}` : "Not set"}
                 </dd>
               </div>
               <div className="flex items-baseline justify-between gap-4 border-b border-[var(--hairline)] pb-2.5">
                 <dt className="lbl shrink-0 text-[var(--muted)]">Email</dt>
-                <dd className="min-w-0 truncate text-right text-xs text-[var(--ink)]">
+                <dd
+                  title={user.email}
+                  className="min-w-0 truncate text-right text-xs text-[var(--ink)]"
+                >
                   {user.email}
                 </dd>
               </div>
@@ -537,7 +553,7 @@ export function AccountModal({
         >
           <div className="flex items-center justify-between gap-2">
             <h3 className="lbl text-[var(--cobalt)]">Active Sessions</h3>
-            <span className="text-[11px] text-[var(--muted)]">
+            <span className="mono text-[11px] text-[var(--muted)]">
               {loadingSessions
                 ? "Loading..."
                 : `${sessions.length} ${sessions.length === 1 ? "device" : "devices"}`}
@@ -550,52 +566,64 @@ export function AccountModal({
             </p>
           )}
 
-          {!loadingSessions && sessions.length > 0 && (
-            <ul className="max-h-40 space-y-1.5 overflow-y-auto pr-0.5">
-              {sessions.map((s) => (
-                <li
-                  key={s.id}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-[var(--hairline)] bg-[var(--paper)] px-2.5 py-2"
-                >
-                  <div className="flex min-w-0 items-start gap-2">
-                    <Desktop
-                      size={15}
-                      className="mt-0.5 shrink-0 text-[var(--muted)]"
-                    />
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="truncate text-xs font-medium text-[var(--ink)]">
-                          {s.deviceLabel}
-                        </span>
-                        {s.isCurrent && (
-                          <span className="lbl rounded-full bg-[var(--cobalt)]/10 px-1.5 py-0.5 text-[9px] text-[var(--cobalt)]">
-                            This device
+          <div className="min-h-[58px]">
+            {loadingSessions && sessions.length === 0 ? (
+              <div
+                aria-hidden="true"
+                className="flex h-[58px] items-center justify-between gap-2 rounded-lg border border-[var(--hairline)] bg-[var(--paper)] px-2.5 py-2"
+              >
+                <div className="space-y-1.5">
+                  <div className="h-3 w-32 rounded bg-[var(--surface)]" />
+                  <div className="h-2.5 w-44 rounded bg-[var(--surface)]" />
+                </div>
+              </div>
+            ) : sessions.length > 0 ? (
+              <ul className="max-h-40 space-y-1.5 overflow-y-auto pr-0.5">
+                {sessions.map((s) => (
+                  <li
+                    key={s.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[var(--hairline)] bg-[var(--paper)] px-2.5 py-2"
+                  >
+                    <div className="flex min-w-0 items-start gap-2">
+                      <Desktop
+                        size={15}
+                        className="mt-0.5 shrink-0 text-[var(--muted)]"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-xs font-medium text-[var(--ink)]">
+                            {s.deviceLabel}
                           </span>
-                        )}
+                          {s.isCurrent && (
+                            <span className="lbl rounded-full bg-[var(--cobalt)]/10 px-1.5 py-0.5 text-[9px] text-[var(--cobalt)]">
+                              This device
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-[var(--muted)]">
+                          Active {formatRelativeTime(s.lastSeenAt)} ·{" "}
+                          {s.rememberMe ? "30d sliding" : "24h"} · exp{" "}
+                          {formatShortDate(s.expiresAt)}
+                        </p>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-[var(--muted)]">
-                        Active {formatRelativeTime(s.lastSeenAt)} ·{" "}
-                        {s.rememberMe ? "30d sliding" : "24h"} · exp{" "}
-                        {formatShortDate(s.expiresAt)}
-                      </p>
                     </div>
-                  </div>
-                  {!s.isCurrent && (
-                    <button
-                      type="button"
-                      disabled={revokingSessionId === s.id}
-                      onClick={() => void handleRevokeSession(s.id)}
-                      aria-label={`Revoke session ${s.deviceLabel}`}
-                      className="lbl box-btn h-7 shrink-0 px-2 text-[10px] text-[var(--danger)]"
-                    >
-                      <Trash size={12} />
-                      {revokingSessionId === s.id ? "..." : "Revoke"}
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
+                    {!s.isCurrent && (
+                      <button
+                        type="button"
+                        disabled={revokingSessionId === s.id}
+                        onClick={() => void handleRevokeSession(s.id)}
+                        aria-label={`Revoke session ${s.deviceLabel}`}
+                        className="lbl box-btn h-7 min-w-[74px] shrink-0 px-2 text-[10px] text-[var(--danger)]"
+                      >
+                        <Trash size={12} />
+                        {revokingSessionId === s.id ? "..." : "Revoke"}
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
         </div>
 
         <div className="mt-5 flex flex-col gap-2.5 border-t border-[var(--hairline)] pt-4">

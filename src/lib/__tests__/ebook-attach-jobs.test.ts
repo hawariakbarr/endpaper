@@ -396,12 +396,12 @@ describe("Async Ebook Attach Jobs Seam", () => {
       }
     });
 
-    // 1. Legacy unapproved remoteUrl still rejected with 403
+    // 1. Blocked internal/insecure remoteUrl rejected with 403
     const legacyReq = new Request("http://localhost:3000/api/books/book-route-1/ebook", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        remoteUrl: "https://welib.gl/download/file.epub",
+        remoteUrl: "https://127.0.0.1/internal-secret.epub",
         format: "epub"
       })
     });
@@ -641,7 +641,7 @@ describe("Async Ebook Attach Jobs Seam", () => {
     expect("language" in patchArg).toBe(false);
   });
 
-  describe("Unified byte-progress & ADR-0002 async remote_url route integration", () => {
+  describe("Unified byte-progress & SSRF-guarded async remote_url route integration", () => {
     const originalEnv = { ...process.env };
     const originalFetch = globalThis.fetch;
     let tempDir = "";
@@ -821,7 +821,7 @@ describe("Async Ebook Attach Jobs Seam", () => {
       expect(doneOpds.book?.ebookSourceLabel).toBe("Personal OPDS");
     });
 
-    it("enforces ADR-0002 guards on remoteUrl (blocked hosts, mismatched OPDS origin, oversized payload, invalid magic bytes)", async () => {
+    it("enforces SSRF and format guards on remoteUrl (blocked hosts, mismatched OPDS origin, oversized payload, invalid magic bytes)", async () => {
       vi.mocked(requireSessionUser).mockResolvedValue({
         user: {
           id: "user-owner-mila",
@@ -878,11 +878,11 @@ describe("Async Ebook Attach Jobs Seam", () => {
       );
       expect(wrongOpdsRes.status).toBe(403);
 
-      // Approved URL redirecting to unapproved host -> 202 -> job fails with 403
+      // Public URL redirecting to private loopback host -> 202 -> job fails with 403
       globalThis.fetch = vi.fn(async () => {
         return new Response(null, {
           status: 302,
-          headers: { location: "https://evil.example/payload.epub" }
+          headers: { location: "http://127.0.0.1:8080/internal-payload.epub" }
         });
       }) as typeof fetch;
       const redirectPost = await ebookRoutePOST(

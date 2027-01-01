@@ -12,11 +12,26 @@ import { searchWelib } from "@/lib/ebook-sources/welib";
 import { searchLibgen } from "@/lib/ebook-sources/libgen";
 import {
   searchInternetArchive,
+  searchMitOcw,
   searchOpenStax,
   searchOpenTextbookLibrary,
   searchWikisource
 } from "@/lib/ebook-sources/open-catalogs";
+import { searchCatalogIndex } from "@/lib/catalog-index";
 import { languageLabelSuffix, normalizeToIsoLanguage } from "@/lib/language";
+import { createBudgetSignal } from "@/lib/search/federation";
+import {
+  attachEbookMatchesToCandidates,
+  promoteUnmatchedEbookMatches,
+  type SourceMetaEntry
+} from "@/lib/search/ranking";
+import { normalizeAuthorName } from "@/lib/search/text";
+import {
+  getSourceRecord,
+  isRegistrySourceEnabled
+} from "@/lib/source-registry";
+
+export { attachEbookMatchesToCandidates };
 
 interface GutendexBook {
   id: number;
@@ -24,14 +39,6 @@ interface GutendexBook {
   authors?: Array<{ name?: string }>;
   languages?: string[];
   formats?: Record<string, string>;
-}
-
-function normalizeMatchKey(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 function decodeXmlEntities(raw: string): string {
@@ -66,7 +73,10 @@ function resolveHref(href: string, baseUrl: string): string | null {
   }
 }
 
-function detectFormatFromMimeOrHref(mime: string, href: string): EbookFormat | null {
+function detectFormatFromMimeOrHref(
+  mime: string,
+  href: string
+): EbookFormat | null {
   const m = mime.toLowerCase();
   const h = href.toLowerCase();
   if (m.includes("epub") || h.endsWith(".epub") || h.includes(".epub?")) {
@@ -146,7 +156,8 @@ export function parseOpdsFeed(
       : undefined;
 
     const authors: string[] = [];
-    const authorRegex = /<author[^>]*>[\s\S]*?<name[^>]*>([\s\S]*?)<\/name>[\s\S]*?<\/author>/gi;
+    const authorRegex =
+      /<author[^>]*>[\s\S]*?<name[^>]*>([\s\S]*?)<\/name>[\s\S]*?<\/author>/gi;
     let aMatch: RegExpExecArray | null;
     while ((aMatch = authorRegex.exec(block)) !== null) {
       const name = decodeXmlEntities(aMatch[1].trim());
@@ -186,7 +197,12 @@ export function parseOpdsFeed(
       const typeAttr = attrs.match(/\btype=["']([^"']+)["']/i)?.[1] || "";
       const relAttr = attrs.match(/\brel=["']([^"']+)["']/i)?.[1] || "";
       if (!hrefAttr) continue;
-      if (relAttr && !relAttr.includes("acquisition") && !typeAttr.includes("epub") && !typeAttr.includes("pdf")) {
+      if (
+        relAttr &&
+        !relAttr.includes("acquisition") &&
+        !typeAttr.includes("epub") &&
+        !typeAttr.includes("pdf")
+      ) {
         continue;
       }
       const format = detectFormatFromMimeOrHref(typeAttr, hrefAttr);
@@ -251,27 +267,38 @@ export function parseGutendexPayload(data: {
   return matches;
 }
 
+/**
+ * Searches Gutendex within one shared deadline (at most 1 retry on fast transient errors;
+ * never launches a retry once the shared budget or parent AbortSignal expires).
+ */
 export async function searchGutendex(
   query: string,
-  timeoutMs = 2400
+  timeoutMs = 2400,
+  parentSignal?: AbortSignal
 ): Promise<EbookMatch[]> {
-  if (!query.trim()) return [];
+  if (!query.trim() || parentSignal?.aborted) return [];
   const url = `https://gutendex.com/books/?search=${encodeURIComponent(query.trim())}`;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const res = await fetch(url, { signal: controller.signal });
-      if (!res.ok) continue;
-      const data = (await res.json()) as { results?: GutendexBook[] };
-      return parseGutendexPayload(data).slice(0, 6);
-    } catch {
-      continue;
-    } finally {
-      clearTimeout(timer);
+  const budget = createBudgetSignal(timeoutMs, parentSignal);
+
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (budget.signal.aborted || budget.remainingMs() < 20) {
+        return [];
+      }
+      try {
+        const res = await fetch(url, { signal: budget.signal });
+        if (!res.ok) continue;
+        const data = (await res.json()) as { results?: GutendexBook[] };
+        return parseGutendexPayload(data).slice(0, 6);
+      } catch {
+        if (budget.signal.aborted) return [];
+        continue;
+      }
     }
+    return [];
+  } finally {
+    budget.cleanup();
   }
-  return [];
 }
 
 /**
@@ -360,18 +387,18 @@ export function parseStandardEbooksCatalogHtml(html: string): EbookMatch[] {
 
 export async function searchStandardEbooks(
   query: string,
-  timeoutMs = 2400
+  timeoutMs = 2400,
+  parentSignal?: AbortSignal
 ): Promise<EbookMatch[]> {
-  if (!query.trim()) return [];
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  if (!query.trim() || parentSignal?.aborted) return [];
+  const budget = createBudgetSignal(timeoutMs, parentSignal);
   try {
     const encoded = encodeURIComponent(query.trim());
     const creds = (process.env.SE_OPDS_CREDENTIALS || "").trim();
     if (creds) {
       const opdsUrl = `https://standardebooks.org/feeds/opds/all?query=${encoded}`;
       const opdsRes = await fetch(opdsUrl, {
-        signal: controller.signal,
+        signal: budget.signal,
         headers: {
           Accept: "application/atom+xml, application/opds+json, text/xml",
           Authorization: `Basic ${Buffer.from(creds).toString("base64")}`
@@ -390,7 +417,7 @@ export async function searchStandardEbooks(
 
     const catalogUrl = `https://standardebooks.org/ebooks?query=${encoded}`;
     const htmlRes = await fetch(catalogUrl, {
-      signal: controller.signal,
+      signal: budget.signal,
       headers: { Accept: "text/html,application/xhtml+xml" }
     });
     if (!htmlRes.ok) return [];
@@ -399,16 +426,17 @@ export async function searchStandardEbooks(
   } catch {
     return [];
   } finally {
-    clearTimeout(timer);
+    budget.cleanup();
   }
 }
 
 export async function searchPersonalOpds(
   opdsUrl: string,
   query: string,
-  timeoutMs = 2600
+  timeoutMs = 2600,
+  parentSignal?: AbortSignal
 ): Promise<EbookMatch[]> {
-  if (!opdsUrl.trim() || !query.trim()) return [];
+  if (!opdsUrl.trim() || !query.trim() || parentSignal?.aborted) return [];
   let targetUrl: string;
   try {
     const parsed = new URL(opdsUrl.trim());
@@ -431,6 +459,7 @@ export async function searchPersonalOpds(
       configuredOpdsUrl: opdsUrl.trim(),
       maxBytes: 2 * 1024 * 1024,
       timeoutMs,
+      signal: parentSignal,
       headers: {
         Accept:
           "application/atom+xml, application/opds+json, application/xml, text/xml"
@@ -490,12 +519,15 @@ export async function browsePersonalOpds(
   const candidates = deriveOpdsBrowseUrls(opdsUrl);
   if (candidates.length === 0) return [];
 
+  const deadline = Date.now() + timeoutMs;
   for (const targetUrl of candidates) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 50) break;
     try {
       const buf = await fetchApprovedRemoteBuffer(targetUrl, {
         configuredOpdsUrl: opdsUrl.trim(),
         maxBytes: 2 * 1024 * 1024,
-        timeoutMs,
+        timeoutMs: remaining,
         headers: {
           Accept:
             "application/atom+xml, application/opds+json, application/xml, text/xml"
@@ -533,542 +565,240 @@ export function buildInternetArchiveMatch(
   };
 }
 
-const APPROVED_DOAB_DOWNLOAD_HOSTS = new Set([
-  "directory.doabooks.org",
-  "library.oapen.org"
-]);
-
-function isApprovedDoabDownloadUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    return (
-      parsed.protocol === "https:" &&
-      APPROVED_DOAB_DOWNLOAD_HOSTS.has(parsed.hostname.toLowerCase())
-    );
-  } catch {
-    return false;
+const FALLBACK_SOURCE_META: Record<EbookMatch["source"], SourceMetaEntry> = {
+  personal_opds: {
+    priority: 0,
+    synopsis: "Found directly on your configured Personal OPDS library server.",
+    confidenceNote: "Direct match from your Personal OPDS library"
+  },
+  standard_ebooks: {
+    priority: 10,
+    synopsis: "Curated public-domain edition from Standard Ebooks.",
+    confidenceNote: "Public-domain edition via Standard Ebooks"
+  },
+  gutendex: {
+    priority: 20,
+    synopsis: "Public-domain edition from Project Gutenberg.",
+    confidenceNote: "Public-domain edition via Project Gutenberg"
+  },
+  openstax: {
+    priority: 30,
+    synopsis: "Peer-reviewed open textbook from OpenStax.",
+    confidenceNote: "Open textbook via OpenStax"
+  },
+  mit_ocw: {
+    priority: 40,
+    synopsis: "Open course textbook from MIT OpenCourseWare.",
+    confidenceNote: "Open textbook via MIT OpenCourseWare"
+  },
+  open_textbook_library: {
+    priority: 50,
+    synopsis: "Faculty-reviewed open textbook from the Open Textbook Library.",
+    confidenceNote: "Open textbook via Open Textbook Library"
+  },
+  wikisource: {
+    priority: 60,
+    synopsis: "Public-domain edition exported from Wikisource.",
+    confidenceNote: "Public-domain edition via Wikisource"
+  },
+  internet_archive: {
+    priority: 70,
+    synopsis: "DRM-free open-access edition from the Internet Archive.",
+    confidenceNote: "DRM-free edition via Internet Archive"
+  },
+  bne_digital: {
+    priority: 71,
+    synopsis:
+      "Open-access Spanish public-domain edition from Biblioteca Nacional de España.",
+    confidenceNote: "Public-domain edition via BNE Digital"
+  },
+  gallica: {
+    priority: 72,
+    synopsis:
+      "Open-access French public-domain edition from Gallica (Bibliothèque nationale de France).",
+    confidenceNote: "Public-domain edition via Gallica (BnF)"
+  },
+  manybooks: {
+    priority: 73,
+    synopsis: "Free public-domain edition harvested from ManyBooks.",
+    confidenceNote: "Public-domain edition via ManyBooks"
+  },
+  feedbooks: {
+    priority: 74,
+    synopsis: "Public-domain EPUB edition from Feedbooks Public Domain.",
+    confidenceNote: "Public-domain edition via Feedbooks"
+  },
+  catalog_index: {
+    priority: 75,
+    synopsis: "Open-access edition from the local harvested catalog index.",
+    confidenceNote: "Open-access edition via local catalog index"
+  },
+  doab: {
+    priority: 80,
+    synopsis:
+      "Open-access edition from the Directory of Open Access Books (DOAB / OAPEN).",
+    confidenceNote: "Open-access edition via DOAB / OAPEN"
+  },
+  zlib: {
+    priority: 90,
+    synopsis: "Ebook edition from Z-Library.",
+    confidenceNote: "Catalog match via Z-Library"
+  },
+  welib: {
+    priority: 95,
+    synopsis: "Ebook edition from WeLib.",
+    confidenceNote: "Catalog match via WeLib"
+  },
+  libgen: {
+    priority: 100,
+    synopsis: "Ebook edition from Library Genesis.",
+    confidenceNote: "Catalog match via LibGen"
   }
-}
-
-function normalizeAuthorName(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return "";
-  if (trimmed.includes(",")) {
-    const [last, first] = trimmed.split(",").map((s) => s.trim());
-    return first && last ? `${first} ${last}` : trimmed;
-  }
-  return trimmed;
-}
-
-interface DoabItemShape {
-  handle?: string;
-  name?: string;
-  metadata?: Array<{ key?: string; value?: string }>;
-  bitstreams?: Array<{
-    name?: string;
-    mimeType?: string;
-    retrieveLink?: string;
-    url?: string;
-  }>;
-}
-
-/**
- * Pure parser for DOAB (Directory of Open Access Books) REST search payloads.
- * Strictly keeps only HTTPS EPUB/PDF downloads hosted on allowlisted DOAB/OAPEN domains.
- */
-export function parseDoabPayload(payload: unknown): EbookMatch[] {
-  const items: DoabItemShape[] = Array.isArray(payload)
-    ? (payload as DoabItemShape[])
-    : payload &&
-        typeof payload === "object" &&
-        Array.isArray((payload as { items?: unknown }).items)
-      ? ((payload as { items: DoabItemShape[] }).items)
-      : [];
-
-  const matches: EbookMatch[] = [];
-
-  for (const item of items) {
-    const meta = Array.isArray(item.metadata) ? item.metadata : [];
-    const getMetaValues = (...keys: string[]) =>
-      meta
-        .filter(
-          (m) =>
-            typeof m?.key === "string" &&
-            typeof m?.value === "string" &&
-            keys.includes(m.key.toLowerCase())
-        )
-        .map((m) => m.value!.trim())
-        .filter(Boolean);
-
-    const title =
-      getMetaValues("dc.title")[0] ||
-      (typeof item.name === "string" ? item.name.trim() : "");
-    if (!title) continue;
-
-    const rawAuthors = getMetaValues(
-      "dc.contributor.author",
-      "dc.contributor.editor"
-    );
-    const authors = rawAuthors
-      .map(normalizeAuthorName)
-      .filter(Boolean)
-      .slice(0, 3);
-
-    const yearRaw = getMetaValues("dc.date.issued", "dc.date")[0];
-    const language = normalizeToIsoLanguage(getMetaValues("dc.language")[0]);
-    const yearMatch = yearRaw?.match(/\b(1\d{3}|20\d{2})\b/);
-    const publishedYear = yearMatch ? Number(yearMatch[1]) : undefined;
-
-    const abstractRaw = getMetaValues("dc.description.abstract")[0];
-    const synopsis = abstractRaw
-      ? abstractRaw.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 500)
-      : undefined;
-
-    const isbnRaw = getMetaValues(
-      "oapen.identifier.isbn",
-      "dc.identifier.isbn",
-      "dc.identifier"
-    )
-      .map((v) => v.replace(/[^0-9Xx]/g, ""))
-      .find((d) => d.length === 13 || d.length === 10);
-
-    const categories = Array.from(
-      new Set(
-        getMetaValues(
-          "dc.subject.other",
-          "dc.subject",
-          "dc.subject.classification"
-        )
-      )
-    ).slice(0, 4);
-
-    // Collect allowlisted bitstreams first (prefer EPUB if available, otherwise PDF)
-    const candidateLinks: Array<{ format: EbookFormat; url: string }> = [];
-    for (const bs of Array.isArray(item.bitstreams) ? item.bitstreams : []) {
-      const rawHref = (bs.retrieveLink || bs.url || "").trim();
-      if (!rawHref) continue;
-      const resolved = resolveHref(rawHref, "https://directory.doabooks.org/");
-      if (!resolved || !isApprovedDoabDownloadUrl(resolved)) continue;
-      const format = detectFormatFromMimeOrHref(
-        bs.mimeType || "",
-        `${bs.name || ""} ${resolved}`
-      );
-      if (!format) continue;
-      candidateLinks.push({ format, url: resolved });
-    }
-
-    // Also inspect direct OAPEN/DOAB bitstream URLs present in metadata fields
-    if (candidateLinks.length === 0) {
-      for (const m of meta) {
-        if (typeof m?.value !== "string") continue;
-        const val = m.value.trim();
-        if (!/^https?:\/\//i.test(val)) continue;
-        if (!isApprovedDoabDownloadUrl(val)) continue;
-        const format = detectFormatFromMimeOrHref("", val);
-        if (!format) continue;
-        candidateLinks.push({ format, url: val });
-      }
-    }
-
-    if (candidateLinks.length === 0) continue;
-
-    candidateLinks.sort((a, b) =>
-      a.format === b.format ? 0 : a.format === "epub" ? -1 : 1
-    );
-    const chosen = candidateLinks[0];
-    matches.push({
-      format: chosen.format,
-      source: "doab",
-      label: `Open ${chosen.format.toUpperCase()} · DOAB / OAPEN${languageLabelSuffix(language)}`,
-      downloadUrl: chosen.url,
-      title,
-      authors: authors.length ? authors : ["Unknown Author"],
-      ...(synopsis ? { synopsis } : {}),
-      ...(publishedYear ? { publishedYear } : {}),
-      ...(language ? { language } : {}),
-      ...(isbnRaw ? { isbn: isbnRaw } : {}),
-      ...(categories.length > 0 ? { categories } : {})
-    });
-  }
-
-  return matches;
-}
-
-export async function searchDoab(
-  _query: string,
-  _timeoutMs = 2500
-): Promise<EbookMatch[]> {
-  // Short-circuited (2026-11-29): DOAB /rest/* endpoints return HTTP 403 ("address not allowed")
-  // and OAPEN /bitstream/* downloads are gated behind an Anubis anti-bot PoW challenge (403),
-  // making server-side ebook attach impossible without shipping broken chips.
-  return [];
-}
-
-const LEGAL_SOURCE_PRIORITY: Record<EbookMatch["source"], number> = {
-  personal_opds: 0,
-  standard_ebooks: 1,
-  doab: 2,
-  gutendex: 3,
-  openstax: 4,
-  open_textbook_library: 5,
-  wikisource: 6,
-  internet_archive: 7,
-  zlib: 8,
-  welib: 9,
-  libgen: 10
 };
 
-function defaultSynopsisForLegalSource(source: EbookMatch["source"]): string {
-  switch (source) {
-    case "personal_opds":
-      return "Found directly on your configured Personal OPDS library server.";
-    case "doab":
-      return "Open-access edition from the Directory of Open Access Books (DOAB / OAPEN).";
-    case "standard_ebooks":
-      return "Curated public-domain edition from Standard Ebooks.";
-    case "gutendex":
-      return "Public-domain edition from Project Gutenberg.";
-    case "internet_archive":
-      return "DRM-free open-access edition from the Internet Archive.";
-    case "wikisource":
-      return "Public-domain edition exported from Wikisource.";
-    case "openstax":
-      return "Peer-reviewed open textbook from OpenStax.";
-    case "open_textbook_library":
-      return "Faculty-reviewed open textbook from the Open Textbook Library.";
-    case "zlib":
-      return "Ebook edition from Z-Library.";
-    case "welib":
-      return "Ebook edition from WeLib.";
-    case "libgen":
-      return "Ebook edition from Library Genesis.";
-    default:
-      return "Open-access edition ready for Endpaper's built-in reader.";
-  }
-}
-
-function confidenceNoteForLegalSource(source: EbookMatch["source"]): string {
-  switch (source) {
-    case "personal_opds":
-      return "Direct match from your Personal OPDS library";
-    case "doab":
-      return "Open-access edition via DOAB / OAPEN";
-    case "standard_ebooks":
-      return "Public-domain edition via Standard Ebooks";
-    case "gutendex":
-      return "Public-domain edition via Project Gutenberg";
-    case "internet_archive":
-      return "DRM-free edition via Internet Archive";
-    case "wikisource":
-      return "Public-domain edition via Wikisource";
-    case "openstax":
-      return "Open textbook via OpenStax";
-    case "open_textbook_library":
-      return "Open textbook via Open Textbook Library";
-    case "zlib":
-      return "Catalog match via Z-Library";
-    case "welib":
-      return "Catalog match via WeLib";
-    case "libgen":
-      return "Catalog match via LibGen";
-    default:
-      return "Open-access catalog match";
-  }
-}
-
 /**
- * Promotes unmatched Personal OPDS (first priority) and approved open-access catalog
- * matches into standalone selectable BookSearchCandidate cards so books absent from
- * Google Books / Open Library still appear in Add Book search.
+ * Single source of truth for source priority and metadata: reads config/sources.yaml
+ * first and falls back to static defaults only for non-YAML built-ins (personal_opds, catalog_index).
  */
+export function resolveSourceMeta(match: EbookMatch): SourceMetaEntry {
+  const fallback = FALLBACK_SOURCE_META[match.source];
+  const registryId = match.registrySourceId ?? match.source;
+  try {
+    const record = getSourceRecord(registryId);
+    if (record) {
+      return {
+        priority: record.priority,
+        synopsis: record.synopsis ?? fallback.synopsis,
+        confidenceNote: record.confidence_note ?? fallback.confidenceNote
+      };
+    }
+  } catch {
+    // Fall back to static metadata if registry cannot be read
+  }
+  return fallback;
+}
+
 export function promoteUnmatchedLegalMatches(
   candidates: BookSearchCandidate[],
   discovered: EbookMatch[],
-  maxTotal = 12
+  maxTotal = 12,
+  rawQuery = ""
 ): BookSearchCandidate[] {
-  if (discovered.length === 0) return candidates.slice(0, maxTotal);
-
-  const attachedUrls = new Set<string>();
-  const existingKeys = new Set<string>();
-  for (const c of candidates) {
-    existingKeys.add(
-      `${normalizeMatchKey(c.title)}::${normalizeMatchKey(c.authors[0] || "")}`
-    );
-    for (const m of c.ebookMatches || []) {
-      attachedUrls.add(m.downloadUrl);
-    }
-  }
-
-  const ordered = [...discovered].sort(
-    (a, b) =>
-      (LEGAL_SOURCE_PRIORITY[a.source] ?? 9) -
-      (LEGAL_SOURCE_PRIORITY[b.source] ?? 9)
+  return promoteUnmatchedEbookMatches(
+    candidates,
+    discovered,
+    resolveSourceMeta,
+    maxTotal,
+    rawQuery
   );
-
-  const grouped = new Map<string, BookSearchCandidate>();
-  let idx = 0;
-
-  for (const match of ordered) {
-    if (attachedUrls.has(match.downloadUrl)) continue;
-    const title = match.title?.trim();
-    if (!title) continue;
-    const authors =
-      match.authors && match.authors.length > 0
-        ? match.authors
-        : ["Unknown Author"];
-    const key = `${normalizeMatchKey(title)}::${normalizeMatchKey(authors[0] || "")}`;
-    if (existingKeys.has(key)) continue;
-
-    const existingGroup = grouped.get(key);
-    if (existingGroup) {
-      const existingMatches = existingGroup.ebookMatches || [];
-      if (!existingMatches.some((m) => m.downloadUrl === match.downloadUrl)) {
-        existingGroup.ebookMatches = [...existingMatches, match].slice(0, 3);
-      }
-      continue;
-    }
-
-    const candidateSource: BookSearchCandidate["source"] = match.source;
-
-    grouped.set(key, {
-      id: `legal-${match.source}-${idx++}`,
-      title,
-      authors,
-      synopsis: match.synopsis || defaultSynopsisForLegalSource(match.source),
-      publishedYear: match.publishedYear,
-      isbn: match.isbn,
-      categories: match.categories || [],
-      coverUrl:
-        match.coverUrl ||
-        (match.isbn
-          ? `https://covers.openlibrary.org/b/isbn/${match.isbn}-L.jpg`
-          : undefined),
-      source: candidateSource,
-      confidenceNote: confidenceNoteForLegalSource(match.source),
-      ebookMatches: [match]
-    });
-  }
-
-  const standaloneAll = Array.from(grouped.values());
-  const personalStandalone = standaloneAll.filter(
-    (c) => c.source === "personal_opds"
-  );
-  const publicStandalone = standaloneAll.filter(
-    (c) => c.source !== "personal_opds"
-  );
-
-  // Reserve space for standalone legal hits (Personal OPDS first, plus up to 3 public open-access hits)
-  // so 10 unattached Google/OpenLibrary hits never starve DOAB / Standard Ebooks / Personal OPDS results.
-  const reservedPublic = Math.min(publicStandalone.length, 3);
-  const reservedPersonal = Math.min(personalStandalone.length, 4);
-  const catalogBudget = Math.max(
-    4,
-    maxTotal - reservedPersonal - reservedPublic
-  );
-  const trimmedCatalog = candidates.slice(0, catalogBudget);
-
-  return [
-    ...personalStandalone.slice(0, reservedPersonal),
-    ...trimmedCatalog,
-    ...publicStandalone
-  ].slice(0, maxTotal);
 }
 
-const ANTHOLOGY_TITLE_PATTERNS: RegExp[] = [
-  /\bcomplete\s+(?:collection|series|trilogy|saga|set|works|novels|books)\b/i,
-  /\b(?:box(?:ed)?\s*set|omnibus|anthology|compendium|bundle)\b/i,
-  /\ball\s+\d+\s+books?\b/i,
-  /\b\d+\s*[-\s]?\s*book\s+(?:set|collection|bundle|series|box)\b/i,
-  /\b(?:books?|vols?\.?|volumes?)\s*\d+\s*(?:-|–|—|to|&|\+)\s*\d+\b/i,
-  /\(\s*1\s*(?:-|–|—|to)\s*(?:[2-9]|1\d|20)\s*\)/i
-];
-
-function isAnthologyOrCollectionTitle(rawTitle: string): boolean {
-  return ANTHOLOGY_TITLE_PATTERNS.some((re) => re.test(rawTitle));
+function safeSearchCatalogIndex(query: string, limit = 8): EbookMatch[] {
+  try {
+    return searchCatalogIndex(query, limit);
+  } catch {
+    return [];
+  }
 }
 
-function extractBaseTitle(rawTitle: string): string {
-  const withoutParens = rawTitle
-    .replace(/\([^)]*\)/g, " ")
-    .replace(/\[[^\]]*\]/g, " ");
-  const beforeSubtitle = withoutParens.split(/\s*(?::|—|–|\s-\s)\s*/)[0] || withoutParens;
-  return normalizeMatchKey(beforeSubtitle);
-}
-
-function scoreTitleMatch(
-  rawCandidateTitle: string,
-  rawMatchTitle: string
-): number {
-  const cTitle = normalizeMatchKey(rawCandidateTitle);
-  const mTitle = normalizeMatchKey(rawMatchTitle);
-  if (!cTitle || !mTitle) return 0;
-
-  if (
-    isAnthologyOrCollectionTitle(rawCandidateTitle) !==
-    isAnthologyOrCollectionTitle(rawMatchTitle)
-  ) {
-    return 0;
+function safeIsRegistryEnabled(sourceId: string): boolean {
+  try {
+    return isRegistrySourceEnabled(sourceId);
+  } catch {
+    return true;
   }
-
-  if (mTitle === cTitle) return 100;
-
-  const cBase = extractBaseTitle(rawCandidateTitle);
-  const mBase = extractBaseTitle(rawMatchTitle);
-  if (cBase.length >= 3 && mBase === cBase) return 90;
-
-  const cTokens = cTitle.split(" ");
-  const mTokens = mTitle.split(" ");
-  const cBaseTokens = cBase ? cBase.split(" ") : [];
-  const mBaseTokens = mBase ? mBase.split(" ") : [];
-
-  if (
-    cBase.length >= 5 &&
-    mTitle.startsWith(`${cBase} `) &&
-    mTokens.length - cBaseTokens.length <= 4
-  ) {
-    return 75;
-  }
-
-  if (
-    mBase.length >= 5 &&
-    cTitle.startsWith(`${mBase} `) &&
-    mBaseTokens.length / cTokens.length >= 0.75
-  ) {
-    return 70;
-  }
-
-  return 0;
 }
 
 /**
- * Matches discovered legal open-access / Personal OPDS ebook links onto
- * search candidates by normalized title (and author overlap when available).
+ * Discovers downloadable ebooks across Personal OPDS, open-access catalogs,
+ * local SQLite FTS5 catalog_index, and registry-gated shadow connectors
+ * under one shared AbortSignal budget (zero leaked retries after return).
  */
-export function attachEbookMatchesToCandidates(
-  candidates: BookSearchCandidate[],
-  discovered: EbookMatch[]
-): BookSearchCandidate[] {
-  if (discovered.length === 0) return candidates;
-
-  return candidates.map((candidate) => {
-    const cAuthor = normalizeMatchKey(candidate.authors[0] || "");
-    const existing = candidate.ebookMatches ? [...candidate.ebookMatches] : [];
-    const seenUrls = new Set(existing.map((m) => m.downloadUrl));
-    const scoredNew: Array<{ match: EbookMatch; score: number; order: number }> = [];
-
-    for (let i = 0; i < discovered.length; i++) {
-      const match = discovered[i];
-      if (seenUrls.has(match.downloadUrl)) continue;
-      if (!match.title) continue;
-
-      const score = scoreTitleMatch(candidate.title, match.title);
-      if (score === 0) continue;
-
-      const mAuthor = normalizeMatchKey(match.authors?.[0] || "");
-      const authorCompatible =
-        !cAuthor ||
-        cAuthor === "unknown author" ||
-        !mAuthor ||
-        mAuthor.includes(cAuthor.split(" ").pop() || "") ||
-        cAuthor.includes(mAuthor.split(" ").pop() || "");
-      if (!authorCompatible) continue;
-
-      scoredNew.push({ match, score, order: i });
-      seenUrls.add(match.downloadUrl);
-    }
-
-    scoredNew.sort((a, b) => b.score - a.score || a.order - b.order);
-    const combined = [...existing, ...scoredNew.map((entry) => entry.match)];
-
-    return combined.length > 0
-      ? { ...candidate, ebookMatches: combined.slice(0, 3) }
-      : candidate;
-  });
-}
-
-function withSourceDeadline<T>(
-  promise: Promise<T>,
-  ms: number,
-  fallback: T
-): Promise<T> {
-  return new Promise<T>((resolve) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        resolve(fallback);
-      }
-    }, ms);
-    promise
-      .then((val) => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolve(val);
-        }
-      })
-      .catch(() => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolve(fallback);
-        }
-      });
-  });
-}
-
 export async function discoverLegalEbooks(
   query: string,
   opdsUrl?: string,
-  deadlineMs = 4500
+  deadlineMs = 4500,
+  parentSignal?: AbortSignal
 ): Promise<EbookMatch[]> {
-  const cap = (ms: number) => Math.max(100, Math.min(ms, deadlineMs));
-  const [
-    gutendex,
-    standard,
-    doab,
-    internetArchive,
-    wikisource,
-    openStax,
-    openTextbooks,
-    personal,
-    zlib,
-    welib,
-    libgen
-  ] = await Promise.all([
-    withSourceDeadline(searchGutendex(query, cap(2400)), deadlineMs, []),
-    withSourceDeadline(searchStandardEbooks(query, cap(2400)), deadlineMs, []),
-    withSourceDeadline(searchDoab(query, cap(2500)), deadlineMs, []),
-    withSourceDeadline(searchInternetArchive(query, cap(2400)), deadlineMs, []),
-    withSourceDeadline(searchWikisource(query, cap(2400)), deadlineMs, []),
-    withSourceDeadline(searchOpenStax(query, cap(2400)), deadlineMs, []),
-    withSourceDeadline(
-      searchOpenTextbookLibrary(query, cap(2400)),
-      deadlineMs,
-      []
-    ),
-    opdsUrl
-      ? withSourceDeadline(searchPersonalOpds(opdsUrl, query, cap(2600)), deadlineMs, [])
-      : Promise.resolve([]),
-    withSourceDeadline(searchZlib(query, cap(2500)), deadlineMs, []),
-    withSourceDeadline(searchWelib(query, cap(2500)), deadlineMs, []),
-    withSourceDeadline(searchLibgen(query, cap(4000)), deadlineMs, [])
-  ]);
+  if (!query.trim() || parentSignal?.aborted) return [];
 
-  // Prioritize Personal OPDS first, then curated open-access catalogs
-  // (Standard Ebooks, DOAB/OAPEN, Gutenberg, OpenStax, Open Textbook Library,
-  // Wikisource, Internet Archive), then shadow catalogs
-  return [
-    ...personal,
-    ...standard,
-    ...doab,
-    ...gutendex,
-    ...openStax,
-    ...openTextbooks,
-    ...wikisource,
-    ...internetArchive,
-    ...zlib.slice(0, 10),
-    ...welib.slice(0, 10),
-    ...libgen.slice(0, 10)
-  ];
+  const budget = createBudgetSignal(deadlineMs, parentSignal);
+  const cap = (ms: number) => Math.max(100, Math.min(ms, deadlineMs));
+  const catalogIndexed = safeSearchCatalogIndex(query, 8);
+
+  const runAdapter = (fn: () => Promise<EbookMatch[]>): Promise<EbookMatch[]> =>
+    fn().catch(() => []);
+
+  try {
+    const [
+      gutendex,
+      standard,
+      internetArchive,
+      wikisource,
+      openStax,
+      mitOcw,
+      openTextbooks,
+      personal,
+      zlib,
+      welib,
+      libgen
+    ] = await Promise.all([
+      safeIsRegistryEnabled("gutendex")
+        ? runAdapter(() => searchGutendex(query, cap(2400), budget.signal))
+        : Promise.resolve([]),
+      safeIsRegistryEnabled("standard_ebooks")
+        ? runAdapter(() => searchStandardEbooks(query, cap(2400), budget.signal))
+        : Promise.resolve([]),
+      safeIsRegistryEnabled("internet_archive")
+        ? runAdapter(() =>
+            searchInternetArchive(query, cap(2400), budget.signal)
+          )
+        : Promise.resolve([]),
+      safeIsRegistryEnabled("wikisource")
+        ? runAdapter(() => searchWikisource(query, cap(2400), budget.signal))
+        : Promise.resolve([]),
+      safeIsRegistryEnabled("openstax")
+        ? runAdapter(() => searchOpenStax(query, cap(2400), budget.signal))
+        : Promise.resolve([]),
+      safeIsRegistryEnabled("mit_ocw")
+        ? runAdapter(() => searchMitOcw(query, cap(2400), budget.signal))
+        : Promise.resolve([]),
+      safeIsRegistryEnabled("open_textbook_library")
+        ? runAdapter(() =>
+            searchOpenTextbookLibrary(query, cap(2400), budget.signal)
+          )
+        : Promise.resolve([]),
+      opdsUrl
+        ? runAdapter(() =>
+            searchPersonalOpds(opdsUrl, query, cap(2600), budget.signal)
+          )
+        : Promise.resolve([]),
+      safeIsRegistryEnabled("zlib")
+        ? runAdapter(() => searchZlib(query, cap(2500), budget.signal))
+        : Promise.resolve([]),
+      safeIsRegistryEnabled("welib")
+        ? runAdapter(() => searchWelib(query, cap(2500), budget.signal))
+        : Promise.resolve([]),
+      safeIsRegistryEnabled("libgen")
+        ? runAdapter(() => searchLibgen(query, cap(4000), budget.signal))
+        : Promise.resolve([])
+    ]);
+
+    return [
+      ...personal,
+      ...standard,
+      ...gutendex,
+      ...openStax,
+      ...mitOcw,
+      ...openTextbooks,
+      ...wikisource,
+      ...internetArchive,
+      ...catalogIndexed,
+      ...zlib.slice(0, 10),
+      ...welib.slice(0, 10),
+      ...libgen.slice(0, 10)
+    ];
+  } finally {
+    budget.cleanup();
+  }
 }

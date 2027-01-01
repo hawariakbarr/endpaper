@@ -215,7 +215,7 @@ export function ReadingLogModal({
           ? `, ${data.restoredCollections} collection(s)`
           : "";
       setBackupNotice(
-        `Restored ${data.restoredBooks} book(s)${colMsg}, ${data.restoredPages} journal page(s), and ${data.restoredSessions} reading session(s). Existing items were kept untouched.`
+        `Restored ${data.restoredBooks} ${data.restoredBooks === 1 ? "book" : "books"}${colMsg}, ${data.restoredPages} journal ${data.restoredPages === 1 ? "page" : "pages"}, and ${data.restoredSessions} reading ${data.restoredSessions === 1 ? "session" : "sessions"}. Existing items were kept untouched.`
       );
     } catch (err) {
       setBackupNotice(
@@ -473,10 +473,10 @@ export function ReadingLogModal({
                 </form>
               </div>
 
-              <div className="mt-4 h-2 w-full bg-[var(--hairline)]">
+              <div className="mt-4 h-2 w-full overflow-hidden bg-[var(--hairline)]">
                 <div
-                  className="h-full bg-[var(--cobalt)] transition-all duration-300"
-                  style={{ width: `${pctGoal}%` }}
+                  className="h-full w-full origin-left bg-[var(--cobalt)] transition-transform duration-150 ease-[var(--ease-out)]"
+                  style={{ transform: `scaleX(${Math.max(0, Math.min(100, pctGoal)) / 100})` }}
                 />
               </div>
 

@@ -31,6 +31,7 @@ import {
   getTakenIdsForOtherUsers,
   openLibraryDb,
   readStoreFromSqlite,
+  readUserOpdsUrlFromSqlite,
   writeStoreToSqlite
 } from "@/lib/sqlite-store";
 import type {
@@ -575,6 +576,30 @@ async function ensureSupabaseSeeded(supabase: SupabaseClient): Promise<void> {
 // ============================================================================
 // Public Repository API
 // ============================================================================
+
+export async function getUserOpdsUrl(
+  userId?: string
+): Promise<string | undefined> {
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    const { data, error } = await supabase
+      .from("library_settings")
+      .select("opds_url")
+      .eq("id", "mila")
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    const raw =
+      data && typeof data.opds_url === "string" ? data.opds_url.trim() : "";
+    return raw || undefined;
+  }
+
+  const db = openLibraryDb();
+  try {
+    return readUserOpdsUrlFromSqlite(db, userId);
+  } finally {
+    db.close();
+  }
+}
 
 export async function getLibrarySnapshot(
   userId?: string

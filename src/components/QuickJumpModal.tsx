@@ -16,7 +16,7 @@ import type {
   JournalPage,
   ReaderAnnotation
 } from "@/types/library";
-import { getBookCollectionIds, normalizeBookGenre } from "@/lib/categorization";
+import { searchLocalLibrary } from "@/lib/search/local-search";
 
 interface QuickJumpModalProps {
   open: boolean;
@@ -31,15 +31,6 @@ interface QuickJumpModalProps {
     initialPageId?: string,
     initialView?: "notes" | "read"
   ) => void;
-}
-
-interface SearchHit {
-  key: string;
-  book: Book;
-  kind: "book" | "journal" | "pen_note" | "quote" | "highlight" | "note";
-  snippet: string;
-  pageId?: string;
-  initialView?: "notes" | "read";
 }
 
 export function QuickJumpModal({
@@ -71,138 +62,19 @@ export function QuickJumpModal({
     };
   }, [open]);
 
-  const bookMap = useMemo(
-    () => new Map(books.map((b) => [b.id, b])),
-    [books]
+  const { hits, totalMatches } = useMemo(
+    () =>
+      searchLocalLibrary(
+        query,
+        { books, collections, journalPages, readerAnnotations },
+        { limit: 12 }
+      ),
+    [books, collections, journalPages, readerAnnotations, query]
   );
-
-  const collectionNameMap = useMemo(
-    () => new Map(collections.map((c) => [c.id, c.name])),
-    [collections]
-  );
-
-  const hits = useMemo<SearchHit[]>(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) {
-      return books.slice(0, 8).map((book) => ({
-        key: `book-${book.id}`,
-        book,
-        kind: "book",
-        snippet: book.authors.join(", ")
-      }));
-    }
-
-    const results: SearchHit[] = [];
-
-    for (const book of books) {
-      const genre = normalizeBookGenre(book) || "";
-      const colNames = getBookCollectionIds(book)
-        .map((cid) => collectionNameMap.get(cid) || "")
-        .filter(Boolean);
-      if (
-        book.title.toLowerCase().includes(q) ||
-        book.authors.join(" ").toLowerCase().includes(q) ||
-        book.categories.join(" ").toLowerCase().includes(q) ||
-        genre.toLowerCase().includes(q) ||
-        colNames.join(" ").toLowerCase().includes(q)
-      ) {
-        const metaParts = [
-          book.authors.join(", "),
-          genre || book.status.replace(/_/g, " "),
-          ...colNames.slice(0, 2)
-        ].filter(Boolean);
-        results.push({
-          key: `book-${book.id}`,
-          book,
-          kind: "book",
-          snippet: metaParts.join(" · ")
-        });
-      }
-    }
-
-    for (const page of journalPages) {
-      const book = bookMap.get(page.bookId);
-      if (!book) continue;
-
-      if (
-        page.title.toLowerCase().includes(q) ||
-        page.bodyText.toLowerCase().includes(q)
-      ) {
-        results.push({
-          key: `page-${page.id}`,
-          book,
-          kind: "journal",
-          pageId: page.id,
-          snippet: page.bodyText.slice(0, 120) || page.title
-        });
-      }
-
-      for (const note of page.spatialNotes) {
-        if (note.text.toLowerCase().includes(q)) {
-          results.push({
-            key: `note-${note.id}`,
-            book,
-            kind: "pen_note",
-            pageId: page.id,
-            snippet: note.text
-          });
-        }
-      }
-
-      for (const quote of page.quotes) {
-        if (quote.text.toLowerCase().includes(q)) {
-          results.push({
-            key: `quote-${quote.id}`,
-            book,
-            kind: "quote",
-            pageId: page.id,
-            snippet: quote.text
-          });
-        }
-      }
-    }
-
-    for (const ann of readerAnnotations) {
-      const book = bookMap.get(ann.bookId);
-      if (!book) continue;
-
-      if (ann.text.toLowerCase().includes(q)) {
-        results.push({
-          key: `ann-${ann.id}`,
-          book,
-          kind: "highlight",
-          initialView: "notes",
-          snippet: ann.text
-        });
-      }
-
-      if (ann.notes && ann.notes.length > 0) {
-        for (const note of ann.notes) {
-          if (note.text.toLowerCase().includes(q)) {
-            results.push({
-              key: `ann-note-${note.id}`,
-              book,
-              kind: "note",
-              initialView: "notes",
-              snippet: note.text
-            });
-          }
-        }
-      } else if (ann.note && ann.note.toLowerCase().includes(q)) {
-        results.push({
-          key: `ann-note-${ann.id}`,
-          book,
-          kind: "note",
-          initialView: "notes",
-          snippet: ann.note
-        });
-      }
-    }
-
-    return results.slice(0, 12);
-  }, [books, journalPages, readerAnnotations, bookMap, collectionNameMap, query]);
 
   if (!open) return null;
+
+  const hasQuery = query.trim().length > 0;
 
   return (
     <div
@@ -222,7 +94,7 @@ export function QuickJumpModal({
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to a book, highlight, note, journal, or quote..."
+            placeholder="Jump to a book, author, ISBN, highlight, note, journal, or quote..."
             data-testid="quick-jump-input"
             className="h-9 min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] outline-none placeholder:text-[var(--muted)]"
           />
@@ -300,6 +172,15 @@ export function QuickJumpModal({
             ))
           )}
         </ul>
+
+        {hasQuery && totalMatches > hits.length && (
+          <div
+            data-testid="quick-jump-overflow"
+            className="border-t border-[var(--hairline)] bg-[var(--surface)] px-4 py-2 text-center text-[11px] text-[var(--muted)]"
+          >
+            Showing {hits.length} of {totalMatches} matches. Type more words to narrow results.
+          </div>
+        )}
       </div>
     </div>
   );

@@ -4,6 +4,7 @@ import {
   resetBookSearchCaches,
   searchBooksHybrid
 } from "@/lib/book-lookup";
+import { clearOpenCatalogCaches } from "@/lib/ebook-sources/open-catalogs";
 
 describe("searchBooksHybrid latency budget seam", () => {
   const originalEnv = { ...process.env };
@@ -17,6 +18,7 @@ describe("searchBooksHybrid latency budget seam", () => {
     delete process.env.WELIB_COOKIE;
     resetBookSearchCaches();
     resetAiFallbackCache();
+    clearOpenCatalogCaches();
   });
 
   afterEach(() => {
@@ -24,6 +26,7 @@ describe("searchBooksHybrid latency budget seam", () => {
     globalThis.fetch = originalFetch;
     resetBookSearchCaches();
     resetAiFallbackCache();
+    clearOpenCatalogCaches();
     vi.restoreAllMocks();
   });
 
@@ -172,5 +175,80 @@ describe("searchBooksHybrid latency budget seam", () => {
     const wood = res.candidates.find((c) => c.title === "Norwegian Wood");
     expect(wood).toBeDefined();
     expect(wood?.ebookMatches?.some((m) => m.source === "gutendex")).toBe(true);
+  });
+
+  it("stays within deadline budget when MIT OCW and multilingual Wikisource fetches stall", async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+
+      if (
+        url.includes("api.learn.mit.edu") ||
+        url.includes(".wikisource.org")
+      ) {
+        return await new Promise<Response>((_resolve, reject) => {
+          const timer = setTimeout(() => {
+            reject(new Error("stalled"));
+          }, 15_000);
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              reject(new DOMException("Aborted", "AbortError"));
+            },
+            { once: true }
+          );
+        });
+      }
+
+      if (url.includes("openlibrary.org/search.json")) {
+        return new Response(
+          JSON.stringify({
+            docs: [
+              {
+                key: "/works/OL3W",
+                title: "Calculus Made Easy",
+                author_name: ["Silvanus P. Thompson"],
+                first_publish_year: 1910
+              }
+            ]
+          }),
+          { status: 200 }
+        );
+      }
+
+      if (url.includes("gutendex.com/books")) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                id: 33283,
+                title: "Calculus Made Easy",
+                authors: [{ name: "Thompson, Silvanus P." }],
+                languages: ["en"],
+                formats: {
+                  "application/epub+zip":
+                    "https://www.gutenberg.org/ebooks/33283.epub.images"
+                }
+              }
+            ]
+          }),
+          { status: 200 }
+        );
+      }
+
+      return new Response("", { status: 404 });
+    }) as typeof fetch;
+
+    const start = Date.now();
+    const res = await searchBooksHybrid("Calculus Made Easy", undefined, {
+      totalBudgetMs: 400,
+      aiTimeoutMs: 120
+    });
+    const elapsed = Date.now() - start;
+
+    expect(elapsed).toBeLessThan(1000);
+    const calc = res.candidates.find((c) => c.title === "Calculus Made Easy");
+    expect(calc).toBeDefined();
+    expect(calc?.ebookMatches?.some((m) => m.source === "gutendex")).toBe(true);
   });
 });

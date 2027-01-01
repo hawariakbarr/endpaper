@@ -210,10 +210,11 @@ export function parseZlibSearchPayload(json: unknown): EbookMatch[] {
 
 export async function searchZlib(
   query: string,
-  timeoutMs = 2500
+  timeoutMs = 2500,
+  signal?: AbortSignal
 ): Promise<EbookMatch[]> {
   const trimmed = query.trim();
-  if (!trimmed) return [];
+  if (!trimmed || signal?.aborted) return [];
 
   try {
     const body = new URLSearchParams({
@@ -227,6 +228,7 @@ export async function searchZlib(
       `${getZlibDomain()}/eapi/book/search`,
       {
         method: "POST",
+        signal,
         headers: {
           source: "android",
           "Content-Type": "application/x-www-form-urlencoded"

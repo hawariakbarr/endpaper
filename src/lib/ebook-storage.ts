@@ -7,6 +7,8 @@ import type { EbookFormat } from "@/types/library";
 export const MAX_EBOOK_MB = 150;
 export const MAX_EBOOK_BYTES = MAX_EBOOK_MB * 1024 * 1024; // 150 MB max per ebook
 export const REMOTE_EBOOK_SIZE_ERROR = `Remote ebook exceeds the ${MAX_EBOOK_MB} MB size limit.`;
+export const APPROVED_REMOTE_EBOOK_HOST_ERROR =
+  "Only approved public HTTPS ebook URLs or your configured Personal OPDS server are allowed.";
 
 export function parseSizeStringToBytes(
   raw?: string | number | null
@@ -37,24 +39,6 @@ function getEbooksDir(): string {
 }
 const EBOOKS_BUCKET = "ebooks";
 
-const LEGAL_EBOOK_HOSTS = new Set([
-  "gutenberg.org",
-  "www.gutenberg.org",
-  "standardebooks.org",
-  "www.standardebooks.org",
-  "archive.org",
-  "openlibrary.org",
-  "books.google.com",
-  "directory.doabooks.org",
-  "library.oapen.org",
-  "assets.openstax.org",
-  "openstax.org",
-  "ws-export.wmcloud.org",
-  "en.wikisource.org",
-  "wikisource.org",
-  "open.umn.edu"
-]);
-
 function getSupabaseAdmin(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -68,6 +52,75 @@ function safeBookSlug(bookId: string): string {
   const clean = bookId.replace(/[^a-zA-Z0-9_-]/g, "");
   if (!clean) throw new Error("Invalid book identifier.");
   return clean;
+}
+
+function isPrivateOrLoopbackIpv4Octets(a: number, b: number): boolean {
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  return false;
+}
+
+export function isPrivateOrLoopbackHost(rawHost: string): boolean {
+  const host = rawHost
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
+  if (!host) return true;
+
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "0.0.0.0" ||
+    host === "::" ||
+    host === "::1" ||
+    host === "0:0:0:0:0:0:0:1" ||
+    host === "0:0:0:0:0:0:0:0"
+  ) {
+    return true;
+  }
+
+  // Standard dotted IPv4
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4Match) {
+    const octets = ipv4Match.slice(1).map(Number);
+    if (octets.every((n) => n >= 0 && n <= 255)) {
+      return isPrivateOrLoopbackIpv4Octets(octets[0], octets[1]);
+    }
+  }
+
+  // IPv4-mapped IPv6 in dotted form (e.g. ::ffff:127.0.0.1)
+  const mappedDotted =
+    /^(?:::ffff:|0:0:0:0:0:ffff:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(
+      host
+    );
+  if (mappedDotted) {
+    const octets = mappedDotted.slice(1).map(Number);
+    if (octets.every((n) => n >= 0 && n <= 255)) {
+      return isPrivateOrLoopbackIpv4Octets(octets[0], octets[1]);
+    }
+  }
+
+  // IPv4-mapped IPv6 in URL-canonicalized hex form (e.g. ::ffff:7f00:1)
+  const mappedHex =
+    /^(?:::ffff:|0:0:0:0:0:ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    const a = (hi >> 8) & 0xff;
+    const b = hi & 0xff;
+    return isPrivateOrLoopbackIpv4Octets(a, b);
+  }
+
+  // IPv6 Unique Local Addresses (fc00::/7 -> fc00::..fdff::) & Link-Local (fe80::/10)
+  if (
+    /^f[cd][0-9a-f]{2}:/.test(host) ||
+    /^fe[89ab][0-9a-f]:/.test(host)
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 export function isBlockedMetadataHost(rawHost: string): boolean {
@@ -125,8 +178,9 @@ export function validateEbookMagicBytes(
 }
 
 /**
- * Validates that a remote ebook fetch URL belongs either to a known legal
- * public-domain / open-access host or to the user's configured Personal OPDS origin.
+ * Validates that a remote ebook fetch URL is either a public HTTPS URL (blocking
+ * cloud metadata, loopback, and private RFC1918 addresses) or matches the user's
+ * configured Personal OPDS origin.
  */
 export function isApprovedRemoteEbookUrl(
   rawUrl: string,
@@ -161,11 +215,9 @@ export function isApprovedRemoteEbookUrl(
   }
 
   if (proto !== "https:") return false;
-  if (LEGAL_EBOOK_HOSTS.has(host)) return true;
-  if (host.endsWith(".archive.org") || host.endsWith(".gutenberg.org")) {
-    return true;
-  }
-  return false;
+  if (isPrivateOrLoopbackHost(host)) return false;
+
+  return true;
 }
 
 export interface StreamByteProgress {
@@ -349,6 +401,104 @@ export async function readResponseBytesWithProgress(
   return Buffer.concat(chunks, total);
 }
 
+const IA_DOWNLOAD_PATH_RE = /^\/download\/([^/]+)\/.+\.(epub|pdf)$/i;
+
+interface InternetArchiveMetadataFile {
+  name?: string;
+  format?: string;
+  size?: string | number;
+}
+
+function scoreInternetArchiveFile(
+  file: InternetArchiveMetadataFile,
+  format: EbookFormat,
+  maxBytes: number
+): number {
+  const name = (file.name ?? "").trim();
+  const fmt = (file.format ?? "").trim().toLowerCase();
+  if (!name) return -1;
+  if (fmt.includes("encrypted") || fmt.includes("acs") || fmt.includes("lcp")) {
+    return -1;
+  }
+  const extRe = format === "epub" ? /\.epub$/i : /\.pdf$/i;
+  if (!extRe.test(name)) return -1;
+
+  const sizeNum =
+    typeof file.size === "number"
+      ? file.size
+      : typeof file.size === "string"
+        ? Number(file.size)
+        : NaN;
+  if (Number.isFinite(sizeNum) && sizeNum > maxBytes) {
+    return -1;
+  }
+
+  let score = 10;
+  if (format === "pdf") {
+    if (fmt === "text pdf") score += 20;
+    else if (fmt === "additional text pdf") score += 12;
+    else if (fmt === "image container pdf") score += 8;
+    if (/_bw\.pdf$/i.test(name)) score -= 4;
+  } else if (fmt === "epub") {
+    score += 20;
+  }
+  if (!name.includes("/")) score += 3;
+  return score;
+}
+
+async function resolveInternetArchiveFallbackUrl(
+  initialUrl: string,
+  maxBytes: number,
+  signal: AbortSignal
+): Promise<string | null> {
+  let parsed: URL;
+  try {
+    parsed = new URL(initialUrl);
+  } catch {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host !== "archive.org" && host !== "www.archive.org") return null;
+
+  const match = IA_DOWNLOAD_PATH_RE.exec(parsed.pathname);
+  if (!match) return null;
+
+  const identifier = decodeURIComponent(match[1]);
+  const format: EbookFormat = match[2].toLowerCase() === "epub" ? "epub" : "pdf";
+  const metaUrl = `https://archive.org/metadata/${encodeURIComponent(identifier)}/files`;
+
+  try {
+    const metaRes = await fetch(metaUrl, {
+      signal,
+      headers: { Accept: "application/json" }
+    });
+    if (!metaRes.ok) return null;
+    const payload = (await metaRes.json()) as {
+      result?: InternetArchiveMetadataFile[];
+    };
+    const files = Array.isArray(payload.result) ? payload.result : [];
+    let bestFile: InternetArchiveMetadataFile | null = null;
+    let bestScore = -1;
+    for (const file of files) {
+      const score = scoreInternetArchiveFile(file, format, maxBytes);
+      if (score > bestScore) {
+        bestScore = score;
+        bestFile = file;
+      }
+    }
+    if (!bestFile?.name) return null;
+
+    const encodedFilePath = bestFile.name
+      .split("/")
+      .map((seg) => encodeURIComponent(seg))
+      .join("/");
+    const fallbackUrl = `https://archive.org/download/${encodeURIComponent(identifier)}/${encodedFilePath}`;
+    return fallbackUrl === initialUrl ? null : fallbackUrl;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Performs an SSRF-safe bounded remote download with manual redirect validation
  * before every hop and streaming byte-limit enforcement (never buffers > maxBytes).
@@ -377,15 +527,15 @@ export async function fetchApprovedRemoteBuffer(
   };
   opts.signal?.addEventListener("abort", onOuterAbort, { once: true });
 
-  try {
-    let currentUrl = initialUrl;
+  const fetchFollowingApprovedRedirects = async (
+    startUrl: string
+  ): Promise<Response> => {
+    let currentUrl = startUrl;
     let res: Response | null = null;
 
     for (let hop = 0; hop < 5; hop++) {
       if (!isApprovedRemoteEbookUrl(currentUrl, opts.configuredOpdsUrl)) {
-        throw new Error(
-          "Only approved open-access hosts (Project Gutenberg, Standard Ebooks, Internet Archive, DOAB / OAPEN) or your configured Personal OPDS server are allowed."
-        );
+        throw new Error(APPROVED_REMOTE_EBOOK_HOST_ERROR);
       }
       res = await fetch(currentUrl, {
         signal: controller.signal,
@@ -405,6 +555,23 @@ export async function fetchApprovedRemoteBuffer(
     if (res.status >= 300 && res.status < 400) {
       throw new Error("Too many redirects while fetching remote ebook.");
     }
+    return res;
+  };
+
+  try {
+    let res = await fetchFollowingApprovedRedirects(initialUrl);
+
+    if (res.status === 404) {
+      const fallbackUrl = await resolveInternetArchiveFallbackUrl(
+        initialUrl,
+        maxBytes,
+        controller.signal
+      );
+      if (fallbackUrl) {
+        res = await fetchFollowingApprovedRedirects(fallbackUrl);
+      }
+    }
+
     if (!res.ok) {
       throw new Error(`Could not download remote ebook (HTTP ${res.status}).`);
     }
