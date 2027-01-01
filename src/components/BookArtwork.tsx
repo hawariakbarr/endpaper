@@ -154,10 +154,10 @@ export function BookSpineGraphic({
       </div>
 
       {/* Bottom author surname & subtle progress bar */}
-      <div className="flex w-full flex-col items-center gap-1.5">
+      <div className="flex w-full flex-col items-center gap-1.5 px-0.5">
         {authorSurname && (
           <span
-            className="lbl max-w-full overflow-hidden text-center opacity-75"
+            className="lbl max-w-full truncate text-center opacity-75"
             style={{ fontSize: "7.5px", letterSpacing: "0.04em" }}
           >
             {book.isPersonalJournal ? "DIARY" : authorSurname.slice(0, 7)}
@@ -219,7 +219,7 @@ export function BookCoverGraphic({
 
   return (
     <div
-      className={`cloth-texture relative flex h-full w-full flex-col justify-between overflow-hidden select-none ${
+      className={`cloth-texture isolate relative flex h-full w-full flex-col justify-between overflow-hidden select-none ${
         compact ? "p-1.5" : "p-5"
       } ${className}`}
       style={{
@@ -244,13 +244,11 @@ export function BookCoverGraphic({
               ? "ENDPAPER"
               : book.publishedYear || "EDITION"}
           </span>
-          <span className="lbl text-[8.5px] opacity-70">
-            {book.isPersonalJournal
-              ? "VOL. I"
-              : book.isBirthdayEdition
-                ? "DEC 01"
-                : book.format.toUpperCase()}
-          </span>
+          {!book.isBirthdayEdition && (
+            <span className="lbl text-[8.5px] opacity-70">
+              {book.isPersonalJournal ? "VOL. I" : book.format.toUpperCase()}
+            </span>
+          )}
         </div>
       )}
 

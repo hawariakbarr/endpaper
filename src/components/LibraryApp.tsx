@@ -949,10 +949,15 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
     });
   };
 
+  const activeShelfStyle = normalizeShelfStyle(snapshot.settings.shelfStyle);
+
   const handleSelectShelfStyle = async (nextStyle: ShelfStyle) => {
     const normalized = normalizeShelfStyle(nextStyle);
     const previousStyle = normalizeShelfStyle(snapshot.settings.shelfStyle);
     if (normalized === previousStyle) return;
+    if (normalized === "carousel" && typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
     setSnapshot((prev) => ({
       ...prev,
       settings: { ...prev.settings, shelfStyle: normalized }
@@ -1125,12 +1130,21 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
     };
   }, [modalOpen]);
 
+  const isLockedCarouselViewport =
+    viewMode === "shelf" && activeShelfStyle === "carousel";
+
+  useEffect(() => {
+    if (isLockedCarouselViewport && typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+  }, [isLockedCarouselViewport]);
+
   return (
     <div
       className={
-        viewMode === "shelf"
+        isLockedCarouselViewport
           ? "relative h-[100dvh] w-full overflow-hidden bg-[var(--paper)]"
-          : "relative min-h-[100dvh] w-full overflow-x-hidden bg-[var(--paper)]"
+          : "relative min-h-[100dvh] w-full overflow-x-clip bg-[var(--paper)]"
       }
     >
       {/* Editorial Top Bar */}

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Book, ShelfStyle } from "@/types/library";
 import { normalizeBookGenre } from "@/lib/categorization";
 import {
+  chunkBookcaseRows,
   chunkIntoRows,
   chunkIntoStacks,
   deterministicBookHeightRatio,
@@ -84,15 +85,22 @@ export function ShelfGalleryViews({
     setHoveredBook(null);
   }, [style, books]);
 
-  const bookcasePerRow =
-    viewportWidth >= 1120 ? 14 : viewportWidth >= 720 ? 9 : 6;
   const ledgePerRow =
     viewportWidth >= 1120 ? 5 : viewportWidth >= 680 ? 3 : 2;
 
-  const bookcaseRows = useMemo(
-    () => (style === "bookcase" ? chunkIntoRows(books, bookcasePerRow) : []),
-    [style, books, bookcasePerRow]
-  );
+  const bookcaseRows = useMemo(() => {
+    if (style !== "bookcase") return [];
+    const horizontalPadding = viewportWidth >= 640 ? 92 : 60;
+    const maxRowWidth = Math.min(1088, viewportWidth - horizontalPadding);
+    const baseSpineW =
+      viewportWidth >= 1120 ? 44 : viewportWidth >= 768 ? 38 : 34;
+    return chunkBookcaseRows(
+      books,
+      (book) => baseSpineW * spineThicknessScale(book.pageCount),
+      maxRowWidth,
+      5
+    );
+  }, [style, books, viewportWidth]);
 
   const ledgeRows = useMemo(
     () => (style === "ledge" ? chunkIntoRows(books, ledgePerRow) : []),
@@ -111,7 +119,8 @@ export function ShelfGalleryViews({
       aria-label={`Library shelf in ${style} style`}
       className="shelf-gallery-stage"
     >
-      <div className="mx-auto w-full max-w-6xl px-4 sm:px-8">
+      <div className="shelf-gallery-scrim" aria-hidden="true" />
+      <div className="relative z-[1] mx-auto w-full max-w-6xl px-4 sm:px-8">
         {style === "bookcase" && (
           <div className="space-y-2">
             {/* Subtle live hover preview strip on pointer devices */}
@@ -282,15 +291,38 @@ export function ShelfGalleryViews({
                     </span>
                   </div>
 
-                  {/* Subtle top-book cover bookmark preview for immediate visual warmth */}
+                  {/* Subtle top-book preview card with crisp monogram or photo cover */}
                   {topBook && (
                     <button
                       type="button"
                       onClick={() => onOpenBook(topBook)}
-                      className="mb-3 flex w-full items-center gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--sheet)]/80 p-2 text-left transition-colors hover:border-[var(--rule)]"
+                      className="mb-3 flex w-full items-center gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--sheet)]/85 p-2 text-left transition-colors hover:border-[var(--rule)]"
                     >
-                      <div className="h-12 w-8 shrink-0 overflow-hidden rounded-[2px] shadow-xs">
-                        <BookCoverGraphic book={topBook} compact />
+                      <div
+                        className="cloth-texture relative flex h-12 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[3px] shadow-xs"
+                        style={{
+                          backgroundColor: topBook.spineColor,
+                          color: topBook.spineTextColor
+                        }}
+                      >
+                        <span
+                          className="pointer-events-none absolute inset-1 border opacity-35"
+                          style={{ borderColor: topBook.spineTextColor }}
+                        />
+                        <span className="serif text-base leading-none font-normal">
+                          {(topBook.title.trim()[0] || "B").toUpperCase()}
+                        </span>
+                        {topBook.coverUrl && (
+                          <img
+                            src={topBook.coverUrl}
+                            alt=""
+                            loading="lazy"
+                            onError={(e) => {
+                              e.currentTarget.style.display = "none";
+                            }}
+                            className="absolute inset-0 h-full w-full object-cover"
+                          />
+                        )}
                       </div>
                       <div className="min-w-0 flex-1">
                         <span className="serif block truncate text-sm text-[var(--ink)]">

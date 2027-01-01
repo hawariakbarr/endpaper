@@ -18,7 +18,7 @@ export default defineConfig({
   },
   reporter: [["list"]],
   use: {
-    baseURL: "http://127.0.0.1:3015",
+    baseURL: process.env.VERIFY_BASE_URL || "http://127.0.0.1:3015",
     headless: true,
     trace: "retain-on-failure",
     screenshot: "only-on-failure"
@@ -41,7 +41,7 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true
       },
-      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|ebook-download-progress|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
+      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|ebook-download-progress|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up|shelf-styles)\.spec\.ts$/
     },
     {
       name: "iphone-webkit",
@@ -52,7 +52,7 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true
       },
-      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|ebook-download-progress|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
+      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|ebook-download-progress|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up|shelf-styles)\.spec\.ts$/
     },
     {
       name: "ipad-portrait-webkit",
@@ -63,7 +63,7 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true
       },
-      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|ebook-download-progress|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
+      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|ebook-download-progress|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up|shelf-styles)\.spec\.ts$/
     },
     {
       name: "ipad-landscape-webkit",
@@ -74,20 +74,24 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true
       },
-      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|ebook-download-progress|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up)\.spec\.ts$/
+      testMatch: /(multi-user-auth|orientation-rotation|cross-device|categorization-and-discovery|ebook-download-progress|pen-to-text-webkit|kindle-mode|s23-reader-toolbar|reader-highlights-and-notes|birthday-story-studio|word-search-dictionary|reading-wrap-up|shelf-styles)\.spec\.ts$/
     }
   ],
-  webServer: {
-    command: "npm run start -- -p 3015",
-    url: "http://127.0.0.1:3015/api/auth",
-    reuseExistingServer: false,
-    timeout: 60_000,
-    env: {
-      APP_URL: "http://127.0.0.1:3015",
-      EMAIL_CAPTURE_FILE: E2E_EMAIL_CAPTURE_FILE,
-      RESEND_API_KEY: "",
-      EMAIL_FROM: "",
-      SMTP_HOST: ""
-    }
-  }
+  ...(process.env.VERIFY_BASE_URL
+    ? {}
+    : {
+        webServer: {
+          command: "npm run start -- -p 3015",
+          url: "http://127.0.0.1:3015/api/auth",
+          reuseExistingServer: false,
+          timeout: 60_000,
+          env: {
+            APP_URL: "http://127.0.0.1:3015",
+            EMAIL_CAPTURE_FILE: E2E_EMAIL_CAPTURE_FILE,
+            RESEND_API_KEY: "",
+            EMAIL_FROM: "",
+            SMTP_HOST: ""
+          }
+        }
+      })
 });

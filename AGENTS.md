@@ -11,3 +11,10 @@ Default five canonical triage labels (`needs-triage`, `needs-info`, `ready-for-a
 ### Domain docs
 
 Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.
+
+### Verification rules
+
+| Rule | Enforced by |
+|---|---|
+| Never ship scrollable Shelf Styles or viewport layout changes without proving real mouse-wheel scrolling (`window.scrollY > 0`) and clicking the bottom-most book with 20+ items across desktop and mobile (`375px`) | `tests/e2e/shelf-styles.spec.ts` (run against isolated `VERIFY_BASE_URL` via `npx playwright test tests/e2e/shelf-styles.spec.ts --project=desktop-chromium`) |
+| Never ship Shelf Style changes without verifying `Carousel` scroll reset (`window.scrollY === 0`) and zero inner `.bookcase-row` scroll traps (`overflowY === "visible"`) | `tests/e2e/shelf-styles.spec.ts` |
