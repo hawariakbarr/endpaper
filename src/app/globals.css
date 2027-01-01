@@ -21,6 +21,11 @@
   --paper-line: rgba(35, 31, 27, 0.09);
   --shadow-card: 0 14px 36px rgba(35, 31, 27, 0.07), 0 2px 6px rgba(35, 31, 27, 0.04);
   --shadow-float: 0 10px 28px rgba(35, 31, 27, 0.08), 0 1px 4px rgba(35, 31, 27, 0.04);
+  --ledge-top: #E6DFD2;
+  --ledge-face: #D4C8B6;
+  --ledge-edge: rgba(35, 31, 27, 0.14);
+  --ledge-shadow: rgba(35, 31, 27, 0.16);
+  --book-contact-shadow: rgba(35, 31, 27, 0.24);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
@@ -51,6 +56,11 @@
   --paper-line: rgba(239, 233, 223, 0.09);
   --shadow-card: 0 18px 42px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.26);
   --shadow-float: 0 12px 30px rgba(0, 0, 0, 0.36), 0 2px 6px rgba(0, 0, 0, 0.22);
+  --ledge-top: #37302A;
+  --ledge-face: #231E1A;
+  --ledge-edge: rgba(239, 233, 223, 0.13);
+  --ledge-shadow: rgba(0, 0, 0, 0.54);
+  --book-contact-shadow: rgba(0, 0, 0, 0.56);
 }
 
 @layer base {
@@ -741,6 +751,260 @@
   background: color-mix(in srgb, var(--sheet) 92%, transparent);
   border: 1px solid var(--hairline);
   box-shadow: var(--shadow-float);
+  transition: top 220ms var(--ease-out);
+}
+
+.tabs-nav.is-gallery-mode {
+  top: calc(env(safe-area-inset-top, 0px) + 74px);
+}
+
+.shelf-style-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  color: var(--muted);
+  transition:
+    background-color 160ms var(--ease-out),
+    color 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+.shelf-style-btn:hover {
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.shelf-style-btn.is-active {
+  background: var(--ink);
+  color: var(--sheet);
+}
+
+/* Gallery Shelf Styles (Bookcase, Bookshop Ledge, Reading Stacks) */
+.shelf-gallery-stage {
+  position: relative;
+  min-height: 100dvh;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 132px);
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
+}
+
+.arch-shelf-ledge {
+  position: relative;
+  width: 100%;
+  height: 14px;
+  border-radius: 3px 3px 6px 6px;
+  background: linear-gradient(
+    180deg,
+    var(--ledge-top) 0%,
+    var(--ledge-top) 38%,
+    var(--ledge-face) 38%,
+    var(--ledge-face) 100%
+  );
+  border: 1px solid var(--ledge-edge);
+  box-shadow:
+    0 12px 22px -6px var(--ledge-shadow),
+    0 3px 6px -2px var(--ledge-shadow);
+}
+
+/* 1. Bookcase: standing vertical spines */
+.bookcase-tier {
+  --bookcase-h: clamp(168px, 22vw, 228px);
+  --bookcase-ws: clamp(32px, 3.6vw, 44px);
+}
+
+.bookcase-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  padding: 16px 14px 0;
+  min-height: calc(var(--bookcase-h) + 18px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.bookcase-row::-webkit-scrollbar {
+  display: none;
+}
+
+.bookcase-spine-btn {
+  position: relative;
+  flex: 0 0 auto;
+  width: calc(var(--bookcase-ws) * var(--spine-w-scale, 1));
+  height: calc(var(--bookcase-h) * var(--spine-h-ratio, 0.94));
+  border-radius: 3px 3px 1px 1px;
+  transition: transform 200ms var(--ease-out), box-shadow 200ms var(--ease-out);
+  transform-origin: bottom center;
+}
+
+.bookcase-spine-shell {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+  box-shadow:
+    2px 0 6px var(--book-contact-shadow),
+    0 4px 10px -4px var(--book-contact-shadow);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .bookcase-spine-btn:hover {
+    transform: translateY(-10px) scale(1.03);
+    z-index: 4;
+  }
+}
+
+/* 2. Bookshop Ledge: face-out covers on gallery ledges */
+.ledge-row {
+  display: grid;
+  grid-template-columns: repeat(var(--ledge-cols, 5), minmax(0, 1fr));
+  align-items: end;
+  gap: clamp(14px, 2.4vw, 28px);
+  padding: 10px 14px 0;
+}
+
+.ledge-captions-row {
+  display: grid;
+  grid-template-columns: repeat(var(--ledge-cols, 5), minmax(0, 1fr));
+  gap: clamp(14px, 2.4vw, 28px);
+  padding: 10px 14px 0;
+}
+
+.ledge-book-btn {
+  display: block;
+  width: 100%;
+  transition: transform 210ms var(--ease-out);
+  transform-origin: bottom center;
+}
+
+.ledge-book-frame {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 2px 5px 5px 2px;
+  box-shadow:
+    0 10px 18px -6px var(--book-contact-shadow),
+    4px 4px 10px -4px var(--book-contact-shadow);
+}
+
+.ledge-book-cover {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-radius: 2px 3px 3px 2px;
+  overflow: hidden;
+}
+
+.ledge-book-pages {
+  width: 7px;
+  flex-shrink: 0;
+  margin: 3px 0 2px;
+  border-radius: 0 2px 2px 0;
+  background: repeating-linear-gradient(
+    90deg,
+    #f2ede3 0px,
+    #f2ede3 1.5px,
+    #ded6c7 1.5px,
+    #ded6c7 2.5px
+  );
+  border-right: 1px solid rgba(35, 31, 27, 0.22);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ledge-book-btn:hover {
+    transform: translateY(-8px);
+  }
+}
+
+/* 3. Reading Stacks: balanced horizontal piles */
+.stacks-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr));
+  gap: 28px;
+  align-items: end;
+}
+
+.reading-stack-unit {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.reading-stack-pile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 10px;
+}
+
+.stack-book-btn {
+  display: flex;
+  align-items: stretch;
+  width: calc(100% - 8px);
+  height: calc(40px * var(--stack-h-scale, 1));
+  min-height: 36px;
+  max-height: 54px;
+  transform: translateX(var(--stack-offset-x, 0px));
+  border-radius: 4px 2px 2px 4px;
+  box-shadow: 0 4px 10px -4px var(--book-contact-shadow);
+  transition: transform 180ms var(--ease-out);
+}
+
+.stack-book-spine {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-radius: 4px 1px 1px 4px;
+  overflow: hidden;
+}
+
+.stack-book-pages {
+  width: 10px;
+  flex-shrink: 0;
+  margin: 2px 0;
+  border-radius: 0 2px 2px 0;
+  background: repeating-linear-gradient(
+    180deg,
+    #f2ede3 0px,
+    #f2ede3 1.5px,
+    #dcd4c4 1.5px,
+    #dcd4c4 2.5px
+  );
+  border-right: 1px solid rgba(35, 31, 27, 0.2);
+}
+
+.stack-plinth {
+  margin-top: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .stack-book-btn:hover {
+    transform: translateX(calc(var(--stack-offset-x, 0px) + 8px));
+  }
+}
+
+/* QuickJump highlight pulse in scrollable gallery styles */
+@keyframes shelf-jump-ring {
+  0% {
+    box-shadow: 0 0 0 0 var(--cobalt);
+  }
+  35% {
+    box-shadow: 0 0 0 4px var(--cobalt), 0 0 20px var(--cobalt-soft);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.shelf-jump-pulse {
+  position: relative;
+  z-index: 6;
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
+  animation: shelf-jump-ring 1.5s var(--ease-out) 1;
 }
 
 .tabs-divider {
@@ -1271,6 +1535,20 @@ g.endpaper-ul-noted[data-color="rose"] line {
 
   .tabs-nav {
     top: max(calc(env(safe-area-inset-top, 0px) + 70px), calc(50% - var(--H) / 2 - 66px));
+  }
+
+  .tabs-nav.is-gallery-mode {
+    top: calc(env(safe-area-inset-top, 0px) + 64px);
+  }
+
+  .shelf-gallery-stage {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 116px);
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 104px);
+  }
+
+  .bookcase-tier {
+    --bookcase-h: 168px;
+    --bookcase-ws: 34px;
   }
 
   .tab-btn {

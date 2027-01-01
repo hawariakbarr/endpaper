@@ -29,8 +29,16 @@ Unnormalized subject strings imported from external book catalogs or files, pres
 _Avoid_: Genres, tags, categories
 
 **Shelf View**:
-The active slice of Mila's library shown on the 3D Shelf or Index, formed by intersecting an optional Collection or Genre with a Reading Status tab or Favorites.
+The active slice of Mila's library shown on the Shelf or Index, formed by intersecting an optional **Collection** or **Genre** with a **Reading Status** tab or Favorites.
 _Avoid_: Filter preset, tab group, view state
+
+**Shelf Style**:
+The spatial arrangement used to display **Books** inside a **Shelf View** (Carousel, Bookcase, Bookshop Ledge, or Reading Stacks), independent of **Theme** and always pinning the **Personal Journal** first.
+_Avoid_: Shelf theme, shelf mode, display preset, layout skin
+
+**Theme**:
+The color palette applied across the entire application (`paper` light mode or `night` dark mode), independent of **Shelf Style**.
+_Avoid_: Shelf theme, skin, dark style
 
 **Ebook Source**:
 A configured catalog (**Personal OPDS**, Standard Ebooks, Project Gutenberg, Internet Archive public domain, DOAB, Z-Library, WeLib, or LibGen) that supplies metadata and downloadable EPUB or PDF files for a **Book**.

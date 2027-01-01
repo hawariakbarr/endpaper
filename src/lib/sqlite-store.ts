@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ensureOwnerUser, getOwnerUserId } from "@/lib/auth-db";
+import { normalizeShelfStyle } from "@/lib/shelf-styles";
 import type {
   Book,
   Collection,
@@ -208,6 +209,7 @@ function createMultiTenantDomainTablesSql(suffix = ""): string {
       birthday_letter_seen INTEGER NOT NULL DEFAULT 0,
       birthday_book_seeded INTEGER NOT NULL DEFAULT 0,
       theme TEXT NOT NULL,
+      shelf_style TEXT NOT NULL DEFAULT 'carousel',
       opds_url TEXT,
       updated_at TEXT NOT NULL
     );
@@ -472,6 +474,9 @@ function applyIncrementalSchemaMigrations(db: DatabaseSync): void {
   if (tableExists(db, "auth_sessions") && !hasColumn(db, "auth_sessions", "remember_me")) {
     db.exec("ALTER TABLE auth_sessions ADD COLUMN remember_me INTEGER NOT NULL DEFAULT 1;");
   }
+  if (tableExists(db, "settings") && !hasColumn(db, "settings", "shelf_style")) {
+    db.exec("ALTER TABLE settings ADD COLUMN shelf_style TEXT NOT NULL DEFAULT 'carousel';");
+  }
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS ebook_conversion_jobs (
@@ -682,6 +687,7 @@ export function readStoreFromSqlite(
         birthdayLetterSeen: Boolean(sRow.birthday_letter_seen),
         birthdayBookSeeded: Boolean(sRow.birthday_book_seeded),
         theme: String(sRow.theme) as LibrarySettings["theme"],
+        shelfStyle: normalizeShelfStyle(sRow.shelf_style),
         opdsUrl: sRow.opds_url != null ? String(sRow.opds_url) : undefined,
         updatedAt: String(sRow.updated_at)
       }
@@ -691,6 +697,7 @@ export function readStoreFromSqlite(
         birthdayLetterSeen: false,
         birthdayBookSeeded: false,
         theme: "paper",
+        shelfStyle: "carousel",
         updatedAt: new Date().toISOString()
       };
 
@@ -913,8 +920,8 @@ function insertStoreData(
   const insertSettings = db.prepare(`
     INSERT INTO settings (
       user_id, settings_id, yearly_goal, birthday_letter_seen, birthday_book_seeded,
-      theme, opds_url, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      theme, shelf_style, opds_url, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const s = data.settings;
@@ -925,6 +932,7 @@ function insertStoreData(
     s.birthdayLetterSeen ? 1 : 0,
     s.birthdayBookSeeded ? 1 : 0,
     s.theme,
+    normalizeShelfStyle(s.shelfStyle),
     s.opdsUrl ?? null,
     s.updatedAt
   );

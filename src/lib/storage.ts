@@ -25,6 +25,7 @@ import {
   normalizeReaderAnnotation
 } from "@/lib/reader-annotations";
 import { deterministicSpineColor, pickContrastTextColor } from "@/lib/spine";
+import { normalizeShelfStyle } from "@/lib/shelf-styles";
 import { findUserById, getOwnerUserId } from "@/lib/auth-db";
 import {
   ensureMigratedFromJsonOrSeed,
@@ -119,6 +120,7 @@ function defaultSettings(): LibrarySettings {
     birthdayLetterSeen: false,
     birthdayBookSeeded: true,
     theme: "paper",
+    shelfStyle: "carousel",
     updatedAt: new Date().toISOString()
   };
 }
@@ -513,6 +515,7 @@ function mapSettingsFromRow(row: Record<string, unknown>): LibrarySettings {
     yearlyGoal: Number(row.yearly_goal || 24),
     birthdayLetterSeen: Boolean(row.birthday_letter_seen),
     theme: row.theme === "night" ? "night" : "paper",
+    shelfStyle: normalizeShelfStyle(row.shelf_style),
     opdsUrl: row.opds_url ? String(row.opds_url) : undefined,
     updatedAt: String(row.updated_at || new Date().toISOString())
   };
@@ -1660,10 +1663,19 @@ export async function recordReadingSession(
 }
 
 export async function updateSettings(
-  patch: Partial<Pick<LibrarySettings, "yearlyGoal" | "birthdayLetterSeen" | "theme" | "opdsUrl">>,
+  patch: Partial<
+    Pick<
+      LibrarySettings,
+      "yearlyGoal" | "birthdayLetterSeen" | "theme" | "shelfStyle" | "opdsUrl"
+    >
+  >,
   userId?: string
 ): Promise<LibrarySettings> {
   const now = new Date().toISOString();
+  const normalizedPatch =
+    patch.shelfStyle !== undefined
+      ? { ...patch, shelfStyle: normalizeShelfStyle(patch.shelfStyle) }
+      : patch;
   const supabase = getSupabaseAdmin();
   if (supabase) {
     const { data: existing } = await supabase
@@ -1672,12 +1684,20 @@ export async function updateSettings(
       .eq("id", "mila")
       .maybeSingle();
     const current = existing ? mapSettingsFromRow(existing) : defaultSettings();
-    const next: LibrarySettings = { ...current, ...patch, updatedAt: now };
+    const next: LibrarySettings = {
+      ...current,
+      ...normalizedPatch,
+      shelfStyle: normalizeShelfStyle(
+        normalizedPatch.shelfStyle ?? current.shelfStyle
+      ),
+      updatedAt: now
+    };
     const { error } = await supabase.from("library_settings").upsert({
       id: "mila",
       yearly_goal: next.yearlyGoal,
       birthday_letter_seen: next.birthdayLetterSeen,
       theme: next.theme,
+      shelf_style: next.shelfStyle,
       opds_url: next.opdsUrl ?? null,
       updated_at: next.updatedAt
     });
@@ -1687,7 +1707,14 @@ export async function updateSettings(
 
   return withLocalStoreLock(async () => {
     const store = await readLocalStore(userId);
-    store.settings = { ...store.settings, ...patch, updatedAt: now };
+    store.settings = {
+      ...store.settings,
+      ...normalizedPatch,
+      shelfStyle: normalizeShelfStyle(
+        normalizedPatch.shelfStyle ?? store.settings.shelfStyle
+      ),
+      updatedAt: now
+    };
     await writeLocalStore(store, store.userId);
     return store.settings;
   });
@@ -2263,6 +2290,9 @@ export async function restoreLibraryBackup(
         yearlyGoal: payload.settings.yearlyGoal,
         birthdayLetterSeen: payload.settings.birthdayLetterSeen,
         theme: payload.settings.theme,
+        ...(payload.settings.shelfStyle !== undefined
+          ? { shelfStyle: normalizeShelfStyle(payload.settings.shelfStyle) }
+          : {}),
         ...(payload.settings.opdsUrl !== undefined
           ? { opdsUrl: payload.settings.opdsUrl.trim() || undefined }
           : {})
@@ -2374,6 +2404,9 @@ export async function restoreLibraryBackup(
           ? { birthdayBookSeeded: payload.settings.birthdayBookSeeded }
           : {}),
         theme: payload.settings.theme,
+        shelfStyle: normalizeShelfStyle(
+          payload.settings.shelfStyle ?? store.settings.shelfStyle
+        ),
         ...(payload.settings.opdsUrl !== undefined
           ? { opdsUrl: payload.settings.opdsUrl.trim() || undefined }
           : {}),

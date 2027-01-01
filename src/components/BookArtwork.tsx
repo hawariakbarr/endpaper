@@ -5,10 +5,15 @@ import type { Book } from "@/types/library";
 
 interface BookSpineProps {
   book: Book;
+  orientation?: "vertical" | "horizontal";
   className?: string;
 }
 
-export function BookSpineGraphic({ book, className = "" }: BookSpineProps) {
+export function BookSpineGraphic({
+  book,
+  orientation = "vertical",
+  className = ""
+}: BookSpineProps) {
   const authorSurname = (book.authors[0] || "")
     .trim()
     .split(/\s+/)
@@ -21,6 +26,82 @@ export function BookSpineGraphic({ book, className = "" }: BookSpineProps) {
       : book.pageCount
         ? Math.min(100, Math.round((book.currentPage / book.pageCount) * 100))
         : 0;
+
+  if (orientation === "horizontal") {
+    return (
+      <div
+        className={`cloth-texture relative flex h-full w-full items-center justify-between gap-3 overflow-hidden px-3.5 py-1.5 select-none ${className}`}
+        style={{
+          backgroundColor: book.spineColor,
+          color: book.spineTextColor,
+          boxShadow:
+            "inset 0 3px 6px rgba(0,0,0,0.22), inset 0 -2px 4px rgba(255,255,255,0.12)"
+        }}
+      >
+        {/* Left cloth headband / foil lines */}
+        <div className="flex h-full shrink-0 items-center gap-[3px]">
+          <span
+            className="block h-3/4 w-[1px] opacity-45"
+            style={{ backgroundColor: book.spineTextColor }}
+          />
+          {book.isPersonalJournal && (
+            <span
+              className="block h-3/4 w-[1px] opacity-70"
+              style={{ backgroundColor: book.spineTextColor }}
+            />
+          )}
+          {book.isFavorite && !book.isPersonalJournal && (
+            <span
+              className="ml-0.5 block h-[4px] w-[4px] rounded-full opacity-85"
+              style={{ backgroundColor: book.spineTextColor }}
+              title="Favorite"
+            />
+          )}
+        </div>
+
+        {/* Native left-to-right editorial serif title */}
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span
+            title={book.title}
+            className="serif min-w-0 truncate text-left leading-tight tracking-[-0.01em]"
+            style={{ fontSize: "clamp(12px, 1.3vw, 15px)" }}
+          >
+            {book.title}
+          </span>
+        </div>
+
+        {/* Right author surname, progress bar & foil line */}
+        <div className="flex h-full shrink-0 items-center gap-2">
+          {book.status === "reading" && !book.isPersonalJournal && (
+            <div
+              className="h-[2.5px] w-8 overflow-hidden rounded-full opacity-85"
+              style={{ backgroundColor: "rgba(255,255,255,0.22)" }}
+            >
+              <div
+                className="h-full"
+                style={{
+                  width: `${Math.max(8, progressRatio)}%`,
+                  backgroundColor: book.spineTextColor
+                }}
+              />
+            </div>
+          )}
+          {authorSurname && (
+            <span
+              className="lbl shrink-0 opacity-75"
+              style={{ fontSize: "8px", letterSpacing: "0.05em" }}
+            >
+              {book.isPersonalJournal ? "DIARY" : authorSurname.slice(0, 10)}
+            </span>
+          )}
+          <span
+            className="block h-3/4 w-[1px] opacity-45"
+            style={{ backgroundColor: book.spineTextColor }}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
