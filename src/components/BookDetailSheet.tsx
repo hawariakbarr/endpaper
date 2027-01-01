@@ -50,7 +50,12 @@ import { INK_BLOBS, computeInkBlobRadius } from "@/lib/shelf-math";
 import { formatLocalIsoDate } from "@/lib/reading-metrics";
 import { formatAnnotationForJournal } from "@/lib/reader-annotations";
 import { resolveDefaultBookDetailView } from "@/lib/book-view";
-import { deleteCachedEbook } from "@/lib/ebook-cache";
+import {
+  deleteCachedEbook,
+  hasCachedEbook,
+  prewarmEbookForOffline
+} from "@/lib/ebook-cache";
+import { enqueueOfflineProgress } from "@/lib/offline-sync";
 import { BookCoverGraphic } from "@/components/BookArtwork";
 import { BirthdayStoryStudio } from "@/components/BirthdayStoryStudio";
 import { BookNotesTab } from "@/components/BookNotesTab";
@@ -179,6 +184,44 @@ export function BookDetailSheet({
   useEffect(() => {
     setViewingFormat(null);
   }, [book?.id]);
+
+  // Check whether the attached ebook is already cached in IndexedDB for offline reading
+  useEffect(() => {
+    let cancelled = false;
+    if (!book || !book.ebookFormat) {
+      setOfflineCached(false);
+      return;
+    }
+    void hasCachedEbook(
+      book.id,
+      book.ebookFormat,
+      book.ebookFileName,
+      book.ebookSizeBytes
+    ).then((present) => {
+      if (!cancelled) setOfflineCached(present);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [book?.id, book?.ebookFormat, book?.ebookFileName, book?.ebookSizeBytes]);
+
+  const handleSaveOffline = async () => {
+    if (!book || !book.ebookFormat || savingOffline) return;
+    setSavingOffline(true);
+    try {
+      await prewarmEbookForOffline({
+        bookId: book.id,
+        format: book.ebookFormat,
+        fileName: book.ebookFileName,
+        sizeBytes: book.ebookSizeBytes
+      });
+      setOfflineCached(true);
+    } catch {
+      // keep button actionable if offline download failed
+    } finally {
+      setSavingOffline(false);
+    }
+  };
   const [activeView, setActiveView] = useState<
     "story" | "read" | "notes" | "journal" | "overview"
   >("read");
@@ -214,6 +257,8 @@ export function BookDetailSheet({
   } | null>(null);
   const [progressInput, setProgressInput] = useState("");
   const [savingBook, setSavingBook] = useState(false);
+  const [offlineCached, setOfflineCached] = useState(false);
+  const [savingOffline, setSavingOffline] = useState(false);
   const [timerState, setTimerState] = useState<ReadingTimerState>({
     phase: "idle"
   });
@@ -614,8 +659,17 @@ export function BookDetailSheet({
         body: bodyStr,
         ...(useKeepalive ? { keepalive: true } : {})
       });
+      if (!res.ok) {
+        if (
+          (res.status >= 500 || res.status === 408 || res.status === 429) &&
+          patch.coverUrl === undefined
+        ) {
+          enqueueOfflineProgress(book.id, patch as Record<string, unknown>);
+        }
+        return false;
+      }
       const data = await res.json();
-      if (res.ok && data.book) {
+      if (data.book) {
         onBookUpdated(data.book);
         if (data.session) {
           await onSessionLogged();
@@ -624,6 +678,10 @@ export function BookDetailSheet({
       }
       return false;
     } catch {
+      // Offline / network drop: queue progress/bookmark patch for automatic sync on reconnect
+      if (patch.coverUrl === undefined) {
+        enqueueOfflineProgress(book.id, patch as Record<string, unknown>);
+      }
       return false;
     } finally {
       setSavingBook(false);
@@ -1267,8 +1325,37 @@ export function BookDetailSheet({
             </button>
           </div>
 
-          {/* Save status + quick favorite */}
+          {/* Save status + offline badge + quick favorite */}
           <div className="flex shrink-0 items-center gap-2">
+            {book.ebookFormat && !book.isPersonalJournal && (
+              <button
+                type="button"
+                data-testid="book-save-offline-btn"
+                disabled={savingOffline || offlineCached}
+                onClick={() => void handleSaveOffline()}
+                title={
+                  offlineCached
+                    ? "Saved in browser storage for offline reading"
+                    : "Download ebook into browser storage for offline reading"
+                }
+                className={`lbl hidden h-8 items-center gap-1 rounded-full border px-2.5 text-[10px] transition-colors md:inline-flex ${
+                  offlineCached
+                    ? "border-transparent bg-[var(--sage-soft)] text-[var(--sage)]"
+                    : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--rule)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {offlineCached ? (
+                  <>
+                    <Check size={11} weight="bold" />
+                    Offline Ready
+                  </>
+                ) : savingOffline ? (
+                  "Caching..."
+                ) : (
+                  "Save Offline"
+                )}
+              </button>
+            )}
             {(activeView === "journal" || (activeView === "read" && splitView)) && (
               <span className="mono hidden text-[11px] text-[var(--muted)] sm:inline">
                 {saveStatus === "saving"

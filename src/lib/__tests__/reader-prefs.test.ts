@@ -4,6 +4,7 @@ import {
   clearReaderPrefs,
   DEFAULT_READER_PREFS,
   loadReaderPrefs,
+  READER_COMFORT_PRESETS,
   resolveIframeViewportX,
   saveReaderPrefs,
   type ReaderPrefs
@@ -130,6 +131,19 @@ describe("reader prefs (localStorage)", () => {
       saveReaderPrefs("book-z", { ...DEFAULT_READER_PREFS, theme: "sepia" })
     ).not.toThrow();
     expect(() => clearReaderPrefs("book-z")).not.toThrow();
+  });
+
+  it("exposes valid 1-click reading comfort presets covering paper, sepia, and night", () => {
+    expect(READER_COMFORT_PRESETS.map((p) => p.id)).toEqual([
+      "paperback",
+      "large_print",
+      "warm_sepia",
+      "night_quiet"
+    ]);
+    for (const preset of READER_COMFORT_PRESETS) {
+      expect(preset.patch.fontSizePct).toBeGreaterThanOrEqual(85);
+      expect(preset.patch.fontSizePct).toBeLessThanOrEqual(155);
+    }
   });
 });
 

@@ -66,6 +66,7 @@ import {
 import {
   classifyKindleTapZone,
   loadReaderPrefs,
+  READER_COMFORT_PRESETS,
   resolveIframeViewportX,
   saveReaderPrefs,
   type ReaderFontFamily,
@@ -74,6 +75,10 @@ import {
   type ReaderPrefs,
   type ReaderTheme
 } from "@/lib/reader-prefs";
+import {
+  estimateRemainingReadingMinutes,
+  formatRemainingReadingTime
+} from "@/lib/offline-sync";
 import {
   addReaderBookmark,
   loadReaderBookmarks,
@@ -3870,6 +3875,40 @@ export function EbookReaderPane({
                   </div>
                 </div>
 
+                {/* 1-click Comfort Presets */}
+                {book.ebookFormat === "epub" && (
+                  <div
+                    role="group"
+                    aria-label="Reading comfort presets"
+                    data-testid="reader-comfort-presets"
+                    className="flex flex-wrap items-center gap-1.5"
+                  >
+                    {READER_COMFORT_PRESETS.map((preset) => {
+                      const active =
+                        readerPrefs.theme === preset.patch.theme &&
+                        readerPrefs.fontFamily === preset.patch.fontFamily &&
+                        readerPrefs.fontSizePct === preset.patch.fontSizePct &&
+                        readerPrefs.lineHeight === preset.patch.lineHeight &&
+                        readerPrefs.margins === preset.patch.margins;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => updatePrefs(preset.patch)}
+                          className={`lbl h-7 rounded-full border px-2.5 text-[10px] transition-colors ${
+                            active
+                              ? "border-[var(--cobalt)] bg-[var(--cobalt-soft)] text-[var(--cobalt)]"
+                              : "border-[var(--hairline)] bg-[var(--paper)] text-[var(--muted)] hover:text-[var(--ink)]"
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {book.ebookFormat === "epub" && (
                   <div className="flex flex-wrap items-center gap-2">
                     <div
@@ -5344,6 +5383,38 @@ export function EbookReaderPane({
                         </button>
                       </div>
 
+                      {book.ebookFormat === "epub" && (
+                        <div
+                          role="group"
+                          aria-label="Kindle reading comfort presets"
+                          className="flex flex-wrap items-center gap-1.5"
+                        >
+                          {READER_COMFORT_PRESETS.map((preset) => {
+                            const active =
+                              readerPrefs.theme === preset.patch.theme &&
+                              readerPrefs.fontFamily === preset.patch.fontFamily &&
+                              readerPrefs.fontSizePct === preset.patch.fontSizePct &&
+                              readerPrefs.lineHeight === preset.patch.lineHeight &&
+                              readerPrefs.margins === preset.patch.margins;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => updatePrefs(preset.patch)}
+                                className={`lbl h-7 rounded-full border px-2.5 text-[10px] transition-colors ${
+                                  active
+                                    ? "border-[var(--cobalt)] bg-[var(--cobalt-soft)] text-[var(--cobalt)]"
+                                    : "border-[var(--hairline)] bg-[var(--paper)] text-[var(--muted)] hover:text-[var(--ink)]"
+                                }`}
+                              >
+                                {preset.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
                       <div className="flex flex-wrap items-center gap-2">
                         <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5">
                           {(["paper", "sepia", "night"] as ReaderTheme[]).map(
@@ -6185,11 +6256,29 @@ export function EbookReaderPane({
 
             <div className="flex min-w-0 flex-1 flex-col items-center gap-1">
               <div className="mono truncate text-xs text-[var(--muted)]">
-                {book.ebookFormat === "pdf"
-                  ? pdfNumPages > 0
-                    ? `Page ${pdfPage} / ${pdfNumPages} · ${progressPct}%`
-                    : "Loading PDF..."
-                  : `${progressPct}% read`}
+                {(() => {
+                  const totalPages =
+                    book.ebookFormat === "pdf" && pdfNumPages > 0
+                      ? pdfNumPages
+                      : book.pageCount;
+                  const eta = formatRemainingReadingTime(
+                    estimateRemainingReadingMinutes({
+                      pageCount: totalPages,
+                      currentPage:
+                        book.ebookFormat === "pdf" && pdfPage > 0
+                          ? pdfPage
+                          : undefined,
+                      percentComplete: progressPct
+                    })
+                  );
+                  const etaSuffix = eta && eta !== "Finished" ? ` · ${eta}` : "";
+                  if (book.ebookFormat === "pdf") {
+                    return pdfNumPages > 0
+                      ? `Page ${pdfPage} / ${pdfNumPages} · ${progressPct}%${etaSuffix}`
+                      : "Loading PDF...";
+                  }
+                  return `${progressPct}% read${etaSuffix}`;
+                })()}
               </div>
               <div className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-[var(--surface)]">
                 <div

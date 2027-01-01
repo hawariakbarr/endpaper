@@ -34,6 +34,62 @@ export const DEFAULT_READER_PREFS: ReaderPrefs = {
   defaultAnnotationStyle: "highlight"
 };
 
+export interface ReaderComfortPreset {
+  readonly id: "paperback" | "large_print" | "warm_sepia" | "night_quiet";
+  readonly label: string;
+  readonly patch: Pick<
+    ReaderPrefs,
+    "theme" | "fontFamily" | "fontSizePct" | "lineHeight" | "margins"
+  >;
+}
+
+export const READER_COMFORT_PRESETS: readonly ReaderComfortPreset[] = [
+  {
+    id: "paperback",
+    label: "Paperback",
+    patch: {
+      theme: "paper",
+      fontFamily: "serif",
+      fontSizePct: 110,
+      lineHeight: "normal",
+      margins: "medium"
+    }
+  },
+  {
+    id: "large_print",
+    label: "Large Print",
+    patch: {
+      theme: "paper",
+      fontFamily: "serif",
+      fontSizePct: 130,
+      lineHeight: "relaxed",
+      margins: "narrow"
+    }
+  },
+  {
+    id: "warm_sepia",
+    label: "Warm Sepia",
+    patch: {
+      theme: "sepia",
+      fontFamily: "serif",
+      fontSizePct: 115,
+      lineHeight: "relaxed",
+      margins: "wide"
+    }
+  },
+  {
+    id: "night_quiet",
+    label: "Night",
+    patch: {
+      theme: "night",
+      fontFamily: "serif",
+      fontSizePct: 115,
+      lineHeight: "normal",
+      margins: "medium"
+    }
+  }
+] as const;
+
 const KEY_PREFIX = "exlibris_reader_prefs:";
 
 const THEMES: ReaderTheme[] = ["paper", "sepia", "night"];

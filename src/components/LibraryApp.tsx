@@ -39,6 +39,11 @@ import {
   formatContinueReadingProgress,
   selectContinueReadingBook
 } from "@/lib/continue-reading";
+import { prewarmEbookForOffline } from "@/lib/ebook-cache";
+import {
+  flushOfflineProgressQueue,
+  readOfflineProgressQueue
+} from "@/lib/offline-sync";
 import {
   computeCategoryCounts,
   filterBooksForShelfView,
@@ -125,6 +130,10 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showAutoCategorize, setShowAutoCategorize] = useState(false);
   const [continuePillDismissed, setContinuePillDismissed] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
+  const [offlineSyncNotice, setOfflineSyncNotice] = useState<string | null>(
+    null
+  );
   const [showQuickJump, setShowQuickJump] = useState(false);
   const [showReadingWrapUp, setShowReadingWrapUp] = useState(false);
   const [showAccountModal, setShowAccountModal] = useState(false);
@@ -707,6 +716,81 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
       selectContinueReadingBook(snapshot.books, snapshot.readingSessions),
     [snapshot.books, snapshot.readingSessions]
   );
+
+  // Register PWA Service Worker and flush queued offline reading progress on reconnect
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setIsOffline(!navigator.onLine);
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {
+        // Ignore SW registration failures in private/restricted browsers
+      });
+    }
+
+    const syncQueued = async () => {
+      if (!navigator.onLine || readOfflineProgressQueue().length === 0) return;
+      const result = await flushOfflineProgressQueue();
+      if (result.syncedCount > 0) {
+        if (result.updatedBooks.length > 0) {
+          const updatedMap = new Map(result.updatedBooks.map((b) => [b.id, b]));
+          setSnapshot((prev) => ({
+            ...prev,
+            books: prev.books.map((b) => updatedMap.get(b.id) ?? b)
+          }));
+        }
+        setOfflineSyncNotice(
+          `Synced ${result.syncedCount} offline reading ${result.syncedCount === 1 ? "update" : "updates"}`
+        );
+        window.setTimeout(() => setOfflineSyncNotice(null), 4000);
+      }
+    };
+
+    void syncQueued();
+
+    const onOnline = () => {
+      setIsOffline(false);
+      void syncQueued();
+    };
+    const onOffline = () => setIsOffline(true);
+
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
+  // Quietly pre-warm the active Continue Reading ebook (< 8 MB) into IndexedDB while idle
+  useEffect(() => {
+    if (typeof window === "undefined" || isOffline) return;
+    const book = continueReadingBook;
+    if (!book || !book.ebookFormat) return;
+    if (book.ebookSizeBytes && book.ebookSizeBytes > 8 * 1024 * 1024) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void prewarmEbookForOffline({
+        bookId: book.id,
+        format: book.ebookFormat!,
+        fileName: book.ebookFileName,
+        sizeBytes: book.ebookSizeBytes,
+        signal: controller.signal
+      }).catch(() => {
+        // Best-effort idle pre-warm
+      });
+    }, 2500);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    continueReadingBook?.id,
+    continueReadingBook?.ebookFormat,
+    continueReadingBook?.ebookFileName,
+    continueReadingBook?.ebookSizeBytes,
+    isOffline
+  ]);
 
   const handleCreateCollection = useCallback(
     async (input: { name: string; color?: string }): Promise<Collection> => {
@@ -1344,6 +1428,21 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
           onOpenAutoCategorize={() => setShowAutoCategorize(true)}
           onBulkAction={handleBulkBooksAction}
         />
+      )}
+
+      {/* Quiet Offline / Sync status pill */}
+      {(isOffline || offlineSyncNotice) && !modalOpen && (
+        <div
+          role="status"
+          data-testid="offline-status-banner"
+          className="fixed top-[calc(env(safe-area-inset-top,0px)+66px)] left-1/2 z-[45] -translate-x-1/2 rounded-full border border-[var(--rule)] bg-[var(--sheet)]/95 px-3.5 py-1.5 shadow-[var(--shadow-float)] backdrop-blur-md"
+        >
+          <span className="lbl text-[10px] text-[var(--ink)]">
+            {isOffline
+              ? "Offline mode · Cached books ready"
+              : offlineSyncNotice}
+          </span>
+        </div>
       )}
 
       {/* Calm 1-click "Continue Reading" pill (only when a reading book exists & no modal open) */}
