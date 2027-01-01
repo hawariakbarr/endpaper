@@ -49,6 +49,7 @@ import { languageDisplayName } from "@/lib/language";
 import { INK_BLOBS, computeInkBlobRadius } from "@/lib/shelf-math";
 import { formatLocalIsoDate } from "@/lib/reading-metrics";
 import { formatAnnotationForJournal } from "@/lib/reader-annotations";
+import { resolveDefaultBookDetailView } from "@/lib/book-view";
 import { deleteCachedEbook } from "@/lib/ebook-cache";
 import { BookCoverGraphic } from "@/components/BookArtwork";
 import { BirthdayStoryStudio } from "@/components/BirthdayStoryStudio";
@@ -180,7 +181,7 @@ export function BookDetailSheet({
   }, [book?.id]);
   const [activeView, setActiveView] = useState<
     "story" | "read" | "notes" | "journal" | "overview"
-  >("journal");
+  >("read");
   const [pendingJumpAnnotation, setPendingJumpAnnotation] = useState<{
     annotationId: string;
     cfiRange?: string;
@@ -292,12 +293,10 @@ export function BookDetailSheet({
     setKindleModeActive(false);
     setPendingJumpAnnotation(null);
     setLastSessionToast(null);
-    const defaultView = book.isBirthdayEdition ? "story" : "journal";
-    const canOpenNotes = Boolean(book.ebookFormat) || annotations.length > 0;
-    const nextView =
-      initialView === "notes" && !canOpenNotes
-        ? defaultView
-        : initialView || defaultView;
+    const nextView = resolveDefaultBookDetailView(book, {
+      initialView,
+      annotationsCount: annotations.length
+    });
     setActiveView(nextView);
     setProgressInput(
       book.progressMode === "percent"
@@ -326,9 +325,9 @@ export function BookDetailSheet({
 
   useEffect(() => {
     if (activeView === "notes" && !showNotesTab) {
-      setActiveView("journal");
+      setActiveView(book?.isPersonalJournal ? "journal" : "read");
     }
-  }, [activeView, showNotesTab]);
+  }, [activeView, showNotesTab, book?.isPersonalJournal]);
 
   // Bind local editable copy of selected page only when switching books/pages (never clobbering active typing)
   useEffect(() => {
@@ -1170,6 +1169,8 @@ export function BookDetailSheet({
                 Boolean(activeDownloadJob)) && (
               <button
                 type="button"
+                data-testid="book-read-tab-btn"
+                aria-pressed={activeView === "read"}
                 onClick={() => {
                   flushPendingSave();
                   setActiveView("read");
@@ -1223,6 +1224,8 @@ export function BookDetailSheet({
             )}
             <button
               type="button"
+              data-testid="book-journal-tab-btn"
+              aria-pressed={activeView === "journal"}
               aria-label={`Journal (${Math.max(1, sortedPages.length)})`}
               onClick={() => {
                 setFocusMode(false);

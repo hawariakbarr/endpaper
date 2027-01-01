@@ -25,10 +25,17 @@ export interface Collection {
   updatedAt: string;
 }
 
+export type BookLengthBucket = "short" | "medium" | "long";
+
 export type ShelfScope =
   | { kind: "all" }
   | { kind: "collection"; collectionId: string }
-  | { kind: "genre"; genre: BookGenre };
+  | { kind: "genre"; genre: BookGenre }
+  | { kind: "author"; author: string }
+  | { kind: "format"; format: "physical" | "kindle" | "ebook" }
+  | { kind: "language"; language: string }
+  | { kind: "decade"; decade: string }
+  | { kind: "length"; length: BookLengthBucket };
 
 export type ShelfTabId =
   | "all"

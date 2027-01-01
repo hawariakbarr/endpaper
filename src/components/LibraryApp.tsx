@@ -43,6 +43,7 @@ import { BrandMarkIcon } from "@/components/BrandMarkIcon";
 import { IndexCatalogView } from "@/components/IndexCatalogView";
 import { BookDetailSheet } from "@/components/BookDetailSheet";
 import { AddBookModal } from "@/components/AddBookModal";
+import { AutoCategorizeModal } from "@/components/AutoCategorizeModal";
 import { DownloadTray } from "@/components/DownloadTray";
 import { QuickJumpModal } from "@/components/QuickJumpModal";
 import { BirthdayLetterModal } from "@/components/BirthdayLetterModal";
@@ -116,6 +117,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
     initialView?: "story" | "read" | "notes" | "journal" | "overview";
   } | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showAutoCategorize, setShowAutoCategorize] = useState(false);
   const [showQuickJump, setShowQuickJump] = useState(false);
   const [showReadingWrapUp, setShowReadingWrapUp] = useState(false);
   const [showAccountModal, setShowAccountModal] = useState(false);
@@ -687,10 +689,11 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
   const tabCounts = shelfView.tabCounts;
   const filteredBooksForShelf = shelfView.books;
 
-  const { collectionCounts, genreCounts } = useMemo(
+  const shelfFacets = useMemo(
     () => computeCategoryCounts(snapshot.books, snapshot.collections),
     [snapshot.books, snapshot.collections]
   );
+  const { collectionCounts, genreCounts } = shelfFacets;
 
   const handleCreateCollection = useCallback(
     async (input: { name: string; color?: string }): Promise<Collection> => {
@@ -1114,6 +1117,7 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
   const modalOpen =
     Boolean(activeBook) ||
     showAddModal ||
+    showAutoCategorize ||
     showQuickJump ||
     showReadingWrapUp ||
     showAccountModal ||
@@ -1290,11 +1294,13 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
           collections={snapshot.collections}
           collectionCounts={collectionCounts}
           genreCounts={genreCounts}
+          facets={shelfFacets}
           activeScope={shelfScope}
           switcherOpen={switcherOpen}
           onSwitcherOpenChange={setSwitcherOpen}
           onSelectScope={handleSelectScope}
           onCreateCollection={handleCreateCollection}
+          onOpenAutoCategorize={() => setShowAutoCategorize(true)}
           activeTab={activeTab}
           tabCounts={tabCounts}
           shelfStyle={normalizeShelfStyle(snapshot.settings.shelfStyle)}
@@ -1560,6 +1566,19 @@ export function LibraryApp({ initialSnapshot, currentUser }: LibraryAppProps) {
         onClose={() => setShowReadingWrapUp(false)}
         onUpdateGoal={handleUpdateGoal}
         onOpenBook={(book) => setOpenBookState({ bookId: book.id })}
+      />
+
+      <AutoCategorizeModal
+        open={showAutoCategorize}
+        aiConfigured={snapshot.aiConfigured}
+        onClose={() => setShowAutoCategorize(false)}
+        onApplied={({ books: nextBooks, collections: nextCollections }) => {
+          setSnapshot((prev) => ({
+            ...prev,
+            books: nextBooks,
+            collections: nextCollections
+          }));
+        }}
       />
 
       <BookDetailSheet

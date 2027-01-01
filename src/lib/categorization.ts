@@ -1,10 +1,12 @@
 import type {
   Book,
   BookGenre,
+  BookLengthBucket,
   Collection,
   ShelfScope,
   ShelfTabId
 } from "@/types/library";
+import { languageDisplayName } from "@/lib/language";
 
 export const BOOK_GENRES: readonly BookGenre[] = [
   "Literary Fiction",
@@ -245,7 +247,12 @@ function normalizeRawText(values: string[]): string {
 
 export function inferGenreFromRawSubjects(
   rawSubjects: string[],
-  hints?: { title?: string; authors?: string[]; language?: string }
+  hints?: {
+    title?: string;
+    authors?: string[];
+    language?: string;
+    synopsis?: string;
+  }
 ): BookGenre {
   const haystack = normalizeRawText(rawSubjects || []);
 
@@ -257,10 +264,11 @@ export function inferGenreFromRawSubjects(
     }
   }
 
-  // Clear fallback cues only when Raw Subjects yielded no match
+  // Clear fallback cues when Raw Subjects yielded no match
   if (hints) {
     const titleText = (hints.title || "").toLowerCase();
     const authorText = (hints.authors || []).join(" ").toLowerCase();
+    const synopsisText = (hints.synopsis || "").toLowerCase();
     const lang = (hints.language || "").toLowerCase().trim();
     if (/\bmanga\b|\bcomic\b/.test(titleText)) return "Manga and Comics";
     if (/\bpoems?\b|\bpoetry\b|\bhaiku\b/.test(titleText)) return "Poetry";
@@ -271,11 +279,18 @@ export function inferGenreFromRawSubjects(
       lang === "ko" ||
       lang === "zh" ||
       /\b(tokyo|kyoto|jakarta|seoul|osaka)\b/.test(titleText) ||
-      /\b(murakami|kawaguchi|yagisawa|yoshimoto|chudori|han kang|ogawa|sayaka murata)\b/.test(
+      /\b(murakami|kawaguchi|yagisawa|yoshimoto|chudori|han kang|ogawa|sayaka murata|pramoedya|tereliye|tere liye|hirata|dee lestari|eka kurniawan)\b/.test(
         authorText
       )
     ) {
       return "Japanese and Asian Lit";
+    }
+    if (synopsisText) {
+      for (const rule of GENRE_RULES) {
+        if (rule.patterns.some((re) => re.test(synopsisText))) {
+          return rule.genre;
+        }
+      }
     }
   }
 
@@ -285,7 +300,13 @@ export function inferGenreFromRawSubjects(
 export function normalizeBookGenre(
   book: Pick<
     Book,
-    "isPersonalJournal" | "genre" | "categories" | "title" | "authors" | "language"
+    | "isPersonalJournal"
+    | "genre"
+    | "categories"
+    | "title"
+    | "authors"
+    | "language"
+    | "synopsis"
   >
 ): BookGenre | undefined {
   if (book.isPersonalJournal) return undefined;
@@ -293,8 +314,91 @@ export function normalizeBookGenre(
   return inferGenreFromRawSubjects(book.categories, {
     title: book.title,
     authors: book.authors,
-    language: book.language
+    language: book.language,
+    synopsis: book.synopsis
   });
+}
+
+export function getBookDecade(publishedYear?: number): string | undefined {
+  if (!publishedYear || !Number.isFinite(publishedYear)) return undefined;
+  const year = Math.trunc(publishedYear);
+  if (year < 1000 || year > 2100) return undefined;
+  if (year < 1950) return "Classic (<1950)";
+  const decade = Math.floor(year / 10) * 10;
+  return `${decade}s`;
+}
+
+export function getBookLengthBucket(
+  pageCount?: number
+): BookLengthBucket | undefined {
+  if (!pageCount || !Number.isFinite(pageCount) || pageCount <= 0) {
+    return undefined;
+  }
+  if (pageCount < 220) return "short";
+  if (pageCount <= 420) return "medium";
+  return "long";
+}
+
+export function formatLengthBucketLabel(bucket: BookLengthBucket): string {
+  if (bucket === "short") return "Short (<220p)";
+  if (bucket === "medium") return "Medium (220–420p)";
+  return "Long (420p+)";
+}
+
+export function formatShelfFormatLabel(
+  format: "physical" | "kindle" | "ebook"
+): string {
+  if (format === "ebook") return "Attached Ebook";
+  if (format === "kindle") return "Kindle";
+  return "Physical";
+}
+
+export function shelfScopeKey(scope: ShelfScope): string {
+  switch (scope.kind) {
+    case "all":
+      return "all";
+    case "collection":
+      return `col:${scope.collectionId}`;
+    case "genre":
+      return `genre:${scope.genre}`;
+    case "author":
+      return `author:${scope.author.toLowerCase()}`;
+    case "format":
+      return `format:${scope.format}`;
+    case "language":
+      return `lang:${scope.language.toLowerCase()}`;
+    case "decade":
+      return `decade:${scope.decade}`;
+    case "length":
+      return `length:${scope.length}`;
+  }
+}
+
+export function formatShelfScopeLabel(
+  scope: ShelfScope,
+  collections: Collection[]
+): string {
+  switch (scope.kind) {
+    case "all":
+      return "All Books";
+    case "collection":
+      return (
+        collections.find((c) => c.id === scope.collectionId)?.name ||
+        "Collection"
+      );
+    case "genre":
+      return scope.genre;
+    case "author":
+      return scope.author;
+    case "format":
+      return formatShelfFormatLabel(scope.format);
+    case "language":
+      return languageDisplayName(scope.language) || scope.language.toUpperCase();
+    case "decade":
+      return scope.decade;
+    case "length":
+      return formatLengthBucketLabel(scope.length);
+  }
 }
 
 const BUILTIN_CSV_STATUS_SHELVES = new Set([
@@ -365,16 +469,61 @@ export function filterBooksForShelfView(
   tabCounts: Record<ShelfTabId, number>;
 } {
   let scopedBooks: Book[];
-  if (scope.kind === "collection") {
-    scopedBooks = books.filter((b) =>
-      getBookCollectionIds(b).includes(scope.collectionId)
-    );
-  } else if (scope.kind === "genre") {
-    scopedBooks = books.filter(
-      (b) => !b.isPersonalJournal && normalizeBookGenre(b) === scope.genre
-    );
-  } else {
-    scopedBooks = books;
+  switch (scope.kind) {
+    case "all":
+      scopedBooks = books;
+      break;
+    case "collection":
+      scopedBooks = books.filter((b) =>
+        getBookCollectionIds(b).includes(scope.collectionId)
+      );
+      break;
+    case "genre":
+      scopedBooks = books.filter(
+        (b) => !b.isPersonalJournal && normalizeBookGenre(b) === scope.genre
+      );
+      break;
+    case "author": {
+      const target = scope.author.trim().toLowerCase();
+      scopedBooks = books.filter(
+        (b) =>
+          !b.isPersonalJournal &&
+          b.authors.some((a) => a.trim().toLowerCase() === target)
+      );
+      break;
+    }
+    case "format":
+      scopedBooks = books.filter((b) => {
+        if (b.isPersonalJournal) return false;
+        if (scope.format === "ebook") return Boolean(b.ebookFormat);
+        if (scope.format === "physical") {
+          return b.format === "physical" || b.format === "both";
+        }
+        return b.format === "kindle" || b.format === "both";
+      });
+      break;
+    case "language": {
+      const target = scope.language.trim().toLowerCase();
+      scopedBooks = books.filter(
+        (b) =>
+          !b.isPersonalJournal &&
+          (b.language || "").trim().toLowerCase() === target
+      );
+      break;
+    }
+    case "decade":
+      scopedBooks = books.filter(
+        (b) =>
+          !b.isPersonalJournal && getBookDecade(b.publishedYear) === scope.decade
+      );
+      break;
+    case "length":
+      scopedBooks = books.filter(
+        (b) =>
+          !b.isPersonalJournal &&
+          getBookLengthBucket(b.pageCount) === scope.length
+      );
+      break;
   }
 
   const tabCounts: Record<ShelfTabId, number> = {
@@ -398,19 +547,43 @@ export function filterBooksForShelfView(
   return { scopedBooks, books: visible, tabCounts };
 }
 
+export interface ShelfFacetCounts {
+  collectionCounts: Record<string, number>;
+  genreCounts: Array<{ genre: BookGenre; count: number }>;
+  authorCounts: Array<{ author: string; count: number }>;
+  formatCounts: Array<{
+    format: "physical" | "kindle" | "ebook";
+    label: string;
+    count: number;
+  }>;
+  languageCounts: Array<{ language: string; label: string; count: number }>;
+  decadeCounts: Array<{ decade: string; count: number }>;
+  lengthCounts: Array<{
+    length: BookLengthBucket;
+    label: string;
+    count: number;
+  }>;
+}
+
 export function computeCategoryCounts(
   books: Book[],
   collections: Collection[]
-): {
-  collectionCounts: Record<string, number>;
-  genreCounts: Array<{ genre: BookGenre; count: number }>;
-} {
+): ShelfFacetCounts {
   const collectionCounts: Record<string, number> = {};
   for (const col of collections) {
     collectionCounts[col.id] = 0;
   }
 
   const genreMap = new Map<BookGenre, number>();
+  const authorMap = new Map<string, { label: string; count: number }>();
+  const formatMap: Record<"physical" | "kindle" | "ebook", number> = {
+    ebook: 0,
+    physical: 0,
+    kindle: 0
+  };
+  const languageMap = new Map<string, number>();
+  const decadeMap = new Map<string, number>();
+  const lengthMap = new Map<BookLengthBucket, number>();
 
   for (const book of books) {
     const colIds = getBookCollectionIds(book);
@@ -420,11 +593,48 @@ export function computeCategoryCounts(
       }
     }
 
-    if (!book.isPersonalJournal) {
-      const genre = normalizeBookGenre(book);
-      if (genre) {
-        genreMap.set(genre, (genreMap.get(genre) || 0) + 1);
+    if (book.isPersonalJournal) continue;
+
+    const genre = normalizeBookGenre(book);
+    if (genre) {
+      genreMap.set(genre, (genreMap.get(genre) || 0) + 1);
+    }
+
+    const seenAuthors = new Set<string>();
+    for (const rawAuthor of book.authors) {
+      const trimmed = rawAuthor.trim();
+      const key = trimmed.toLowerCase();
+      if (!trimmed || key === "unknown" || seenAuthors.has(key)) continue;
+      seenAuthors.add(key);
+      const prev = authorMap.get(key);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        authorMap.set(key, { label: trimmed, count: 1 });
       }
+    }
+
+    if (book.ebookFormat) formatMap.ebook += 1;
+    if (book.format === "physical" || book.format === "both") {
+      formatMap.physical += 1;
+    }
+    if (book.format === "kindle" || book.format === "both") {
+      formatMap.kindle += 1;
+    }
+
+    const lang = (book.language || "").trim().toLowerCase();
+    if (lang) {
+      languageMap.set(lang, (languageMap.get(lang) || 0) + 1);
+    }
+
+    const decade = getBookDecade(book.publishedYear);
+    if (decade) {
+      decadeMap.set(decade, (decadeMap.get(decade) || 0) + 1);
+    }
+
+    const length = getBookLengthBucket(book.pageCount);
+    if (length) {
+      lengthMap.set(length, (lengthMap.get(length) || 0) + 1);
     }
   }
 
@@ -432,5 +642,55 @@ export function computeCategoryCounts(
     .map(([genre, count]) => ({ genre, count }))
     .sort((a, b) => b.count - a.count || a.genre.localeCompare(b.genre));
 
-  return { collectionCounts, genreCounts };
+  const authorCounts = Array.from(authorMap.values())
+    .map(({ label, count }) => ({ author: label, count }))
+    .sort((a, b) => b.count - a.count || a.author.localeCompare(b.author));
+
+  const formatOrder: Array<"ebook" | "physical" | "kindle"> = [
+    "ebook",
+    "physical",
+    "kindle"
+  ];
+  const formatCounts = formatOrder
+    .filter((f) => formatMap[f] > 0)
+    .map((format) => ({
+      format,
+      label: formatShelfFormatLabel(format),
+      count: formatMap[format]
+    }));
+
+  const languageCounts = Array.from(languageMap.entries())
+    .map(([language, count]) => ({
+      language,
+      label: languageDisplayName(language) || language.toUpperCase(),
+      count
+    }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+
+  const decadeCounts = Array.from(decadeMap.entries())
+    .map(([decade, count]) => ({ decade, count }))
+    .sort((a, b) => {
+      if (a.decade.startsWith("Classic")) return 1;
+      if (b.decade.startsWith("Classic")) return -1;
+      return b.decade.localeCompare(a.decade);
+    });
+
+  const lengthOrder: BookLengthBucket[] = ["short", "medium", "long"];
+  const lengthCounts = lengthOrder
+    .filter((l) => (lengthMap.get(l) || 0) > 0)
+    .map((length) => ({
+      length,
+      label: formatLengthBucketLabel(length),
+      count: lengthMap.get(length) || 0
+    }));
+
+  return {
+    collectionCounts,
+    genreCounts,
+    authorCounts,
+    formatCounts,
+    languageCounts,
+    decadeCounts,
+    lengthCounts
+  };
 }

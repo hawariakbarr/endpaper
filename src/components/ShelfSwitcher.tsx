@@ -7,6 +7,7 @@ import {
   CaretDown,
   Check,
   Plus,
+  Sparkle,
   X
 } from "@phosphor-icons/react";
 import type {
@@ -17,7 +18,9 @@ import type {
 } from "@/types/library";
 import {
   COLLECTION_DOT_SWATCHES,
-  DEFAULT_COLLECTION_COLOR
+  DEFAULT_COLLECTION_COLOR,
+  formatShelfScopeLabel,
+  type ShelfFacetCounts
 } from "@/lib/categorization";
 import { FilterDrawer, useCompactFilterDrawer } from "@/components/FilterDrawer";
 
@@ -27,6 +30,7 @@ interface ShelfSwitcherProps {
   collections: Collection[];
   collectionCounts: Record<string, number>;
   genreCounts: Array<{ genre: BookGenre; count: number }>;
+  facets?: ShelfFacetCounts;
   activeScope: ShelfScope;
   activeTab?: ShelfTabId;
   tabCounts?: Record<ShelfTabId, number>;
@@ -38,6 +42,7 @@ interface ShelfSwitcherProps {
     name: string;
     color?: string;
   }) => Promise<Collection>;
+  onOpenAutoCategorize?: () => void;
 }
 
 export function ShelfSwitcher({
@@ -46,6 +51,7 @@ export function ShelfSwitcher({
   collections,
   collectionCounts,
   genreCounts,
+  facets,
   activeScope,
   activeTab,
   tabCounts,
@@ -53,12 +59,17 @@ export function ShelfSwitcher({
   onOpenChange,
   onSelectScope,
   onSelectTab,
-  onCreateCollection
+  onCreateCollection,
+  onOpenAutoCategorize
 }: ShelfSwitcherProps) {
   const isCompactDrawer = useCompactFilterDrawer();
   const triggerRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
+  const [popoverTab, setPopoverTab] = useState<"shelf" | "authors" | "details">(
+    "shelf"
+  );
+  const [authorQuery, setAuthorQuery] = useState("");
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [newColor, setNewColor] = useState<string>(
@@ -85,6 +96,8 @@ export function ShelfSwitcher({
     if (!open || isCompactDrawer) {
       setCreating(false);
       setError(null);
+      setAuthorQuery("");
+      if (!open) setPopoverTab("shelf");
       return;
     }
 
@@ -155,12 +168,14 @@ export function ShelfSwitcher({
   };
 
   const isFiltered = activeScope.kind !== "all";
-  const triggerLabel =
-    activeScope.kind === "collection"
-      ? activeCollection?.name || "Collection"
-      : activeScope.kind === "genre"
-        ? activeScope.genre
-        : "All Books";
+  const triggerLabel = formatShelfScopeLabel(activeScope, collections);
+
+  const filteredAuthors = useMemo(() => {
+    const list = facets?.authorCounts || [];
+    const q = authorQuery.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((a) => a.author.toLowerCase().includes(q));
+  }, [facets?.authorCounts, authorQuery]);
 
   return (
     <div ref={triggerRef} className="relative flex shrink-0 items-center">
@@ -226,9 +241,11 @@ export function ShelfSwitcher({
           collections={collections}
           collectionCounts={collectionCounts}
           genreCounts={genreCounts}
+          facets={facets}
           activeScope={activeScope}
           onSelectScope={onSelectScope}
           onCreateCollection={onCreateCollection}
+          onOpenAutoCategorize={onOpenAutoCategorize}
           activeTab={activeTab}
           tabCounts={tabCounts}
           onSelectTab={onSelectTab}
@@ -258,20 +275,268 @@ export function ShelfSwitcher({
             }}
             className="motion-popover fixed left-1/2 z-[60] w-[min(calc(100vw-24px),340px)] -translate-x-1/2 overflow-y-auto rounded-2xl border border-[var(--rule)] bg-[var(--sheet)] p-3 shadow-[var(--shadow-card)]"
           >
-          <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-2.5">
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--hairline)] pb-2.5">
             <span className="lbl text-[10.5px] text-[var(--muted)]">
               SHELF VIEW
             </span>
-            <button
-              type="button"
-              onClick={() => onOpenChange(false)}
-              aria-label="Close shelf switcher"
-              className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
-            >
-              <X size={13} weight="bold" />
-            </button>
+            <div className="flex items-center gap-1">
+              {onOpenAutoCategorize && (
+                <button
+                  type="button"
+                  data-testid="shelf-auto-categorize-btn"
+                  onClick={() => {
+                    onOpenChange(false);
+                    onOpenAutoCategorize();
+                  }}
+                  className="lbl inline-flex h-7 items-center gap-1 rounded-full bg-[var(--cobalt-soft)] px-2.5 text-[10px] text-[var(--cobalt)] transition-colors hover:bg-[var(--cobalt)] hover:text-white"
+                >
+                  <Sparkle size={11} weight="fill" />
+                  Auto-Categorize
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onOpenChange(false)}
+                aria-label="Close shelf switcher"
+                className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+              >
+                <X size={13} weight="bold" />
+              </button>
+            </div>
           </div>
 
+          {/* Facet switcher tabs: Shelf (Collections & Genres) | Authors | Details */}
+          {facets && (
+            <div
+              role="tablist"
+              aria-label="Shelf category dimensions"
+              className="mt-2 grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface)] p-1"
+            >
+              {(
+                [
+                  { id: "shelf", label: "Shelves" },
+                  { id: "authors", label: "Authors" },
+                  { id: "details", label: "Details" }
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={popoverTab === t.id}
+                  data-testid={`shelf-switcher-tab-${t.id}`}
+                  onClick={() => setPopoverTab(t.id)}
+                  className={`lbl h-7 rounded-lg text-[10px] transition-colors ${
+                    popoverTab === t.id
+                      ? "bg-[var(--sheet)] text-[var(--ink)] shadow-xs"
+                      : "text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {popoverTab === "authors" && facets ? (
+            <div className="mt-2.5 space-y-2">
+              {facets.authorCounts.length > 6 && (
+                <input
+                  value={authorQuery}
+                  onChange={(e) => setAuthorQuery(e.target.value)}
+                  placeholder="Filter authors..."
+                  aria-label="Filter authors"
+                  className="h-8 w-full rounded-lg border border-[var(--rule)] bg-[var(--paper)] px-2.5 text-xs text-[var(--ink)]"
+                />
+              )}
+              {filteredAuthors.length === 0 ? (
+                <p className="px-2 py-4 text-center text-xs text-[var(--muted)]">
+                  No matching authors.
+                </p>
+              ) : (
+                <ul className="space-y-0.5">
+                  {filteredAuthors.map(({ author, count }) => {
+                    const selected =
+                      activeScope.kind === "author" &&
+                      activeScope.author.toLowerCase() === author.toLowerCase();
+                    return (
+                      <li key={author}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectScope({ kind: "author", author });
+                            onOpenChange(false);
+                          }}
+                          className={`flex w-full items-center justify-between rounded-xl px-3 py-1.5 text-left text-sm transition-colors ${
+                            selected
+                              ? "bg-[var(--surface)] font-medium text-[var(--ink)]"
+                              : "text-[var(--ink)] hover:bg-[var(--surface)]/70"
+                          }`}
+                        >
+                          <span className="truncate">{author}</span>
+                          <span className="ml-2 flex shrink-0 items-center gap-2">
+                            <span className="mono text-xs text-[var(--muted)]">
+                              {count}
+                            </span>
+                            {selected && (
+                              <Check
+                                size={13}
+                                weight="bold"
+                                className="text-[var(--cobalt)]"
+                              />
+                            )}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          ) : popoverTab === "details" && facets ? (
+            <div className="mt-2.5 space-y-3">
+              {facets.formatCounts.length > 0 && (
+                <div>
+                  <span className="lbl block px-1 text-[10px] text-[var(--muted)]">
+                    FORMAT
+                  </span>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {facets.formatCounts.map(({ format, label, count }) => {
+                      const selected =
+                        activeScope.kind === "format" &&
+                        activeScope.format === format;
+                      return (
+                        <button
+                          key={format}
+                          type="button"
+                          onClick={() => {
+                            onSelectScope({ kind: "format", format });
+                            onOpenChange(false);
+                          }}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                            selected
+                              ? "border-[var(--cobalt)] bg-[var(--cobalt-soft)] font-medium text-[var(--cobalt)]"
+                              : "border-[var(--hairline)] bg-[var(--paper)]/70 text-[var(--ink)] hover:border-[var(--rule)]"
+                          }`}
+                        >
+                          <span>{label}</span>
+                          <span className="mono text-[10px] opacity-70">
+                            {count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {facets.languageCounts.length > 0 && (
+                <div className="border-t border-[var(--hairline)] pt-2.5">
+                  <span className="lbl block px-1 text-[10px] text-[var(--muted)]">
+                    LANGUAGE
+                  </span>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {facets.languageCounts.map(({ language, label, count }) => {
+                      const selected =
+                        activeScope.kind === "language" &&
+                        activeScope.language === language;
+                      return (
+                        <button
+                          key={language}
+                          type="button"
+                          onClick={() => {
+                            onSelectScope({ kind: "language", language });
+                            onOpenChange(false);
+                          }}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                            selected
+                              ? "border-[var(--cobalt)] bg-[var(--cobalt-soft)] font-medium text-[var(--cobalt)]"
+                              : "border-[var(--hairline)] bg-[var(--paper)]/70 text-[var(--ink)] hover:border-[var(--rule)]"
+                          }`}
+                        >
+                          <span>{label}</span>
+                          <span className="mono text-[10px] opacity-70">
+                            {count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {facets.decadeCounts.length > 0 && (
+                <div className="border-t border-[var(--hairline)] pt-2.5">
+                  <span className="lbl block px-1 text-[10px] text-[var(--muted)]">
+                    PUBLICATION ERA
+                  </span>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {facets.decadeCounts.map(({ decade, count }) => {
+                      const selected =
+                        activeScope.kind === "decade" &&
+                        activeScope.decade === decade;
+                      return (
+                        <button
+                          key={decade}
+                          type="button"
+                          onClick={() => {
+                            onSelectScope({ kind: "decade", decade });
+                            onOpenChange(false);
+                          }}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                            selected
+                              ? "border-[var(--cobalt)] bg-[var(--cobalt-soft)] font-medium text-[var(--cobalt)]"
+                              : "border-[var(--hairline)] bg-[var(--paper)]/70 text-[var(--ink)] hover:border-[var(--rule)]"
+                          }`}
+                        >
+                          <span>{decade}</span>
+                          <span className="mono text-[10px] opacity-70">
+                            {count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {facets.lengthCounts.length > 0 && (
+                <div className="border-t border-[var(--hairline)] pt-2.5">
+                  <span className="lbl block px-1 text-[10px] text-[var(--muted)]">
+                    BOOK LENGTH
+                  </span>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {facets.lengthCounts.map(({ length, label, count }) => {
+                      const selected =
+                        activeScope.kind === "length" &&
+                        activeScope.length === length;
+                      return (
+                        <button
+                          key={length}
+                          type="button"
+                          onClick={() => {
+                            onSelectScope({ kind: "length", length });
+                            onOpenChange(false);
+                          }}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                            selected
+                              ? "border-[var(--cobalt)] bg-[var(--cobalt-soft)] font-medium text-[var(--cobalt)]"
+                              : "border-[var(--hairline)] bg-[var(--paper)]/70 text-[var(--ink)] hover:border-[var(--rule)]"
+                          }`}
+                        >
+                          <span>{label}</span>
+                          <span className="mono text-[10px] opacity-70">
+                            {count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
           {/* All Books */}
           <button
             type="button"
@@ -478,6 +743,8 @@ export function ShelfSwitcher({
                 })}
               </ul>
             </div>
+          )}
+            </>
           )}
         </div>,
         document.body

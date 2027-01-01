@@ -8,6 +8,7 @@ import {
   unlockLibrary
 } from "./helpers";
 
+const isIsolatedExternalServer = Boolean(process.env.VERIFY_BASE_URL);
 const lifecycle = createDataSnapshotLifecycle();
 
 function readPngDimensions(buf: Buffer): { width: number; height: number } {
@@ -39,14 +40,30 @@ async function openWrapUpFromNav(page: Page) {
 }
 
 test.describe.serial("Reading Wrap-Up Story Deck, Overview & 1080x1920 PNG Export", () => {
-  test.beforeAll(() => lifecycle.beforeAll());
-  test.afterAll(() => lifecycle.afterAll());
+  test.beforeAll(() => {
+    if (!isIsolatedExternalServer) lifecycle.beforeAll();
+  });
+  test.afterAll(() => {
+    if (!isIsolatedExternalServer) lifecycle.afterAll();
+  });
 
   test("seeds library data, navigates all 6 Story slides, switches themes & periods, persists goal in Overview, and exports 1080x1920 PNGs", async ({
     page
   }, testInfo) => {
-    const guard = attachRuntimeGuards(page);
-    await unlockLibrary(page);
+    await page.route("**/stats/count.js", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/javascript",
+        body: ""
+      })
+    );
+    const origin = process.env.VERIFY_BASE_URL || "http://127.0.0.1:3015";
+    const guard = attachRuntimeGuards(page, { originPrefix: origin });
+    await unlockLibrary(
+      page,
+      process.env.VERIFY_PASSWORD || undefined,
+      process.env.VERIFY_USERNAME || undefined
+    );
 
     const now = new Date();
     const currentYear = now.getFullYear();
@@ -221,116 +238,15 @@ test.describe.serial("Reading Wrap-Up Story Deck, Overview & 1080x1920 PNG Expor
       }
     };
 
-    // Pause auto-play so slide stepping assertions stay deterministic, then verify theme defaults to Wrapped
-    const autoplayToggle = modal.getByTestId("wrap-up-autoplay-toggle");
-    await expect(autoplayToggle).toBeVisible();
-    await autoplayToggle.click();
-
-    const themeToggle = modal.getByTestId("wrap-up-theme-toggle");
-    await expect(themeToggle).toContainText("Wrapped");
-
-    // Slide 1: Opening (Wrapped vibrant theme)
-    const slide1 = modal.getByTestId("wrap-up-slide-opening");
-    await expect(slide1).toBeVisible();
-    await expect(slide1).toContainText(/BOOK(S)? FINISHED/i);
-    await expect(slide1).toContainText(/Pages turned/i);
-    await expect(slide1).toContainText(/YEARLY GOAL/i);
-    await assertNoHorizontalOverflow(page, "Wrap-Up Slide 1 Opening");
-    await downloadAndVerifyPng("wrap-up-vibrant-1-opening.png");
-
-    // Slide 2: Reading Aura, Persona & Genres (Wrapped vibrant theme)
-    await modal.getByTestId("wrap-up-next-slide").click();
-    const slide2 = modal.getByTestId("wrap-up-slide-persona");
-    await expect(slide2).toBeVisible();
-    await expect(slide2).toContainText(/READING PERSONA/i);
-    await expect(slide2).toContainText(/TOP GENRES/i);
-    await expect(slide2).toContainText(/Literary Fiction/i);
-    await assertNoHorizontalOverflow(page, "Wrap-Up Slide 2 Persona");
-    await downloadAndVerifyPng("wrap-up-vibrant-2-persona.png");
-
-    // Slide 3: Bookshelf Mosaic & Standouts
-    await modal.getByTestId("wrap-up-next-slide").click();
-    const slide3 = modal.getByTestId("wrap-up-slide-mosaic");
-    await expect(slide3).toBeVisible();
-    await expect(slide3).toContainText(/THE BOOKSHELF MOSAIC/i);
-    await expect(slide3).toContainText("The Quiet Archive");
-    await expect(slide3).toContainText("Notes from a Greenhouse");
-    await assertNoHorizontalOverflow(page, "Wrap-Up Slide 3 Mosaic");
-
-    // Slide 4: Rhythm & Peak
-    await modal.getByTestId("wrap-up-next-slide").click();
-    const slide4 = modal.getByTestId("wrap-up-slide-rhythm");
-    await expect(slide4).toBeVisible();
-    await expect(slide4).toContainText(/READING RHYTHM & PEAK/i);
-    await expect(slide4).toContainText(/STREAK/i);
-    await expect(slide4).toContainText(/PACE/i);
-    await assertNoHorizontalOverflow(page, "Wrap-Up Slide 4 Rhythm");
-
-    // Slide 5: Lines You Kept (and cycle kept lines)
-    await modal.getByTestId("wrap-up-next-slide").click();
-    const slide5 = modal.getByTestId("wrap-up-slide-lines");
-    await expect(slide5).toBeVisible();
-    await expect(slide5).toContainText(/LINES YOU KEPT/i);
-    await expect(slide5).toContainText(
-      /We read in order to notice what the quiet light leaves behind|Every quiet room holds the echo of its favorite books/i
-    );
-    const cycleBtn = modal.getByTestId("wrap-up-cycle-line");
-    await expect(cycleBtn).toContainText(/Next line \(1\/\d+\)/);
-    await cycleBtn.click();
-    await expect(cycleBtn).toContainText(/Next line \(2\/\d+\)/);
-    await assertNoHorizontalOverflow(page, "Wrap-Up Slide 5 Lines");
-
-    // Slide 6: Final Wrap-Up Poster (Wrapped vibrant PNG export + cycle Paper & Night themes)
-    await modal.getByTestId("wrap-up-next-slide").click();
-    const slide6 = modal.getByTestId("wrap-up-slide-poster");
-    await expect(slide6).toBeVisible();
-    await expect(slide6).toContainText(/KEEPSAKE POSTER/i);
-    await expect(slide6).toContainText(/TOP GENRE/i);
-    await expect(slide6).toContainText(/READING PERSONA/i);
-    await assertNoHorizontalOverflow(page, "Wrap-Up Slide 6 Poster Wrapped");
-    await downloadAndVerifyPng("wrap-up-vibrant-6-poster.png");
-
-    // Cycle themes: Wrapped -> Paper -> Night -> Wrapped
-    await themeToggle.click();
-    await expect(themeToggle).toContainText("Paper");
-    await expect(modal.locator("[data-theme='paper']")).toBeVisible();
-    await assertNoHorizontalOverflow(page, "Wrap-Up Slide 6 Poster Paper");
-
-    await themeToggle.click();
-    await expect(themeToggle).toContainText("Night");
-    await expect(modal.locator("[data-theme='night']")).toBeVisible();
-    await assertNoHorizontalOverflow(page, "Wrap-Up Slide 6 Poster Night");
-    await downloadAndVerifyPng("wrap-up-slide-6-poster-night.png");
-
-    await themeToggle.click();
-    await expect(themeToggle).toContainText("Wrapped");
-
-    // Switch Period: Month -> All Time -> Year
-    const periodGroup = modal.getByRole("group", {
-      name: "Wrap-up period type"
-    });
-    await periodGroup.getByRole("button", { name: "Month", exact: true }).click();
-    await expect(slide6).toContainText(/Monthly Wrap-Up/i);
-    await assertNoHorizontalOverflow(page, "Wrap-Up Month period");
-
-    await periodGroup
-      .getByRole("button", { name: "All Time", exact: true })
-      .click();
-    await expect(modal).toContainText("All-Time Shelf");
-    await expect(slide6).toContainText(/Complete Archive/i);
-    await assertNoHorizontalOverflow(page, "Wrap-Up All Time period");
-
-    await periodGroup.getByRole("button", { name: "Year", exact: true }).click();
-    await expect(modal).toContainText(`${currentYear} Year in Review`);
-
-    // Switch to Overview mode, update Yearly Goal, reload, and verify persistence
-    await modal.getByTestId("wrap-up-mode-overview").click();
+    // Default view is the calm editorial Reading Almanac (overview), zero confetti/neon
     const overview = modal.getByTestId("wrap-up-overview");
     await expect(overview).toBeVisible();
-    await expect(overview.getByTestId("wrap-up-aura-banner")).toBeVisible();
     await expect(overview).toContainText("The Quiet Archive");
-    await assertNoHorizontalOverflow(page, "Wrap-Up Overview");
+    await expect(overview).toContainText("Notes from a Greenhouse");
+    await expect(overview).toContainText("Lines You Kept");
+    await assertNoHorizontalOverflow(page, "Wrap-Up Editorial Almanac");
 
+    // Update Yearly Goal inline from Almanac and verify persistence
     const goalSaved = page.waitForResponse(
       (r) =>
         r.url().includes("/api/library") &&
@@ -342,13 +258,96 @@ test.describe.serial("Reading Wrap-Up Story Deck, Overview & 1080x1920 PNG Expor
     await goalSaved;
     await expect(overview).toContainText(/of 24 books/i);
 
+    // Switch to Print Cards mode and step through all 6 archival cards (Paper & Night)
+    await modal.getByTestId("wrap-up-mode-story").click();
+
+    const themeToggle = modal.getByTestId("wrap-up-theme-toggle");
+    await expect(themeToggle).toContainText("Paper");
+
+    // Card 1: Almanac Cover
+    const slide1 = modal.getByTestId("wrap-up-slide-opening");
+    await expect(slide1).toBeVisible();
+    await expect(slide1).toContainText(/BOOK(S)? FINISHED/i);
+    await expect(slide1).toContainText(/PAGES TURNED/i);
+    await expect(slide1).toContainText(/YEARLY GOAL/i);
+    await assertNoHorizontalOverflow(page, "Wrap-Up Card 1 Opening");
+    await downloadAndVerifyPng("wrap-up-paper-1-opening.png");
+
+    // Card 2: Genres & Taste
+    await modal.getByTestId("wrap-up-next-slide").click();
+    const slide2 = modal.getByTestId("wrap-up-slide-persona");
+    await expect(slide2).toBeVisible();
+    await expect(slide2).toContainText(/READING PROFILE/i);
+    await expect(slide2).toContainText(/TOP GENRES/i);
+    await expect(slide2).toContainText(/Literary Fiction/i);
+    await assertNoHorizontalOverflow(page, "Wrap-Up Card 2 Persona");
+
+    // Card 3: Cover Collage
+    await modal.getByTestId("wrap-up-next-slide").click();
+    const slide3 = modal.getByTestId("wrap-up-slide-mosaic");
+    await expect(slide3).toBeVisible();
+    await expect(slide3).toContainText(/THE BOOKSHELF COLLAGE/i);
+    await expect(slide3).toContainText("The Quiet Archive");
+    await assertNoHorizontalOverflow(page, "Wrap-Up Card 3 Mosaic");
+
+    // Card 4: Reading Rhythm
+    await modal.getByTestId("wrap-up-next-slide").click();
+    const slide4 = modal.getByTestId("wrap-up-slide-rhythm");
+    await expect(slide4).toBeVisible();
+    await expect(slide4).toContainText(/READING RHYTHM/i);
+    await expect(slide4).toContainText(/STREAK/i);
+    await expect(slide4).toContainText(/PACE/i);
+    await assertNoHorizontalOverflow(page, "Wrap-Up Card 4 Rhythm");
+
+    // Card 5: Commonplace Lines You Kept
+    await modal.getByTestId("wrap-up-next-slide").click();
+    const slide5 = modal.getByTestId("wrap-up-slide-lines");
+    await expect(slide5).toBeVisible();
+    await expect(slide5).toContainText(/LINES YOU KEPT/i);
+    await expect(slide5).toContainText(
+      /We read in order to notice what the quiet light leaves behind|Every quiet room holds the echo of its favorite books/i
+    );
+    const cycleBtn = modal.getByTestId("wrap-up-cycle-line");
+    await expect(cycleBtn).toContainText(/Next line \(1\/\d+\)/);
+    await cycleBtn.click();
+    await expect(cycleBtn).toContainText(/Next line \(2\/\d+\)/);
+    await assertNoHorizontalOverflow(page, "Wrap-Up Card 5 Lines");
+
+    // Card 6: Colophon Poster (Paper -> Night toggle + 1080x1920 PNG export)
+    await modal.getByTestId("wrap-up-next-slide").click();
+    const slide6 = modal.getByTestId("wrap-up-slide-poster");
+    await expect(slide6).toBeVisible();
+    await expect(slide6).toContainText(/COLOPHON POSTER/i);
+    await expect(slide6).toContainText(/TOP GENRE/i);
+    await downloadAndVerifyPng("wrap-up-paper-6-poster.png");
+
+    await themeToggle.click();
+    await expect(themeToggle).toContainText("Night");
+    await expect(modal.locator("[data-theme='night']")).toBeVisible();
+    await downloadAndVerifyPng("wrap-up-night-6-poster.png");
+
+    // Switch Period: Month -> All Time -> Year
+    const periodGroup = modal.getByRole("group", {
+      name: "Wrap-up period type"
+    });
+    await periodGroup.getByRole("button", { name: "Month", exact: true }).click();
+    await assertNoHorizontalOverflow(page, "Wrap-Up Month period");
+
+    await periodGroup
+      .getByRole("button", { name: "All Time", exact: true })
+      .click();
+    await expect(modal).toContainText("All-Time Shelf");
+    await assertNoHorizontalOverflow(page, "Wrap-Up All Time period");
+
+    await periodGroup.getByRole("button", { name: "Year", exact: true }).click();
+    await expect(modal).toContainText(`${currentYear} Year in Review`);
+
     await modal.getByRole("button", { name: "Close reading wrap-up" }).click();
     await expect(modal).toBeHidden();
 
-    // Reload and confirm updated Yearly Goal persisted
+    // Reload and confirm updated Yearly Goal persisted in default Almanac
     await page.reload({ waitUntil: "load" });
     await openWrapUpFromNav(page);
-    await modal.getByTestId("wrap-up-mode-overview").click();
     await expect(modal.getByTestId("wrap-up-overview")).toContainText(
       /of 24 books/i
     );

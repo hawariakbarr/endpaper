@@ -25,6 +25,7 @@ import { BookCoverGraphic, BookSpineGraphic } from "@/components/BookArtwork";
 import { ShelfGalleryViews } from "@/components/ShelfGalleryViews";
 import { ShelfStyleSwitcher } from "@/components/ShelfStyleSwitcher";
 import { ShelfSwitcher } from "@/components/ShelfSwitcher";
+import { shelfScopeKey, type ShelfFacetCounts } from "@/lib/categorization";
 import { spineThicknessScale } from "@/lib/spine";
 
 interface Bookshelf3DProps {
@@ -33,6 +34,7 @@ interface Bookshelf3DProps {
   collections: Collection[];
   collectionCounts: Record<string, number>;
   genreCounts: Array<{ genre: BookGenre; count: number }>;
+  facets: ShelfFacetCounts;
   activeScope: ShelfScope;
   switcherOpen: boolean;
   onSwitcherOpenChange: (open: boolean) => void;
@@ -41,6 +43,7 @@ interface Bookshelf3DProps {
     name: string;
     color?: string;
   }) => Promise<Collection>;
+  onOpenAutoCategorize: () => void;
   activeTab: ShelfTabId;
   tabCounts: Record<ShelfTabId, number>;
   shelfStyle: ShelfStyle;
@@ -68,11 +71,13 @@ export function Bookshelf3D({
   collections,
   collectionCounts,
   genreCounts,
+  facets,
   activeScope,
   switcherOpen,
   onSwitcherOpenChange,
   onSelectScope,
   onCreateCollection,
+  onOpenAutoCategorize,
   activeTab,
   tabCounts,
   shelfStyle,
@@ -139,12 +144,7 @@ export function Bookshelf3D({
     wheelSnapTimer: null as number | null
   });
 
-  const scopeKey =
-    activeScope.kind === "collection"
-      ? `col:${activeScope.collectionId}`
-      : activeScope.kind === "genre"
-        ? `genre:${activeScope.genre}`
-        : "all";
+  const scopeKey = shelfScopeKey(activeScope);
 
   // Reset shelf scroll when tab/scope/book list shape changes
   useEffect(() => {
@@ -569,6 +569,7 @@ export function Bookshelf3D({
           collections={collections}
           collectionCounts={collectionCounts}
           genreCounts={genreCounts}
+          facets={facets}
           activeScope={activeScope}
           activeTab={activeTab}
           tabCounts={tabCounts}
@@ -577,6 +578,7 @@ export function Bookshelf3D({
           onSelectScope={onSelectScope}
           onSelectTab={onSelectTab}
           onCreateCollection={onCreateCollection}
+          onOpenAutoCategorize={onOpenAutoCategorize}
         />
         <div className="tabs-divider" aria-hidden="true" />
         <div className="tabs-scroll">

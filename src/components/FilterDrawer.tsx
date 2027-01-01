@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Drawer } from "@base-ui/react/drawer";
-import { Books, Check, Plus, X } from "@phosphor-icons/react";
+import { Books, Check, Plus, Sparkle, X } from "@phosphor-icons/react";
 import type {
   BookGenre,
   Collection,
@@ -11,7 +11,8 @@ import type {
 } from "@/types/library";
 import {
   COLLECTION_DOT_SWATCHES,
-  DEFAULT_COLLECTION_COLOR
+  DEFAULT_COLLECTION_COLOR,
+  type ShelfFacetCounts
 } from "@/lib/categorization";
 
 export const COMPACT_FILTER_DRAWER_QUERY =
@@ -61,12 +62,14 @@ export interface FilterDrawerProps {
   collections: Collection[];
   collectionCounts: Record<string, number>;
   genreCounts: Array<{ genre: BookGenre; count: number }>;
+  facets?: ShelfFacetCounts;
   activeScope: ShelfScope;
   onSelectScope: (scope: ShelfScope) => void;
   onCreateCollection?: (input: {
     name: string;
     color?: string;
   }) => Promise<Collection>;
+  onOpenAutoCategorize?: () => void;
   activeTab?: ShelfTabId;
   tabCounts?: Record<ShelfTabId, number>;
   onSelectTab?: (tab: ShelfTabId) => void;
@@ -90,9 +93,11 @@ export function FilterDrawer({
   collections,
   collectionCounts,
   genreCounts,
+  facets,
   activeScope,
   onSelectScope,
   onCreateCollection,
+  onOpenAutoCategorize,
   activeTab,
   tabCounts,
   onSelectTab,
@@ -505,6 +510,172 @@ export function FilterDrawer({
                     </ul>
                   </section>
                 )}
+
+                {/* Auto-Categorize CTA & Automatic Facets (Authors, Format, Language, Era, Length) */}
+                {onOpenAutoCategorize && (
+                  <section className="border-t border-[var(--hairline)] pt-4">
+                    <button
+                      type="button"
+                      data-testid="shelf-auto-categorize-btn"
+                      onClick={() => {
+                        onOpenChange(false);
+                        onOpenAutoCategorize();
+                      }}
+                      className="lbl flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--cobalt)]/30 bg-[var(--cobalt-soft)] px-4 text-[11px] text-[var(--cobalt)]"
+                    >
+                      <Sparkle size={14} weight="fill" />
+                      Auto-Categorize Shelf (AI + Rules)
+                    </button>
+                  </section>
+                )}
+
+                {facets && facets.authorCounts.length > 0 && (
+                  <section
+                    aria-label="Authors"
+                    className="border-t border-[var(--hairline)] pt-4"
+                  >
+                    <span className="lbl block px-1 text-[10px] text-[var(--muted)]">
+                      AUTHORS
+                    </span>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {facets.authorCounts.slice(0, 14).map(({ author, count }) => {
+                        const selected =
+                          activeScope.kind === "author" &&
+                          activeScope.author.toLowerCase() ===
+                            author.toLowerCase();
+                        return (
+                          <button
+                            key={author}
+                            type="button"
+                            onClick={() => {
+                              onSelectScope(
+                                selected
+                                  ? { kind: "all" }
+                                  : { kind: "author", author }
+                              );
+                              if (closeOnSelectScope) onOpenChange(false);
+                            }}
+                            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3 text-xs ${
+                              selected
+                                ? "border-[var(--cobalt)] bg-[var(--cobalt-soft)] font-medium text-[var(--cobalt)]"
+                                : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)]"
+                            }`}
+                          >
+                            <span className="max-w-[160px] truncate">
+                              {author}
+                            </span>
+                            <span className="mono text-[10px] opacity-70">
+                              {count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {facets &&
+                  (facets.formatCounts.length > 0 ||
+                    facets.decadeCounts.length > 0 ||
+                    facets.lengthCounts.length > 0) && (
+                    <section
+                      aria-label="Book details"
+                      className="space-y-3 border-t border-[var(--hairline)] pt-4"
+                    >
+                      <span className="lbl block px-1 text-[10px] text-[var(--muted)]">
+                        FORMAT, ERA & LENGTH
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {facets.formatCounts.map(({ format, label, count }) => {
+                          const selected =
+                            activeScope.kind === "format" &&
+                            activeScope.format === format;
+                          return (
+                            <button
+                              key={`fmt-${format}`}
+                              type="button"
+                              onClick={() => {
+                                onSelectScope(
+                                  selected
+                                    ? { kind: "all" }
+                                    : { kind: "format", format }
+                                );
+                                if (closeOnSelectScope) onOpenChange(false);
+                              }}
+                              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3 text-xs ${
+                                selected
+                                  ? "border-[var(--cobalt)] bg-[var(--cobalt-soft)] font-medium text-[var(--cobalt)]"
+                                  : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)]"
+                              }`}
+                            >
+                              <span>{label}</span>
+                              <span className="mono text-[10px] opacity-70">
+                                {count}
+                              </span>
+                            </button>
+                          );
+                        })}
+                        {facets.decadeCounts.map(({ decade, count }) => {
+                          const selected =
+                            activeScope.kind === "decade" &&
+                            activeScope.decade === decade;
+                          return (
+                            <button
+                              key={`dec-${decade}`}
+                              type="button"
+                              onClick={() => {
+                                onSelectScope(
+                                  selected
+                                    ? { kind: "all" }
+                                    : { kind: "decade", decade }
+                                );
+                                if (closeOnSelectScope) onOpenChange(false);
+                              }}
+                              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3 text-xs ${
+                                selected
+                                  ? "border-[var(--cobalt)] bg-[var(--cobalt-soft)] font-medium text-[var(--cobalt)]"
+                                  : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)]"
+                              }`}
+                            >
+                              <span>{decade}</span>
+                              <span className="mono text-[10px] opacity-70">
+                                {count}
+                              </span>
+                            </button>
+                          );
+                        })}
+                        {facets.lengthCounts.map(({ length, label, count }) => {
+                          const selected =
+                            activeScope.kind === "length" &&
+                            activeScope.length === length;
+                          return (
+                            <button
+                              key={`len-${length}`}
+                              type="button"
+                              onClick={() => {
+                                onSelectScope(
+                                  selected
+                                    ? { kind: "all" }
+                                    : { kind: "length", length }
+                                );
+                                if (closeOnSelectScope) onOpenChange(false);
+                              }}
+                              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3 text-xs ${
+                                selected
+                                  ? "border-[var(--cobalt)] bg-[var(--cobalt-soft)] font-medium text-[var(--cobalt)]"
+                                  : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)]"
+                              }`}
+                            >
+                              <span>{label}</span>
+                              <span className="mono text-[10px] opacity-70">
+                                {count}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
               </div>
             </Drawer.Content>
 
