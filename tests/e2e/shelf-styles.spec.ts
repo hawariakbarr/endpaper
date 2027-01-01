@@ -292,7 +292,19 @@ test.describe("Shelf Styles — scrolling, reachability, switching, and persiste
     await expect(page.getByTestId("book-detail-header")).toBeVisible();
     await page.keyboard.press("Escape");
 
-    // 5. AUTO-CATEGORIZE FACETS (Authors & Details tabs) + Auto-Categorize Rules modal
+    // 5. CONTINUE READING PILL -> 1 click opens Read tab directly
+    const continuePill = page.getByTestId("continue-reading-pill");
+    await expect(continuePill).toBeVisible();
+    await page.getByTestId("continue-reading-btn").click();
+    await expect(page.getByTestId("book-detail-header")).toBeVisible();
+    await expect(page.getByTestId("book-read-tab-btn")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("book-detail-header")).toBeHidden();
+
+    // 6. AUTO-CATEGORIZE FACETS (Authors & Details tabs) + Auto-Categorize Rules modal
     await page.getByTestId("shelf-switcher-trigger").click();
     await expect(page.getByTestId("shelf-switcher-popover")).toBeVisible();
     await page.getByTestId("shelf-switcher-tab-authors").click();

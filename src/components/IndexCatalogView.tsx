@@ -8,6 +8,7 @@ import {
   MagnifyingGlass,
   PencilSimple,
   Plus,
+  Sparkle,
   Star,
   Trash,
   X
@@ -27,6 +28,7 @@ import {
   computeCategoryCounts,
   DEFAULT_COLLECTION_COLOR,
   filterBooksForShelfView,
+  formatShelfScopeLabel,
   getBookCollectionIds,
   normalizeBookGenre
 } from "@/lib/categorization";
@@ -61,6 +63,7 @@ interface IndexCatalogViewProps {
   onOpenBook: (book: Book) => void;
   onJumpToShelf: (book: Book) => void;
   onOpenAddModal: () => void;
+  onOpenAutoCategorize?: () => void;
   onBulkAction?: (
     bookIds: string[],
     action:
@@ -98,6 +101,7 @@ export function IndexCatalogView({
   onOpenBook,
   onJumpToShelf,
   onOpenAddModal,
+  onOpenAutoCategorize,
   onBulkAction
 }: IndexCatalogViewProps) {
   const [query, setQuery] = useState("");
@@ -138,10 +142,11 @@ export function IndexCatalogView({
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [bulkNotice, setBulkNotice] = useState<string | null>(null);
 
-  const { collectionCounts, genreCounts } = useMemo(
+  const shelfFacets = useMemo(
     () => computeCategoryCounts(books, collections),
     [books, collections]
   );
+  const { collectionCounts, genreCounts } = shelfFacets;
 
   const collectionMap = useMemo(
     () => new Map(collections.map((c) => [c.id, c])),
@@ -159,11 +164,18 @@ export function IndexCatalogView({
   const effectiveGenreFilter: BookGenre | "all" =
     shelfScope.kind === "genre" ? shelfScope.genre : genreFilter;
 
+  const isExtraFacetScope =
+    shelfScope.kind === "author" ||
+    shelfScope.kind === "format" ||
+    shelfScope.kind === "language" ||
+    shelfScope.kind === "decade" ||
+    shelfScope.kind === "length";
+
   const activeFilterCount =
     (activeTab !== "all" ? 1 : 0) +
     (formatFilter !== "all" ? 1 : 0) +
     (effectiveGenreFilter !== "all" ? 1 : 0) +
-    (shelfScope.kind === "collection" ? 1 : 0);
+    (shelfScope.kind === "collection" || isExtraFacetScope ? 1 : 0);
 
   const handleSelectGenreFromFilter = (val: BookGenre | "all") => {
     if (shelfScope.kind === "collection") {
@@ -358,6 +370,17 @@ export function IndexCatalogView({
                 }`}
               >
                 {selectMode ? "Done selecting" : "Select"}
+              </button>
+            )}
+            {onOpenAutoCategorize && (
+              <button
+                type="button"
+                data-testid="index-auto-categorize-btn"
+                onClick={onOpenAutoCategorize}
+                className="lbl box-btn h-10 gap-1.5 px-3.5 text-[var(--cobalt)]"
+              >
+                <Sparkle size={13} weight="fill" />
+                <span className="hidden sm:inline">Auto-Categorize</span>
               </button>
             )}
             <button
@@ -815,7 +838,7 @@ export function IndexCatalogView({
               onChange={(e) =>
                 handleSelectGenreFromFilter(e.target.value as BookGenre | "all")
               }
-              className="filter-inline-desktop stationery-input h-11 px-3 text-sm sm:w-52"
+              className="filter-inline-desktop stationery-input h-11 px-3 text-sm sm:w-44"
             >
               <option value="all">All genres</option>
               {dropdownGenreCounts.map(({ genre, count }) => (
@@ -824,7 +847,48 @@ export function IndexCatalogView({
                 </option>
               ))}
             </select>
+
+            {shelfFacets.authorCounts.length > 0 && (
+              <select
+                aria-label="Filter by author"
+                data-testid="index-author-filter"
+                value={shelfScope.kind === "author" ? shelfScope.author : "all"}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setGenreFilter("all");
+                  onSelectScope(
+                    val === "all" ? { kind: "all" } : { kind: "author", author: val }
+                  );
+                }}
+                className="filter-inline-desktop stationery-input h-11 px-3 text-sm sm:w-44"
+              >
+                <option value="all">All authors</option>
+                {shelfFacets.authorCounts.map(({ author, count }) => (
+                  <option key={author} value={author}>
+                    {author} ({count})
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
+
+          {/* Active automatic facet badge (Author / Format / Language / Era / Length) */}
+          {isExtraFacetScope && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="index-active-facet-chip"
+                onClick={() => onSelectScope({ kind: "all" })}
+                className="lbl inline-flex h-7 items-center gap-1.5 rounded-full bg-[var(--cobalt-soft)] px-3 text-[10.5px] text-[var(--cobalt)]"
+              >
+                <span>
+                  {shelfScope.kind.toUpperCase()}:{" "}
+                  {formatShelfScopeLabel(shelfScope, collections)}
+                </span>
+                <X size={11} weight="bold" />
+              </button>
+            </div>
+          )}
 
           {/* Mobile / iPad / Tablet Active Filter Summary Pills */}
           {activeFilterCount > 0 && (
@@ -927,12 +991,14 @@ export function IndexCatalogView({
             collections={collections}
             collectionCounts={collectionCounts}
             genreCounts={dropdownGenreCounts}
+            facets={shelfFacets}
             activeScope={shelfScope}
             onSelectScope={(scope) => {
               setGenreFilter("all");
               onSelectScope(scope);
             }}
             onCreateCollection={onCreateCollection}
+            onOpenAutoCategorize={onOpenAutoCategorize}
             activeTab={activeTab}
             tabCounts={tabCounts}
             onSelectTab={onSelectTab}
