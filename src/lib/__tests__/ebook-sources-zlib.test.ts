@@ -217,7 +217,37 @@ describe("Z-Library EAPI client", () => {
         "application/x-www-form-urlencoded"
       );
       expect(String(init.body)).toContain("message=verity");
-      expect(String(init.body)).toContain("order=bestmatch");
+      expect(String(init.body)).toContain("order=popular");
+      expect(String(init.body)).toContain("extensions%5B%5D=epub");
+      expect(String(init.body)).toContain("extensions%5B%5D=pdf");
+    });
+
+    it("cleans MARC/bracketed author noise so Harry Potter Z-Library EPUBs attach to Open Library cards", async () => {
+      const matches = parseZlibSearchPayload({
+        success: 1,
+        books: [
+          {
+            id: 70001,
+            hash: "abc123",
+            title: "Harry Potter & the Goblet of Fire",
+            author: "J.K. Rowling [Potter, Harry & Fire, the Goblet of]",
+            extension: "epub",
+            filesizeString: "1.79 MB",
+            language: "English"
+          },
+          {
+            id: 70002,
+            hash: "def456",
+            title: "Harry Potter and the Philosopher's Stone #1",
+            author: "Rowling, J. K., author",
+            extension: "epub",
+            filesizeString: "761 KB",
+            language: "English"
+          }
+        ]
+      });
+      expect(matches[0].authors).toEqual(["J.K. Rowling"]);
+      expect(matches[1].authors).toEqual(["Rowling, J. K."]);
     });
 
     it("degrades silently to [] on network error", async () => {

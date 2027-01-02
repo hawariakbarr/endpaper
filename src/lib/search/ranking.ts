@@ -351,7 +351,7 @@ export function promoteUnmatchedEbookMatches(
   candidates: BookSearchCandidate[],
   discovered: EbookMatch[],
   resolveSourceMeta: (match: EbookMatch) => SourceMetaEntry,
-  maxTotal = 12,
+  maxTotal = 20,
   rawQuery = ""
 ): BookSearchCandidate[] {
   if (discovered.length === 0) return candidates.slice(0, maxTotal);
@@ -377,6 +377,10 @@ export function promoteUnmatchedEbookMatches(
     return resolveSourceMeta(a).priority - resolveSourceMeta(b).priority;
   });
 
+  const queryTokens = rawQuery.trim() ? tokenizeSearchText(rawQuery, 2) : [];
+  const minStandaloneRelevance =
+    queryTokens.length >= 2 ? 2.0 : queryTokens.length === 1 ? 0.1 : 0;
+
   const grouped = new Map<string, BookSearchCandidate>();
   let idx = 0;
 
@@ -384,6 +388,13 @@ export function promoteUnmatchedEbookMatches(
     if (attachedUrls.has(match.downloadUrl)) continue;
     const title = match.title?.trim();
     if (!title) continue;
+    if (
+      minStandaloneRelevance > 0 &&
+      match.source !== "personal_opds" &&
+      scoreMatchQueryRelevance(match, rawQuery) < minStandaloneRelevance
+    ) {
+      continue;
+    }
     const authors =
       match.authors && match.authors.length > 0
         ? match.authors

@@ -186,15 +186,18 @@ export function extractQueryIsbn(
  * Normalizes "Last, First" author strings to "First Last".
  */
 export function normalizeAuthorName(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return "";
-  const parts = trimmed.split(",");
+  const cleaned = raw
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/,\s*(?:author|illustrator|translator|editor)\b.*$/i, "")
+    .trim();
+  if (!cleaned) return "";
+  const parts = cleaned.split(",");
   if (parts.length === 2) {
     const last = parts[0].trim();
     const first = parts[1].trim();
     if (first && last) return `${first} ${last}`;
   }
-  return trimmed;
+  return cleaned;
 }
 
 function normalizedAuthorTokens(rawAuthor: string): string[] {
@@ -286,7 +289,9 @@ export function extractVolumeTag(rawTitle: string): string | undefined {
 export function extractBaseTitle(rawTitle: string): string {
   const withoutParens = rawTitle
     .replace(/\([^)]*\)/g, " ")
-    .replace(/\[[^\]]*\]/g, " ");
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\s+#\d+\b/g, " ")
+    .replace(/&/g, " and ");
   const beforeSubtitle =
     withoutParens.split(/\s*(?::|—|–|\s-\s)\s*/)[0] || withoutParens;
   return normalizeSearchText(beforeSubtitle);

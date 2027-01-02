@@ -416,10 +416,10 @@ export async function searchBooksHybrid(
     };
   }
 
-  const totalBudgetMs = opts.totalBudgetMs ?? 7000;
+  const totalBudgetMs = opts.totalBudgetMs ?? 9000;
   const fanoutBudgetMs = Math.max(
     150,
-    Math.min(5000, totalBudgetMs > 1500 ? totalBudgetMs - 1200 : totalBudgetMs)
+    Math.min(7000, totalBudgetMs > 1500 ? totalBudgetMs - 1200 : totalBudgetMs)
   );
   const aiTimeoutMs = Math.min(opts.aiTimeoutMs ?? 4500, fanoutBudgetMs);
 
@@ -478,7 +478,7 @@ export async function searchBooksHybrid(
             const fastMerged = promoteUnmatchedLegalMatches(
               fastAttached,
               localCatalogHits,
-              12,
+              20,
               query
             );
             if (fastMerged.length > 0) {
@@ -626,7 +626,7 @@ export async function searchBooksHybrid(
       const merged = promoteUnmatchedLegalMatches(
         attached,
         legalEbooks,
-        12,
+        20,
         query
       );
 
