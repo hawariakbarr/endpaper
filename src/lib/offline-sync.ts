@@ -59,7 +59,7 @@ function writeQueue(entries: OfflineProgressEntry[]): void {
       storage.setItem(QUEUE_KEY, JSON.stringify(entries));
     }
   } catch {
-    // storage full / private mode — best effort
+    // Ignore storage quota or private-mode write failures.
   }
 }
 
@@ -133,7 +133,6 @@ export async function flushOfflineProgressQueue(
       } else if (res.status >= 500 || res.status === 408 || res.status === 429) {
         remaining.push(entry);
       }
-      // 400/401/403/404 are non-retryable — drop stale entry cleanly
     } catch {
       remaining.push(entry);
     }

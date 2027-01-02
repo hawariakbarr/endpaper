@@ -5,8 +5,7 @@ import { getAiConfig } from "@/lib/ai";
 import {
   collectCommonplaceEntries,
   recommendNextReadsDeterministic,
-  searchCommonplaceEntries,
-  type ReadNextMood
+  searchCommonplaceEntries
 } from "@/lib/commonplace";
 import { getLibrarySnapshot } from "@/lib/storage";
 
@@ -154,7 +153,6 @@ export async function POST(request: Request) {
       });
     }
 
-    // Deterministic offline/fallback answer citing exact matching passages
     const fallbackAnswer =
       matches.length > 0
         ? `Found ${matches.length} matching ${matches.length === 1 ? "passage" : "passages"} across your notes, starting with "${matches[0].bookTitle}". Review the cited excerpts below.`
@@ -167,8 +165,7 @@ export async function POST(request: Request) {
     });
   }
 
-  // mode === "recommend": What Should I Read Next?
-  const mood = body.mood as ReadNextMood;
+  const mood = body.mood;
   const ranked = recommendNextReadsDeterministic(snapshot.books, {
     mood,
     prompt: body.prompt,
@@ -239,7 +236,7 @@ export async function POST(request: Request) {
         });
       }
     } catch {
-      // Fall back cleanly to deterministic ranking below
+      // Fall back to deterministic ranking below.
     }
   }
 

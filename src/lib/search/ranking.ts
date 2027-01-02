@@ -215,13 +215,11 @@ export function mergeAndRankCandidates(
     const c = cluster.candidate;
     let score = cluster.rrfScore;
 
-    // 1. Exact ISBN-13 boost
     const candIsbn13 = normalizeIsbn13(c.isbn);
     if (queryIsbn && candIsbn13 && candIsbn13 === queryIsbn.isbn13) {
       score += 10.0;
     }
 
-    // 2. Title & author relevance boost
     if (normQuery) {
       const normTitle = normalizeSearchText(c.title);
       const baseTitle = extractBaseTitle(c.title);
@@ -253,7 +251,6 @@ export function mergeAndRankCandidates(
       if (authorHits > 0) score += (authorHits / queryTokens.length) * 0.8;
     }
 
-    // 3. Mild tie-breaking metadata completeness boost
     if (c.coverUrl) score += 0.15;
     if (!isPlaceholderSynopsis(c.synopsis)) score += 0.1;
     if (c.source === "ai_resolved") score += 0.25;
