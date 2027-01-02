@@ -656,4 +656,84 @@ describe("Search engine redesign regression suite (Phases 1-4)", () => {
     expect(finalRes.candidates[0]?.title).toBe("Dune");
     expect(finalRes.candidates[0]?.ebookMatches?.length).toBeGreaterThanOrEqual(1);
   });
+
+  it("attaches ampersand, #N series-tagged, and MARC-author Z-Library EPUBs onto canonical Open Library cards", () => {
+    const attached = attachEbookMatchesToCandidates(
+      [
+        {
+          id: "ol-1",
+          title: "Harry Potter and the Philosopher's Stone",
+          authors: ["J. K. Rowling"],
+          synopsis: "Book 1",
+          categories: [],
+          source: "open_library"
+        },
+        {
+          id: "ol-4",
+          title: "Harry Potter and the Goblet of Fire",
+          authors: ["J. K. Rowling"],
+          synopsis: "Book 4",
+          categories: [],
+          source: "open_library"
+        }
+      ],
+      [
+        {
+          format: "epub",
+          source: "zlib",
+          label: "Z-Library · epub · 761 KB · English",
+          downloadUrl: "zlib:70002:def456",
+          title: "Harry Potter and the Philosopher's Stone #1",
+          authors: ["Rowling, J. K., author"]
+        },
+        {
+          format: "epub",
+          source: "zlib",
+          label: "Z-Library · epub · 1.79 MB · English",
+          downloadUrl: "zlib:70001:abc123",
+          title: "Harry Potter & the Goblet of Fire",
+          authors: ["J.K. Rowling [Potter, Harry & Fire, the Goblet of]"]
+        }
+      ]
+    );
+
+    expect(attached[0]?.ebookMatches?.map((m) => m.downloadUrl)).toContain("zlib:70002:def456");
+    expect(attached[1]?.ebookMatches?.map((m) => m.downloadUrl)).toContain("zlib:70001:abc123");
+
+    const promoted = promoteUnmatchedLegalMatches(
+      attached,
+      [
+        {
+          format: "epub",
+          source: "standard_ebooks",
+          label: "Free EPUB · Standard Ebooks",
+          downloadUrl: "https://standardebooks.org/ebooks/spoon-river.epub",
+          title: "Spoon River Anthology",
+          authors: ["Edgar Lee Masters"]
+        },
+        {
+          format: "epub",
+          source: "wikisource",
+          label: "Free EPUB · Wikisource",
+          downloadUrl: "https://ws-export.wmcloud.org/?page=Potter_George",
+          title: "Alumni Oxonienses/Potter, George",
+          authors: ["Unknown Author"]
+        },
+        {
+          format: "epub",
+          source: "zlib",
+          label: "Z-Library · epub · 633 KB · English",
+          downloadUrl: "zlib:70003:ghi789",
+          title: "Harry Potter and The Cursed Child",
+          authors: ["J.K. Rowling"]
+        }
+      ],
+      12,
+      "harry potter"
+    );
+
+    expect(promoted.some((c) => c.title === "Spoon River Anthology")).toBe(false);
+    expect(promoted.some((c) => c.title.includes("Alumni Oxonienses"))).toBe(false);
+    expect(promoted.some((c) => c.title === "Harry Potter and The Cursed Child")).toBe(true);
+  });
 });

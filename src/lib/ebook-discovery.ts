@@ -774,13 +774,13 @@ export async function discoverLegalEbooks(
           )
         : Promise.resolve([]),
       safeIsRegistryEnabled("zlib")
-        ? runAdapter(() => searchZlib(query, cap(2500), budget.signal))
+        ? runAdapter(() => searchZlib(query, cap(3500), budget.signal))
         : Promise.resolve([]),
       safeIsRegistryEnabled("welib")
         ? runAdapter(() => searchWelib(query, cap(2500), budget.signal))
         : Promise.resolve([]),
       safeIsRegistryEnabled("libgen")
-        ? runAdapter(() => searchLibgen(query, cap(4000), budget.signal))
+        ? runAdapter(() => searchLibgen(query, cap(6500), budget.signal))
         : Promise.resolve([])
     ]);
 

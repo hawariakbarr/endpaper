@@ -129,8 +129,13 @@ function parseYearValue(raw?: number | string): number | undefined {
 function parseAuthors(raw?: string): string[] {
   if (!raw || !raw.trim()) return ["Unknown Author"];
   const parts = raw
+    .replace(/\[[^\]]*\]/g, " ")
     .split(/;+/)
-    .map((s) => s.trim())
+    .map((s) =>
+      s
+        .replace(/,\s*(?:author|illustrator|translator|editor)\b.*$/i, "")
+        .trim()
+    )
     .filter(Boolean);
   return parts.length > 0 ? parts : ["Unknown Author"];
 }
@@ -210,19 +215,20 @@ export function parseZlibSearchPayload(json: unknown): EbookMatch[] {
 
 export async function searchZlib(
   query: string,
-  timeoutMs = 2500,
+  timeoutMs = 3500,
   signal?: AbortSignal
 ): Promise<EbookMatch[]> {
   const trimmed = query.trim();
   if (!trimmed || signal?.aborted) return [];
 
   try {
-    const body = new URLSearchParams({
-      message: trimmed,
-      order: "bestmatch",
-      page: "1",
-      limit: "10"
-    }).toString();
+    const params = new URLSearchParams();
+    params.append("message", trimmed);
+    params.append("order", "popular");
+    params.append("page", "1");
+    params.append("limit", "15");
+    params.append("extensions[]", "epub");
+    params.append("extensions[]", "pdf");
 
     const res = await fetchWithTimeout(
       `${getZlibDomain()}/eapi/book/search`,
@@ -233,13 +239,16 @@ export async function searchZlib(
           source: "android",
           "Content-Type": "application/x-www-form-urlencoded"
         },
-        body
+        body: params.toString()
       },
       timeoutMs
     );
     if (!res.ok) return [];
     const data: unknown = await res.json();
-    return parseZlibSearchPayload(data).slice(0, 10);
+    const parsed = parseZlibSearchPayload(data);
+    const epubs = parsed.filter((m) => m.format === "epub");
+    const pdfs = parsed.filter((m) => m.format === "pdf");
+    return [...epubs, ...pdfs].slice(0, 10);
   } catch {
     return [];
   }
