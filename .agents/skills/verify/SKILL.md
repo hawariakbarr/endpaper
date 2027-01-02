@@ -11,11 +11,13 @@ Read the [feature map](./features/README.md) before driving a feature.
 
 ## Launch
 
-Ensure a current production build exists (`.next/BUILD_ID`):
+Ensure an isolated verification build exists (`.next-verify/BUILD_ID`) without overwriting live production `.next`:
 
 ```bash
-npm run build
+npm run build:verify
 ```
+
+(`verify-endpaper.mjs` automatically prefers `.next-verify` when present and falls back to `.next` in CI.)
 
 Start an isolated verification instance with an empty disposable `.data/` directory and a unique `RUN_ID` and port (`!= 3000`):
 
