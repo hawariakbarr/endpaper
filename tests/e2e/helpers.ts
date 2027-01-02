@@ -111,6 +111,13 @@ export async function unlockLibrary(
   password = readPasscodeFromEnv(),
   identifier = readOwnerUsernameFromEnv()
 ) {
+  await page.route("**/stats/count.js", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/javascript",
+      body: ""
+    })
+  );
   await page.goto("/", { waitUntil: "load" });
   const identifierInput = page.locator("#auth-identifier");
   const passwordInput = page.locator("#auth-password");

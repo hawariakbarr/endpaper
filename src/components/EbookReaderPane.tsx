@@ -1,61 +1,22 @@
 "use client";
 
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ArrowsIn,
-  ArrowsOut,
-  BookmarkSimple,
-  BookOpenText,
-  CaretLeft,
-  CaretRight,
-  Columns,
-  Eye,
-  EyeSlash,
-  HighlighterCircle,
-  List,
-  MagnifyingGlass,
-  MagnifyingGlassMinus,
-  MagnifyingGlassPlus,
-  Note,
-  NotePencil,
-  PencilSimple,
-  Plus,
-  Quotes,
-  SlidersHorizontal,
-  SpeakerHigh,
-  TextUnderline,
-  Timer,
-  Translate,
-  Trash,
-  UploadSimple,
-  X
-} from "@phosphor-icons/react";
 import type {
   AnnotationColor,
   AnnotationStyle,
   Book,
-  BookQuote,
-  EbookAttachJobSnapshot,
   EbookFormat,
-  PdfConversionJobSnapshot,
-  PdfConversionMode,
   PdfNormalizedRect,
   ReaderAnnotation
 } from "@/types/library";
-import { DownloadProgressBar } from "@/components/DownloadProgressBar";
 import { deleteCachedEbook, loadEbookWithCache } from "@/lib/ebook-cache";
 import { sanitizeEpubBuffer } from "@/lib/epub-sanitize";
 import {
   getAnnotationNotes,
-  getAnnotationStyleKind,
-  groupAnnotationsByLocation
+  getAnnotationStyleKind
 } from "@/lib/reader-annotations";
 import {
   PDF_ZOOM_DEFAULT,
-  PDF_ZOOM_MAX,
-  PDF_ZOOM_MIN,
-  PDF_ZOOM_STEP,
   clampPdfZoomMultiplier,
   computePdfFitScale,
   computePinchScrollOffsets,
@@ -66,19 +27,11 @@ import {
 import {
   classifyKindleTapZone,
   loadReaderPrefs,
-  READER_COMFORT_PRESETS,
   resolveIframeViewportX,
   saveReaderPrefs,
-  type ReaderFontFamily,
-  type ReaderLineHeight,
-  type ReaderMargins,
   type ReaderPrefs,
   type ReaderTheme
 } from "@/lib/reader-prefs";
-import {
-  estimateRemainingReadingMinutes,
-  formatRemainingReadingTime
-} from "@/lib/offline-sync";
 import {
   addReaderBookmark,
   loadReaderBookmarks,
@@ -99,291 +52,23 @@ import {
   type UploadProgressSnapshot
 } from "@/lib/upload-xhr";
 import {
-  formatDownloadMetricsLine,
-  formatStageLabel
-} from "@/lib/download-format";
-import {
-  formatAttachJobStatus,
-  isTerminalAttachStatus
-} from "@/lib/ebook-attach-poll";
-import { UploadProgressCard } from "@/components/UploadProgressCard";
+  READER_THEMES,
+  SEPIA_CHROME_STYLE,
+  acquireUnloadShim,
+  getAnnotationStyle,
+  type EbookReaderPaneProps,
+  type ReaderDrawerTab,
+  type ReaderProgressUpdate,
+  type TocItem
+} from "@/components/reader/reader-constants";
+import { ReaderBottomBar } from "@/components/reader/ReaderBottomBar";
+import { ReaderDrawer } from "@/components/reader/ReaderDrawer";
+import { ReaderEmptyState } from "@/components/reader/ReaderEmptyState";
+import { ReaderOverlays } from "@/components/reader/ReaderOverlays";
+import { ReaderToolbar } from "@/components/reader/ReaderToolbar";
+import { ReaderViewport } from "@/components/reader/ReaderViewport";
 
-type ReaderDrawerTab =
-  | "chapters"
-  | "highlights"
-  | "bookmarks"
-  | "quotes"
-  | "search"
-  | "dictionary";
-
-const ANNOTATION_PALETTE: Array<{
-  id: AnnotationColor;
-  label: string;
-  swatch: string;
-  lightFill: string;
-  lightOpacity: string;
-  darkFill: string;
-  darkOpacity: string;
-  border: string;
-}> = [
-  {
-    id: "amber",
-    label: "Amber",
-    swatch: "#E0A82E",
-    lightFill: "#F2C14E",
-    lightOpacity: "0.34",
-    darkFill: "#F2C14E",
-    darkOpacity: "0.28",
-    border: "#B7791F"
-  },
-  {
-    id: "sage",
-    label: "Sage",
-    swatch: "#5F8D6B",
-    lightFill: "#6EA37B",
-    lightOpacity: "0.30",
-    darkFill: "#7EA48A",
-    darkOpacity: "0.28",
-    border: "#4D6B57"
-  },
-  {
-    id: "terracotta",
-    label: "Terracotta",
-    swatch: "#C66B49",
-    lightFill: "#D47753",
-    lightOpacity: "0.28",
-    darkFill: "#DC8868",
-    darkOpacity: "0.28",
-    border: "#B85D3B"
-  },
-  {
-    id: "cobalt",
-    label: "Cobalt",
-    swatch: "#4F74A8",
-    lightFill: "#5C85BE",
-    lightOpacity: "0.28",
-    darkFill: "#729BD4",
-    darkOpacity: "0.28",
-    border: "#34598F"
-  },
-  {
-    id: "rose",
-    label: "Rose",
-    swatch: "#C56B82",
-    lightFill: "#D97F96",
-    lightOpacity: "0.30",
-    darkFill: "#E08CA2",
-    darkOpacity: "0.28",
-    border: "#9E465E"
-  }
-];
-
-function hexToRgba(hex: string, alpha: string): string {
-  const clean = hex.replace("#", "");
-  if (clean.length !== 6) return hex;
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-
-function getAnnotationStyle(color: AnnotationColor, theme: ReaderTheme) {
-  const entry =
-    ANNOTATION_PALETTE.find((c) => c.id === color) || ANNOTATION_PALETTE[0];
-  const isNight = theme === "night";
-  const fill = isNight ? entry.darkFill : entry.lightFill;
-  const opacity = isNight ? entry.darkOpacity : entry.lightOpacity;
-  return {
-    ...entry,
-    fill,
-    opacity,
-    fillRgba: hexToRgba(fill, opacity),
-    mixBlendMode: isNight ? "screen" : "multiply"
-  };
-}
-
-interface TocItem {
-  label: string;
-  href: string;
-}
-
-export interface ReaderProgressUpdate {
-  bookmark: string;
-  percent: number;
-  currentPage?: number;
-  pageCount?: number;
-  format?: EbookFormat;
-}
-
-interface EbookReaderPaneProps {
-  book: Book;
-  defaultTheme: "paper" | "night";
-  splitView: boolean;
-  focusMode: boolean;
-  timerRunning: boolean;
-  onToggleSplitView: () => void;
-  onToggleFocusMode: () => void;
-  onKindleModeChange?: (active: boolean) => void;
-  onCloseSheet?: () => void;
-  onStartTimer: () => void;
-  onBookUpdated: (book: Book) => void;
-  onProgressSync: (update: ReaderProgressUpdate) => void;
-  onSaveQuote: (quote: {
-    text: string;
-    location?: string;
-    cfi?: string;
-    pageNumber?: number;
-  }) => void;
-  savedQuotes?: BookQuote[];
-  annotations?: ReaderAnnotation[];
-  onUpsertAnnotation?: (
-    bookId: string,
-    input: {
-      format: "epub" | "pdf";
-      color: AnnotationColor;
-      style?: AnnotationStyle;
-      text: string;
-      note?: string;
-      location?: string;
-      cfiRange?: string;
-      pageNumber?: number;
-      rects?: PdfNormalizedRect[];
-    }
-  ) => Promise<ReaderAnnotation>;
-  onUpdateAnnotation?: (
-    bookId: string,
-    annotationId: string,
-    patch: {
-      color?: AnnotationColor;
-      style?: AnnotationStyle;
-      note?: string;
-      addNoteText?: string;
-      updateNote?: { id: string; text: string };
-      deleteNoteId?: string;
-    }
-  ) => Promise<ReaderAnnotation>;
-  onDeleteAnnotation?: (bookId: string, annotationId: string) => Promise<void>;
-  pendingJumpAnnotation?: {
-    annotationId: string;
-    cfiRange?: string;
-    pageNumber?: number;
-    nonce: number;
-  } | null;
-  onJumpAnnotationHandled?: () => void;
-  activeDownloadJob?: EbookAttachJobSnapshot | null;
-  downloadClockNow?: number;
-  onCancelDownloadJob?: (job: EbookAttachJobSnapshot) => void;
-  cancellingDownloadJob?: boolean;
-  hasSourcePdf?: boolean;
-  viewingFormat?: EbookFormat;
-  onSwitchFormat?: (format: EbookFormat) => void;
-  pdfConversionEnabled?: boolean;
-  activeConversionJob?: PdfConversionJobSnapshot | null;
-  onStartConversion?: (mode: PdfConversionMode) => void;
-  onCancelConversion?: () => void;
-}
-
-const READER_THEMES: Record<
-  ReaderTheme,
-  { bg: string; fg: string; muted: string; label: string }
-> = {
-  paper: {
-    bg: "#FAF8F3",
-    fg: "#231F1B",
-    muted: "#787168",
-    label: "Paper"
-  },
-  sepia: {
-    bg: "#F3E9D2",
-    fg: "#382B1E",
-    muted: "#7D684E",
-    label: "Sepia"
-  },
-  night: {
-    bg: "#1A1715",
-    fg: "#EFE9DF",
-    muted: "#A49B8F",
-    label: "Night"
-  }
-};
-
-const SEPIA_CHROME_STYLE: CSSProperties = {
-  "--paper": "#EADEC2",
-  "--sheet": "#F3E9D2",
-  "--surface": "#EBDFC4",
-  "--ink": "#382B1E",
-  "--muted": "#7D684E",
-  "--hairline": "rgba(56, 43, 30, 0.11)",
-  "--rule": "rgba(56, 43, 30, 0.16)"
-} as CSSProperties;
-
-function formatFileSize(bytes?: number): string {
-  if (!bytes) return "";
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-// Reference-counted shim redirecting epubjs's legacy `window.addEventListener("unload")`
-// onto modern `pagehide` so Chromium Permissions-Policy stays clean, Safari BFCache works,
-// and React StrictMode concurrent mounts never clobber each other or leak listeners.
-let unloadShimDepth = 0;
-let savedWindowAddEventListener: typeof window.addEventListener | null = null;
-const capturedPagehideBuckets: Array<
-  Array<{
-    listener: EventListenerOrEventListenerObject;
-    options?: boolean | AddEventListenerOptions;
-  }>
-> = [];
-
-function acquireUnloadShim(): {
-  release: () => void;
-  cleanupCapturedListeners: () => void;
-} {
-  const bucket: Array<{
-    listener: EventListenerOrEventListenerObject;
-    options?: boolean | AddEventListenerOptions;
-  }> = [];
-  capturedPagehideBuckets.push(bucket);
-
-  if (unloadShimDepth === 0) {
-    savedWindowAddEventListener = window.addEventListener.bind(window);
-    window.addEventListener = ((
-      type: string,
-      listener: EventListenerOrEventListenerObject,
-      options?: boolean | AddEventListenerOptions
-    ) => {
-      if (type === "unload") {
-        const activeBucket =
-          capturedPagehideBuckets[capturedPagehideBuckets.length - 1];
-        activeBucket?.push({ listener, options });
-        return savedWindowAddEventListener!("pagehide", listener, options);
-      }
-      return savedWindowAddEventListener!(type, listener, options);
-    }) as typeof window.addEventListener;
-  }
-  unloadShimDepth++;
-
-  let released = false;
-  return {
-    release: () => {
-      if (released) return;
-      released = true;
-      const idx = capturedPagehideBuckets.indexOf(bucket);
-      if (idx >= 0) capturedPagehideBuckets.splice(idx, 1);
-      unloadShimDepth = Math.max(0, unloadShimDepth - 1);
-      if (unloadShimDepth === 0 && savedWindowAddEventListener) {
-        window.addEventListener = savedWindowAddEventListener;
-        savedWindowAddEventListener = null;
-      }
-    },
-    cleanupCapturedListeners: () => {
-      for (const entry of bucket) {
-        window.removeEventListener("pagehide", entry.listener, entry.options);
-      }
-      bucket.length = 0;
-    }
-  };
-}
+export type { ReaderProgressUpdate } from "@/components/reader/reader-constants";
 
 export function EbookReaderPane({
   book,
@@ -860,36 +545,54 @@ export function EbookReaderPane({
   useEffect(() => {
     if (book.ebookFormat !== "epub" || !epubContainerRef.current) return;
     let resizeTimer: number | null = null;
+    let resizeRaf: number | null = null;
     const el = epubContainerRef.current;
     let lastW = el.clientWidth;
     let lastH = el.clientHeight;
+    let lastAppliedAt = 0;
+
+    const applyResizeNow = () => {
+      const nextW = el.clientWidth;
+      const nextH = el.clientHeight;
+      if (nextW < 100 || nextH < 100) return;
+      if (Math.abs(nextW - lastW) < 2 && Math.abs(nextH - lastH) < 2) return;
+      lastW = nextW;
+      lastH = nextH;
+      lastAppliedAt = Date.now();
+      try {
+        epubRenditionRef.current?.resize?.(nextW, nextH);
+        const cfi =
+          epubRenditionRef.current?.location?.start?.cfi ||
+          currentEpubCfiRef.current ||
+          undefined;
+        if (cfi) {
+          void epubRenditionRef.current?.display?.(cfi);
+        }
+        requestAnimationFrame(() => recomputeEpubNoteBadgesRef.current());
+      } catch {
+        // ignore if rendition is mid-destroy
+      }
+    };
+
     const scheduleEpubResize = () => {
       const w = el.clientWidth;
       const h = el.clientHeight;
       if (w < 100 || h < 100) return;
       if (Math.abs(w - lastW) < 2 && Math.abs(h - lastH) < 2) return;
-      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = null;
+      }
+      if (Date.now() - lastAppliedAt > 200 && resizeRaf === null) {
+        resizeRaf = requestAnimationFrame(() => {
+          resizeRaf = null;
+          applyResizeNow();
+        });
+        return;
+      }
       resizeTimer = window.setTimeout(() => {
         resizeTimer = null;
-        const nextW = el.clientWidth;
-        const nextH = el.clientHeight;
-        if (nextW < 100 || nextH < 100) return;
-        if (Math.abs(nextW - lastW) < 2 && Math.abs(nextH - lastH) < 2) return;
-        lastW = nextW;
-        lastH = nextH;
-        try {
-          epubRenditionRef.current?.resize?.(nextW, nextH);
-          const cfi =
-            epubRenditionRef.current?.location?.start?.cfi ||
-            currentEpubCfiRef.current ||
-            undefined;
-          if (cfi) {
-            void epubRenditionRef.current?.display?.(cfi);
-          }
-          requestAnimationFrame(() => recomputeEpubNoteBadgesRef.current());
-        } catch {
-          // ignore if rendition is mid-destroy
-        }
+        applyResizeNow();
       }, 140);
     };
     const observer = new ResizeObserver(scheduleEpubResize);
@@ -901,6 +604,7 @@ export function EbookReaderPane({
       window.removeEventListener("orientationchange", scheduleEpubResize);
       window.visualViewport?.removeEventListener("resize", scheduleEpubResize);
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
     };
   }, [book.ebookFormat]);
 
@@ -1782,7 +1486,9 @@ export function EbookReaderPane({
       setActiveAnnotation(null);
       setPendingNoteDraft(false);
       setAnnotationNoteInput("");
-      setSelectionMenuExpanded(false);
+      if (selectedPassageRef.current?.text !== text) {
+        setSelectionMenuExpanded(false);
+      }
       setSelectedPassage({
         text,
         location: `PDF p. ${pdfPage} / ${pdfNumPages}`,
@@ -3167,172 +2873,19 @@ export function EbookReaderPane({
       />
 
       {!book.ebookFormat ? (
-        /* Warm Tactile Empty State: Active Remote Download Progress OR Attach EPUB/PDF */
-        <div className="flex h-full w-full flex-1 overflow-y-auto overscroll-contain px-4 py-8">
-          <div className="stationery-card m-auto flex w-full max-w-2xl flex-col items-center p-6 text-center sm:p-10">
-            {(() => {
-              const isRemoteDownloading = Boolean(
-                activeDownloadJob &&
-                  !isTerminalAttachStatus(activeDownloadJob.status)
-              );
-
-              if (uploading && uploadProgress) {
-                return (
-                  <>
-                    <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--sage-soft)] text-[var(--sage)]">
-                      <BookOpenText size={26} />
-                    </div>
-                    <h3 className="serif mt-5 max-w-full text-2xl font-normal text-[var(--ink)] [overflow-wrap:anywhere]">
-                      Read {book.title} in your built-in reader
-                    </h3>
-                    <p className="mt-2 max-w-md text-sm leading-relaxed text-[var(--muted)]">
-                      Attach your own EPUB or PDF file (up to 150 MB). It stays
-                      private in your library, caches offline in your browser,
-                      syncs your page bookmark automatically, and saves
-                      highlights straight into your Quotes.
-                    </p>
-                    {error && (
-                      <p
-                        role="alert"
-                        className="mt-4 max-w-full rounded-xl bg-[var(--danger-soft)] px-4 py-2 text-xs text-[var(--danger)] [overflow-wrap:anywhere]"
-                      >
-                        {error}
-                      </p>
-                    )}
-                    <div className="mt-5 w-full">
-                      <UploadProgressCard
-                        fileName={uploadProgress.fileName}
-                        progress={uploadProgress.progress}
-                        ariaLabel={`Ebook upload progress for ${book.title}`}
-                        statusMessage={
-                          uploadProgress.progress.percent === 100
-                            ? "Validating and saving ebook..."
-                            : "Uploading file to your private library..."
-                        }
-                        onCancel={() => uploadAbortRef.current?.abort()}
-                        testId="reader-upload-progress"
-                      />
-                    </div>
-                  </>
-                );
-              }
-
-              if (isRemoteDownloading && activeDownloadJob) {
-                const metricsLine = formatDownloadMetricsLine({
-                  receivedBytes: activeDownloadJob.receivedBytes,
-                  totalBytes: activeDownloadJob.totalBytes,
-                  percent: activeDownloadJob.percent,
-                  speedBytesPerSec: activeDownloadJob.speedBytesPerSec
-                });
-
-                return (
-                  <>
-                    <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--cobalt-soft,rgba(79,116,168,0.12))] text-[var(--cobalt)]">
-                      <BookOpenText size={26} />
-                    </div>
-                    <h3 className="serif mt-5 max-w-full text-2xl font-normal text-[var(--ink)] [overflow-wrap:anywhere]">
-                      Downloading {book.title}
-                    </h3>
-                    <p className="mt-2 max-w-md text-sm leading-relaxed text-[var(--muted)]">
-                      Fetching your ebook to your private library. The reader
-                      will open automatically once the file finishes saving.
-                    </p>
-
-                    <div
-                      data-testid="reader-download-progress"
-                      className="mt-6 w-full max-w-md space-y-2.5 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-4 text-left"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span
-                          data-testid="reader-download-stage"
-                          className="lbl rounded-full border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 py-0.5 text-[10px] text-[var(--cobalt)]"
-                        >
-                          {formatStageLabel(activeDownloadJob.status)}
-                        </span>
-                        {metricsLine && (
-                          <span
-                            data-testid="reader-download-metrics"
-                            className="mono text-[11px] text-[var(--muted)]"
-                          >
-                            {metricsLine}
-                          </span>
-                        )}
-                      </div>
-
-                      <DownloadProgressBar
-                        ariaLabel={`Ebook download progress for ${book.title}`}
-                        totalBytes={activeDownloadJob.totalBytes}
-                        percent={activeDownloadJob.percent}
-                      />
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                        <p
-                          data-testid="reader-download-status"
-                          className="min-w-0 flex-1 text-xs text-[var(--muted)] [overflow-wrap:anywhere]"
-                        >
-                          {formatAttachJobStatus(
-                            activeDownloadJob,
-                            downloadClockNow
-                          )}
-                        </p>
-                        {onCancelDownloadJob && (
-                          <button
-                            type="button"
-                            disabled={cancellingDownloadJob}
-                            onClick={() => onCancelDownloadJob(activeDownloadJob)}
-                            data-testid="reader-download-cancel"
-                            className="lbl box-btn h-8 shrink-0 border-[var(--danger)]/40 px-3 text-[10.5px] text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-50"
-                          >
-                            <X size={12} weight="bold" />
-                            {cancellingDownloadJob ? "Cancelling..." : "Cancel"}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </>
-                );
-              }
-
-              return (
-                <>
-                  <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--sage-soft)] text-[var(--sage)]">
-                    <BookOpenText size={26} />
-                  </div>
-                  <h3 className="serif mt-5 max-w-full text-2xl font-normal text-[var(--ink)] [overflow-wrap:anywhere]">
-                    Read {book.title} in your built-in reader
-                  </h3>
-                  <p className="mt-2 max-w-md text-sm leading-relaxed text-[var(--muted)]">
-                    Attach your own EPUB or PDF file (up to 150 MB). It stays
-                    private in your library, caches offline in your browser,
-                    syncs your page bookmark automatically, and saves highlights
-                    straight into your Quotes.
-                  </p>
-
-                  {error && (
-                    <p
-                      role="alert"
-                      className="mt-4 max-w-full rounded-xl bg-[var(--danger-soft)] px-4 py-2 text-xs text-[var(--danger)] [overflow-wrap:anywhere]"
-                    >
-                      {error}
-                    </p>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={uploading}
-                    onClick={() => fileInputRef.current?.click()}
-                    className="lbl box-btn box-btn-solid mt-6 h-11 px-6"
-                  >
-                    <UploadSimple size={15} weight="bold" />
-                    Attach EPUB or PDF
-                  </button>
-                </>
-              );
-            })()}
-          </div>
-        </div>
+        <ReaderEmptyState
+          book={book}
+          uploading={uploading}
+          uploadProgress={uploadProgress}
+          error={error}
+          activeDownloadJob={activeDownloadJob}
+          downloadClockNow={downloadClockNow}
+          cancellingDownloadJob={cancellingDownloadJob}
+          onCancelUpload={() => uploadAbortRef.current?.abort()}
+          onCancelDownloadJob={onCancelDownloadJob}
+          onTriggerFilePicker={() => fileInputRef.current?.click()}
+        />
       ) : (
-        /* Active Built-in EPUB / PDF Reader */
         <div
           data-testid="reader-active-shell"
           data-theme={readerTheme === "night" ? "night" : "paper"}
@@ -3342,849 +2895,71 @@ export function EbookReaderPane({
             backgroundColor: activePalette.bg
           }}
         >
-          <div
-            className={
-              activeKindleMode
-                ? "pointer-events-none absolute top-0 right-0 left-0 z-40 flex flex-col [&>*]:pointer-events-auto"
-                : "flex shrink-0 flex-col"
-            }
-          >
-          {/* Reader Control Toolbar (container-responsive single row: zero overlap from 320px phones to desktop) */}
-          {(!activeKindleMode || showKindleUi) && (
-          <div
-            data-testid="reader-toolbar"
-            data-kindle-chrome="true"
-            className={`@container relative shrink-0 border-b border-[var(--hairline)] px-2 sm:px-4 ${
-              activeKindleMode
-                ? "bg-[var(--sheet)]/95 shadow-md backdrop-blur-md"
-                : "bg-[var(--sheet)]"
-            } ${
-              focusMode || activeKindleMode
-                ? "pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 sm:pt-[max(0.625rem,env(safe-area-inset-top))] sm:pb-2.5"
-                : "py-2 sm:py-2.5"
-            }`}
-          >
-            <div className="tabs-scroll flex min-w-0 items-center justify-between gap-1.5 overflow-x-auto @min-[480px]:gap-2">
-              <div className="flex shrink-0 items-center gap-1 @min-[480px]:gap-2">
-                {onCloseSheet && (focusMode || activeKindleMode) && (
-                  <button
-                    type="button"
-                    data-testid="reader-close-sheet"
-                    onClick={onCloseSheet}
-                    className="lbl box-btn h-8 w-8 shrink-0 px-0 @min-[480px]:w-auto @min-[480px]:px-2.5"
-                    aria-label="Return to shelf"
-                  >
-                    <CaretLeft size={13} weight="bold" />
-                    <span className="hidden @min-[480px]:inline">Shelf</span>
-                  </button>
-                )}
+          <ReaderToolbar
+            book={book}
+            readerTheme={readerTheme}
+            readerPrefs={readerPrefs}
+            fontSizePct={fontSizePct}
+            pdfZoomMultiplier={pdfZoomMultiplier}
+            activeKindleMode={activeKindleMode}
+            showKindleUi={showKindleUi}
+            kindleMode={kindleMode}
+            focusMode={focusMode}
+            splitView={splitView}
+            tocOpen={tocOpen}
+            hasTocItems={tocItems.length > 0}
+            fromCache={fromCache}
+            chapterLabel={chapterLabel}
+            currentEpubCfi={currentEpubCfi}
+            hasCurrentBookmark={Boolean(currentBookmarkMatch)}
+            autoTimerEnabled={autoTimerEnabled}
+            timerRunning={timerRunning}
+            uploading={uploading}
+            mobileSettingsOpen={mobileSettingsOpen}
+            hasSourcePdf={hasSourcePdf}
+            viewingFormat={viewingFormat}
+            pdfConversionEnabled={pdfConversionEnabled}
+            activeConversionJob={activeConversionJob}
+            onCloseSheet={onCloseSheet}
+            onToggleDrawer={(defaultTab) => {
+              if (!tocOpen) setDrawerTab(defaultTab);
+              setTocOpen((v) => !v);
+            }}
+            onToggleBookmark={handleToggleCurrentBookmark}
+            onUpdatePrefs={updatePrefs}
+            onAdjustPdfZoom={(updater) => {
+              pendingPinchScrollRef.current = null;
+              setPdfZoomMultiplier(updater);
+            }}
+            onResetPdfZoom={() => {
+              pendingPinchScrollRef.current = null;
+              setPdfZoomMultiplier(PDF_ZOOM_DEFAULT);
+            }}
+            onToggleAutoTimer={() => {
+              const next = !autoTimerEnabled;
+              setAutoTimerEnabled(next);
+              if (next && !timerRunning) onStartTimer();
+            }}
+            onToggleSplitView={() => {
+              if (activeKindleMode) {
+                updatePrefs({ distractFree: false });
+                setShowKindleUi(false);
+                setShowKindleAa(false);
+              }
+              onToggleSplitView();
+            }}
+            onToggleMobileSettings={() => setMobileSettingsOpen((v) => !v)}
+            onCloseMobileSettings={() => setMobileSettingsOpen(false)}
+            onToggleKindleMode={toggleKindleMode}
+            onToggleFocusMode={onToggleFocusMode}
+            onSwitchFormat={onSwitchFormat}
+            onFlushPendingProgress={flushPendingProgress}
+            onStartConversion={onStartConversion}
+            onCancelConversion={onCancelConversion}
+            onTriggerFilePicker={() => fileInputRef.current?.click()}
+            onRemoveEbook={() => void handleRemoveEbook()}
+          />
 
-                <button
-                  type="button"
-                  data-testid="reader-drawer-toggle"
-                  onClick={() => {
-                    if (!tocOpen) {
-                      setDrawerTab(
-                        book.ebookFormat === "epub" && tocItems.length > 0
-                          ? "chapters"
-                          : "bookmarks"
-                      );
-                    }
-                    setTocOpen((v) => !v);
-                  }}
-                  className="lbl box-btn h-8 w-8 shrink-0 px-0 @min-[480px]:w-auto @min-[480px]:px-3"
-                  aria-label="Toggle reader drawer"
-                  aria-expanded={tocOpen}
-                >
-                  <List size={14} />
-                  <span className="hidden @min-[480px]:inline">
-                    {book.ebookFormat === "epub" ? "Contents" : "Notes"}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="reader-bookmark-toggle"
-                  onClick={handleToggleCurrentBookmark}
-                  disabled={book.ebookFormat === "epub" && !currentEpubCfi}
-                  aria-pressed={Boolean(currentBookmarkMatch)}
-                  aria-label={
-                    currentBookmarkMatch
-                      ? "Remove bookmark on this page"
-                      : "Bookmark this page"
-                  }
-                  title={
-                    currentBookmarkMatch
-                      ? "Remove bookmark"
-                      : "Bookmark this page"
-                  }
-                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors ${
-                    currentBookmarkMatch
-                      ? "border-transparent bg-[var(--cobalt)] text-white"
-                      : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--cobalt)]"
-                  }`}
-                >
-                  <BookmarkSimple
-                    size={15}
-                    weight={currentBookmarkMatch ? "fill" : "regular"}
-                  />
-                </button>
-
-                <span className="lbl hidden shrink-0 rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10.5px] text-[var(--sage)] @min-[720px]:inline-flex">
-                  {book.ebookFormat.toUpperCase()}
-                  {book.ebookSizeBytes
-                    ? ` · ${formatFileSize(book.ebookSizeBytes)}`
-                    : ""}
-                  <span className="hidden @min-[1160px]:inline">
-                    {fromCache ? " · Offline ready" : ""}
-                  </span>
-                </span>
-
-                {hasSourcePdf && onSwitchFormat && (
-                  <div
-                    role="group"
-                    aria-label="Switch reading format"
-                    className="inline-flex shrink-0 items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        flushPendingProgress();
-                        onSwitchFormat("epub");
-                      }}
-                      className={`lbl rounded-full px-2 py-0.5 text-[10px] transition-colors ${
-                        (viewingFormat ?? book.ebookFormat) === "epub"
-                          ? "bg-[var(--ink)] text-[var(--sheet)]"
-                          : "text-[var(--muted)] hover:text-[var(--ink)]"
-                      }`}
-                    >
-                      EPUB
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        flushPendingProgress();
-                        onSwitchFormat("pdf");
-                      }}
-                      className={`lbl rounded-full px-2 py-0.5 text-[10px] transition-colors ${
-                        (viewingFormat ?? book.ebookFormat) === "pdf"
-                          ? "bg-[var(--ink)] text-[var(--sheet)]"
-                          : "text-[var(--muted)] hover:text-[var(--ink)]"
-                      }`}
-                    >
-                      Source PDF
-                    </button>
-                  </div>
-                )}
-
-                {!hasSourcePdf &&
-                  book.ebookFormat === "pdf" &&
-                  pdfConversionEnabled &&
-                  onStartConversion &&
-                  (!activeConversionJob ||
-                    activeConversionJob.status === "failed" ||
-                    activeConversionJob.status === "canceled") && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onStartConversion(
-                          book.genre === "Manga and Comics" ? "image" : "auto"
-                        )
-                      }
-                      className="lbl hidden shrink-0 rounded-full border border-[var(--sage)]/40 bg-[var(--sage-soft)] px-2.5 py-1 text-[10.5px] text-[var(--sage)] hover:bg-[var(--sage)] hover:text-white @min-[640px]:inline-flex"
-                    >
-                      {book.genre === "Manga and Comics"
-                        ? "Convert to Image EPUB"
-                        : "Convert to EPUB"}
-                    </button>
-                  )}
-
-                {chapterLabel && (
-                  <span className="hidden max-w-[180px] truncate text-xs text-[var(--muted)] @min-[1320px]:inline">
-                    {chapterLabel}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex shrink-0 items-center gap-1 @min-[480px]:gap-1.5">
-                {/* Typography / Zoom controls */}
-                {book.ebookFormat === "epub" ? (
-                  <div className="flex shrink-0 items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-0.5 @min-[480px]:px-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updatePrefs({
-                          fontSizePct: Math.max(85, fontSizePct - 10)
-                        })
-                      }
-                      className="h-8 px-2 text-xs text-[var(--ink)] @min-[480px]:px-2.5"
-                      aria-label="Decrease font size"
-                    >
-                      A-
-                    </button>
-                    <span className="mono px-0.5 text-[10px] text-[var(--muted)] @min-[480px]:px-1">
-                      {fontSizePct}%
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updatePrefs({
-                          fontSizePct: Math.min(155, fontSizePct + 10)
-                        })
-                      }
-                      className="h-8 px-2 text-xs text-[var(--ink)] @min-[480px]:px-2.5"
-                      aria-label="Increase font size"
-                    >
-                      A+
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex shrink-0 items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-0.5 @min-[480px]:px-1">
-                    <button
-                      type="button"
-                      disabled={pdfZoomMultiplier <= PDF_ZOOM_MIN}
-                      onClick={() => {
-                        pendingPinchScrollRef.current = null;
-                        setPdfZoomMultiplier((z) =>
-                          clampPdfZoomMultiplier(z - PDF_ZOOM_STEP)
-                        );
-                      }}
-                      className="flex h-8 w-6 items-center justify-center text-[var(--ink)] disabled:opacity-35 @min-[480px]:w-8"
-                      aria-label="Zoom out PDF"
-                    >
-                      <MagnifyingGlassMinus size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        pendingPinchScrollRef.current = null;
-                        setPdfZoomMultiplier(PDF_ZOOM_DEFAULT);
-                      }}
-                      className="mono flex h-8 items-center gap-1 px-1 text-[10.5px] text-[var(--ink)] hover:text-[var(--cobalt)] @min-[480px]:px-1.5"
-                      aria-label="Reset PDF zoom to fit width"
-                      title="Reset zoom to Fit Width"
-                    >
-                      <span>{Math.round(pdfZoomMultiplier * 100)}%</span>
-                      {Math.abs(pdfZoomMultiplier - PDF_ZOOM_DEFAULT) > 0.02 && (
-                        <span className="lbl hidden rounded-full bg-[var(--cobalt-soft)] px-1.5 py-0.5 text-[9px] text-[var(--cobalt)] @min-[480px]:inline">
-                          Fit
-                        </span>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={pdfZoomMultiplier >= PDF_ZOOM_MAX}
-                      onClick={() => {
-                        pendingPinchScrollRef.current = null;
-                        setPdfZoomMultiplier((z) =>
-                          clampPdfZoomMultiplier(z + PDF_ZOOM_STEP)
-                        );
-                      }}
-                      className="flex h-8 w-6 items-center justify-center text-[var(--ink)] disabled:opacity-35 @min-[480px]:w-8"
-                      aria-label="Zoom in PDF"
-                    >
-                      <MagnifyingGlassPlus size={14} />
-                    </button>
-                  </div>
-                )}
-
-                {/* Container-Responsive Inline Controls (progressive disclosure based on actual toolbar width) */}
-                <div className="hidden shrink-0 items-center gap-1.5 @min-[680px]:flex">
-                  {book.ebookFormat === "epub" && (
-                    <>
-                      <div
-                        className="hidden items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5 @min-[1200px]:flex"
-                        role="group"
-                        aria-label="Font family"
-                      >
-                        {(["serif", "sans"] as ReaderFontFamily[]).map((f) => (
-                          <button
-                            key={f}
-                            type="button"
-                            aria-pressed={readerPrefs.fontFamily === f}
-                            onClick={() => updatePrefs({ fontFamily: f })}
-                            className={`lbl h-7 rounded-full px-2 text-[10px] transition-colors ${
-                              readerPrefs.fontFamily === f
-                                ? "bg-[var(--ink)] text-[var(--sheet)]"
-                                : "text-[var(--muted)] hover:text-[var(--ink)]"
-                            }`}
-                          >
-                            {f === "serif" ? "Serif" : "Sans"}
-                          </button>
-                        ))}
-                      </div>
-
-                      <div
-                        className="hidden items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5 @min-[1200px]:flex"
-                        role="group"
-                        aria-label="Line spacing"
-                      >
-                        {(
-                          [
-                            ["compact", "1.5"],
-                            ["normal", "1.75"],
-                            ["relaxed", "2.0"]
-                          ] as [ReaderLineHeight, string][]
-                        ).map(([lh, label]) => (
-                          <button
-                            key={lh}
-                            type="button"
-                            aria-pressed={readerPrefs.lineHeight === lh}
-                            onClick={() => updatePrefs({ lineHeight: lh })}
-                            className={`lbl h-7 rounded-full px-2 text-[10px] transition-colors ${
-                              readerPrefs.lineHeight === lh
-                                ? "bg-[var(--ink)] text-[var(--sheet)]"
-                                : "text-[var(--muted)] hover:text-[var(--ink)]"
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-
-                      <div
-                        className="hidden items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5 @min-[1200px]:flex"
-                        role="group"
-                        aria-label="Page margins"
-                      >
-                        {(
-                          [
-                            ["narrow", "Narrow"],
-                            ["medium", "Medium"],
-                            ["wide", "Wide"]
-                          ] as [ReaderMargins, string][]
-                        ).map(([m, label]) => (
-                          <button
-                            key={m}
-                            type="button"
-                            aria-pressed={readerPrefs.margins === m}
-                            onClick={() => updatePrefs({ margins: m })}
-                            className={`lbl h-7 rounded-full px-2 text-[10px] transition-colors ${
-                              readerPrefs.margins === m
-                                ? "bg-[var(--ink)] text-[var(--sheet)]"
-                                : "text-[var(--muted)] hover:text-[var(--ink)]"
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-
-                  <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5">
-                    {(["paper", "sepia", "night"] as ReaderTheme[]).map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        aria-pressed={readerTheme === t}
-                        onClick={() => updatePrefs({ theme: t })}
-                        className={`lbl h-7 rounded-full px-2.5 text-[10.5px] transition-colors ${
-                          readerTheme === t
-                            ? "bg-[var(--ink)] text-[var(--sheet)]"
-                            : "text-[var(--muted)] hover:text-[var(--ink)]"
-                        }`}
-                      >
-                        {READER_THEMES[t].label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <button
-                    type="button"
-                    aria-pressed={autoTimerEnabled || timerRunning}
-                    onClick={() => {
-                      const next = !autoTimerEnabled;
-                      setAutoTimerEnabled(next);
-                      if (next && !timerRunning) onStartTimer();
-                    }}
-                    className={`lbl hidden h-8 rounded-full border px-3 text-[10.5px] transition-colors @min-[920px]:inline-flex items-center ${
-                      autoTimerEnabled || timerRunning
-                        ? "border-transparent bg-[var(--cobalt-soft)] text-[var(--cobalt)]"
-                        : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)]"
-                    }`}
-                    title="Automatically track reading time while reading"
-                  >
-                    <span className="inline-flex items-center gap-1">
-                      <Timer size={12} />
-                      {timerRunning ? "Timer on" : "Auto-timer"}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    aria-pressed={splitView}
-                    onClick={() => {
-                      if (activeKindleMode) {
-                        updatePrefs({ distractFree: false });
-                        setShowKindleUi(false);
-                        setShowKindleAa(false);
-                      }
-                      onToggleSplitView();
-                    }}
-                    className={`lbl hidden h-8 items-center gap-1.5 rounded-full border px-3 text-[10.5px] transition-colors lg:@min-[880px]:inline-flex ${
-                      splitView
-                        ? "border-transparent bg-[var(--sage)] text-white"
-                        : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)]"
-                    }`}
-                    aria-label="Toggle split view with journal"
-                    title="Read side-by-side with your journal"
-                  >
-                    <Columns size={13} />
-                    Split Journal
-                  </button>
-
-                  {hasSourcePdf &&
-                    pdfConversionEnabled &&
-                    onStartConversion &&
-                    (!activeConversionJob ||
-                      activeConversionJob.status === "completed" ||
-                      activeConversionJob.status === "failed" ||
-                      activeConversionJob.status === "canceled") && (
-                      <button
-                        type="button"
-                        data-testid="reconvert-epub-button"
-                        onClick={() =>
-                          onStartConversion(
-                            book.genre === "Manga and Comics" ? "image" : "auto"
-                          )
-                        }
-                        className="lbl box-btn hidden h-8 px-2.5 text-[10.5px] @min-[1200px]:inline-flex"
-                        title="Re-convert EPUB from the saved Source PDF"
-                        aria-label="Re-convert EPUB from Source PDF"
-                      >
-                        Re-convert
-                      </button>
-                    )}
-
-                  <button
-                    type="button"
-                    disabled={uploading}
-                    onClick={() => fileInputRef.current?.click()}
-                    className="lbl box-btn hidden h-8 px-2.5 @min-[1200px]:inline-flex"
-                    title="Replace attached EPUB or PDF"
-                    aria-label="Replace attached ebook"
-                  >
-                    <UploadSimple size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={uploading}
-                    onClick={() => void handleRemoveEbook()}
-                    className="hidden h-8 w-8 items-center justify-center rounded-full border border-[var(--hairline)] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)] @min-[1200px]:flex"
-                    title="Remove attached ebook file"
-                    aria-label="Remove attached ebook"
-                  >
-                    <Trash size={13} />
-                  </button>
-                </div>
-
-                {/* Mobile, Tablet & Split-View Collapsible Reader Settings Toggle (<1200px container) */}
-                <button
-                  type="button"
-                  data-testid="reader-settings-toggle"
-                  onClick={() => setMobileSettingsOpen((v) => !v)}
-                  aria-label="Reader settings"
-                  aria-expanded={mobileSettingsOpen}
-                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors @min-[1200px]:hidden ${
-                    mobileSettingsOpen
-                      ? "border-transparent bg-[var(--ink)] text-[var(--sheet)]"
-                      : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)]"
-                  }`}
-                >
-                  <SlidersHorizontal size={15} />
-                </button>
-
-                {/* Kindle distraction-free mode toggle */}
-                <button
-                  type="button"
-                  data-testid="kindle-mode-toggle"
-                  aria-pressed={kindleMode}
-                  onClick={toggleKindleMode}
-                  className={`lbl h-8 shrink-0 rounded-full border px-2 text-[10.5px] transition-colors @min-[480px]:px-2.5 ${
-                    kindleMode
-                      ? "border-transparent bg-[var(--ink)] text-[var(--sheet)]"
-                      : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--ink)]/40"
-                  }`}
-                  title={
-                    kindleMode
-                      ? "Exit Kindle distraction-free mode"
-                      : "Kindle distraction-free mode (tap edges to turn pages)"
-                  }
-                >
-                  {kindleMode ? (
-                    <>
-                      <span className="@min-[480px]:hidden">Exit</span>
-                      <span className="hidden @min-[480px]:inline">
-                        Exit Kindle
-                      </span>
-                    </>
-                  ) : (
-                    "Kindle"
-                  )}
-                </button>
-
-                {/* Full-screen focus toggle */}
-                <button
-                  type="button"
-                  onClick={onToggleFocusMode}
-                  className="lbl box-btn h-8 w-8 shrink-0 px-0 @min-[480px]:w-auto @min-[480px]:px-2.5"
-                  aria-label={
-                    focusMode
-                      ? "Exit focus reading mode"
-                      : "Enter focus reading mode"
-                  }
-                  title={focusMode ? "Exit focus mode" : "Focus reading mode"}
-                >
-                  {focusMode ? <ArrowsIn size={14} /> : <ArrowsOut size={14} />}
-                </button>
-              </div>
-            </div>
-
-            {/* Mobile, Tablet & Split-View Collapsible Settings Panel (<1200px container) */}
-            {mobileSettingsOpen && (
-              <div
-                data-testid="reader-settings-panel"
-                className="mt-2.5 flex flex-col gap-2.5 border-t border-[var(--hairline)] pt-2.5 @min-[1200px]:hidden"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="lbl rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-[10px] text-[var(--sage)]">
-                    {book.ebookFormat.toUpperCase()}
-                    {book.ebookSizeBytes
-                      ? ` · ${formatFileSize(book.ebookSizeBytes)}`
-                      : ""}
-                    {fromCache ? " · Offline ready" : ""}
-                  </span>
-
-                  <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5">
-                    {(["paper", "sepia", "night"] as ReaderTheme[]).map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        aria-pressed={readerTheme === t}
-                        onClick={() => updatePrefs({ theme: t })}
-                        className={`lbl h-8 rounded-full px-2.5 text-[10.5px] transition-colors ${
-                          readerTheme === t
-                            ? "bg-[var(--ink)] text-[var(--sheet)]"
-                            : "text-[var(--muted)] hover:text-[var(--ink)]"
-                        }`}
-                      >
-                        {READER_THEMES[t].label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* 1-click Comfort Presets */}
-                {book.ebookFormat === "epub" && (
-                  <div
-                    role="group"
-                    aria-label="Reading comfort presets"
-                    data-testid="reader-comfort-presets"
-                    className="flex flex-wrap items-center gap-1.5"
-                  >
-                    {READER_COMFORT_PRESETS.map((preset) => {
-                      const active =
-                        readerPrefs.theme === preset.patch.theme &&
-                        readerPrefs.fontFamily === preset.patch.fontFamily &&
-                        readerPrefs.fontSizePct === preset.patch.fontSizePct &&
-                        readerPrefs.lineHeight === preset.patch.lineHeight &&
-                        readerPrefs.margins === preset.patch.margins;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => updatePrefs(preset.patch)}
-                          className={`lbl h-7 rounded-full border px-2.5 text-[10px] transition-colors ${
-                            active
-                              ? "border-[var(--cobalt)] bg-[var(--cobalt-soft)] text-[var(--cobalt)]"
-                              : "border-[var(--hairline)] bg-[var(--paper)] text-[var(--muted)] hover:text-[var(--ink)]"
-                          }`}
-                        >
-                          {preset.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {book.ebookFormat === "epub" && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div
-                      className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
-                      role="group"
-                      aria-label="Font family"
-                    >
-                      {(["serif", "sans"] as ReaderFontFamily[]).map((f) => (
-                        <button
-                          key={f}
-                          type="button"
-                          aria-pressed={readerPrefs.fontFamily === f}
-                          onClick={() => updatePrefs({ fontFamily: f })}
-                          className={`lbl h-8 rounded-full px-2.5 text-[10px] transition-colors ${
-                            readerPrefs.fontFamily === f
-                              ? "bg-[var(--ink)] text-[var(--sheet)]"
-                              : "text-[var(--muted)] hover:text-[var(--ink)]"
-                          }`}
-                        >
-                          {f === "serif" ? "Serif" : "Sans"}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div
-                      className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
-                      role="group"
-                      aria-label="Line spacing"
-                    >
-                      {(
-                        [
-                          ["compact", "1.5"],
-                          ["normal", "1.75"],
-                          ["relaxed", "2.0"]
-                        ] as [ReaderLineHeight, string][]
-                      ).map(([lh, label]) => (
-                        <button
-                          key={lh}
-                          type="button"
-                          aria-pressed={readerPrefs.lineHeight === lh}
-                          onClick={() => updatePrefs({ lineHeight: lh })}
-                          className={`lbl h-8 rounded-full px-2.5 text-[10px] transition-colors ${
-                            readerPrefs.lineHeight === lh
-                              ? "bg-[var(--ink)] text-[var(--sheet)]"
-                              : "text-[var(--muted)] hover:text-[var(--ink)]"
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div
-                      className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
-                      role="group"
-                      aria-label="Page margins"
-                    >
-                      {(
-                        [
-                          ["narrow", "Narrow"],
-                          ["medium", "Medium"],
-                          ["wide", "Wide"]
-                        ] as [ReaderMargins, string][]
-                      ).map(([m, label]) => (
-                        <button
-                          key={m}
-                          type="button"
-                          aria-pressed={readerPrefs.margins === m}
-                          onClick={() => updatePrefs({ margins: m })}
-                          className={`lbl h-8 rounded-full px-2.5 text-[10px] transition-colors ${
-                            readerPrefs.margins === m
-                              ? "bg-[var(--ink)] text-[var(--sheet)]"
-                              : "text-[var(--muted)] hover:text-[var(--ink)]"
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      data-testid="toggle-annotations-visibility"
-                      aria-pressed={readerPrefs.showAnnotations}
-                      onClick={() =>
-                        updatePrefs({
-                          showAnnotations: !readerPrefs.showAnnotations
-                        })
-                      }
-                      className={`lbl h-9 rounded-full border px-3 text-[10.5px] transition-colors ${
-                        readerPrefs.showAnnotations
-                          ? "border-transparent bg-[var(--sage-soft)] text-[var(--sage)]"
-                          : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)]"
-                      }`}
-                    >
-                      <span className="inline-flex items-center gap-1">
-                        {readerPrefs.showAnnotations ? (
-                          <Eye size={13} />
-                        ) : (
-                          <EyeSlash size={13} />
-                        )}
-                        {readerPrefs.showAnnotations
-                          ? "Highlights on"
-                          : "Highlights hidden"}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = !autoTimerEnabled;
-                        setAutoTimerEnabled(next);
-                        if (next && !timerRunning) onStartTimer();
-                      }}
-                      className={`lbl h-9 rounded-full border px-3 text-[10.5px] transition-colors ${
-                        autoTimerEnabled || timerRunning
-                          ? "border-transparent bg-[var(--cobalt-soft)] text-[var(--cobalt)]"
-                          : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)]"
-                      }`}
-                    >
-                      <span className="inline-flex items-center gap-1">
-                        <Timer size={12} />
-                        {timerRunning ? "Timer on" : "Auto-timer"}
-                      </span>
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {!hasSourcePdf &&
-                      book.ebookFormat === "pdf" &&
-                      pdfConversionEnabled &&
-                      onStartConversion &&
-                      (!activeConversionJob ||
-                        activeConversionJob.status === "failed" ||
-                        activeConversionJob.status === "canceled") && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMobileSettingsOpen(false);
-                            onStartConversion(
-                              book.genre === "Manga and Comics" ? "image" : "auto"
-                            );
-                          }}
-                          className="lbl box-btn h-9 px-3 text-[10.5px]"
-                        >
-                          {book.genre === "Manga and Comics"
-                            ? "Convert to Image EPUB"
-                            : "Convert to EPUB"}
-                        </button>
-                      )}
-                    {hasSourcePdf &&
-                      pdfConversionEnabled &&
-                      onStartConversion &&
-                      (!activeConversionJob ||
-                        activeConversionJob.status === "completed" ||
-                        activeConversionJob.status === "failed" ||
-                        activeConversionJob.status === "canceled") && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMobileSettingsOpen(false);
-                              onStartConversion(
-                                book.genre === "Manga and Comics" ? "image" : "auto"
-                              );
-                            }}
-                            className="lbl box-btn h-9 px-3 text-[10.5px]"
-                          >
-                            Re-convert EPUB
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMobileSettingsOpen(false);
-                              onStartConversion("image");
-                            }}
-                            className="lbl box-btn h-9 px-3 text-[10.5px]"
-                          >
-                            Image EPUB
-                          </button>
-                        </>
-                      )}
-                    <button
-                      type="button"
-                      disabled={uploading}
-                      onClick={() => {
-                        setMobileSettingsOpen(false);
-                        fileInputRef.current?.click();
-                      }}
-                      className="lbl box-btn h-9 px-3 text-[10.5px]"
-                      aria-label="Replace attached ebook"
-                    >
-                      <UploadSimple size={13} />
-                      Replace
-                    </button>
-                    <button
-                      type="button"
-                      disabled={uploading}
-                      onClick={() => {
-                        setMobileSettingsOpen(false);
-                        void handleRemoveEbook();
-                      }}
-                      className="lbl flex h-9 items-center gap-1 rounded-full border border-[var(--hairline)] px-3 text-[10.5px] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
-                      aria-label="Remove attached ebook"
-                    >
-                      <Trash size={13} />
-                      Remove
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-          )}
-          {activeConversionJob &&
-            activeConversionJob.status !== "completed" &&
-            activeConversionJob.status !== "canceled" && (
-              <div
-                data-testid="pdf-conversion-banner"
-                className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--ink)]"
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <span className="lbl shrink-0 rounded-full bg-[var(--sage-soft)] px-2 py-0.5 text-[10px] text-[var(--sage)]">
-                    PDF → EPUB
-                  </span>
-                  <span className="truncate text-[11.5px]">
-                    {activeConversionJob.message}
-                  </span>
-                  {activeConversionJob.progressTotal > 0 &&
-                    activeConversionJob.status !== "failed" && (
-                      <span className="lbl shrink-0 text-[10.5px] text-[var(--muted)]">
-                        {Math.min(
-                          100,
-                          Math.round(
-                            (activeConversionJob.progressCurrent /
-                              activeConversionJob.progressTotal) *
-                              100
-                          )
-                        )}
-                        %
-                      </span>
-                    )}
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {activeConversionJob.status === "failed" &&
-                    onStartConversion && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onStartConversion(activeConversionJob.mode)
-                        }
-                        className="lbl rounded-full border border-[var(--sage)] px-2.5 py-0.5 text-[10px] text-[var(--sage)] hover:bg-[var(--sage)] hover:text-white"
-                      >
-                        Retry
-                      </button>
-                    )}
-                  {activeConversionJob.status !== "failed" &&
-                    onCancelConversion && (
-                      <button
-                        type="button"
-                        onClick={onCancelConversion}
-                        className="lbl rounded-full border border-[var(--hairline)] px-2.5 py-0.5 text-[10px] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
-                      >
-                        Cancel
-                      </button>
-                    )}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Reader Viewport */}
           <div
             ref={readerSurfaceRef}
             data-testid="reader-surface"
@@ -4196,2113 +2971,228 @@ export function EbookReaderPane({
               color: activePalette.fg
             }}
           >
-            {/* Unified Reader Slide-over Drawer (Chapters, Bookmarks, Quotes, Search) */}
             {tocOpen && (
-              <aside
-                data-testid="reader-drawer"
-                data-kindle-chrome="true"
-                className="absolute top-0 bottom-0 left-0 z-30 flex w-[min(21rem,88vw)] flex-col border-r border-[var(--hairline)] bg-[var(--sheet)] shadow-xl"
-              >
-                <div className="flex items-center justify-between border-b border-[var(--hairline)] px-4 py-3">
-                  <div className="tabs-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-                    {book.ebookFormat === "epub" && tocItems.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setDrawerTab("chapters")}
-                        className={`lbl shrink-0 rounded-full px-2.5 py-1 text-[10px] transition-colors ${
-                          drawerTab === "chapters"
-                            ? "bg-[var(--ink)] text-[var(--sheet)]"
-                            : "text-[var(--muted)] hover:text-[var(--ink)]"
-                        }`}
-                      >
-                        Chapters
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setDrawerTab("highlights")}
-                      className={`lbl shrink-0 rounded-full px-2.5 py-1 text-[10px] transition-colors ${
-                        drawerTab === "highlights"
-                          ? "bg-[var(--ink)] text-[var(--sheet)]"
-                          : "text-[var(--muted)] hover:text-[var(--ink)]"
-                      }`}
-                    >
-                      Highlights ({annotations.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDrawerTab("bookmarks")}
-                      className={`lbl shrink-0 rounded-full px-2.5 py-1 text-[10px] transition-colors ${
-                        drawerTab === "bookmarks"
-                          ? "bg-[var(--ink)] text-[var(--sheet)]"
-                          : "text-[var(--muted)] hover:text-[var(--ink)]"
-                      }`}
-                    >
-                      Marks ({bookmarks.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDrawerTab("quotes")}
-                      className={`lbl shrink-0 rounded-full px-2.5 py-1 text-[10px] transition-colors ${
-                        drawerTab === "quotes"
-                          ? "bg-[var(--ink)] text-[var(--sheet)]"
-                          : "text-[var(--muted)] hover:text-[var(--ink)]"
-                      }`}
-                    >
-                      Quotes ({savedQuotes.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDrawerTab("search")}
-                      className={`lbl shrink-0 rounded-full px-2.5 py-1 text-[10px] transition-colors ${
-                        drawerTab === "search"
-                          ? "bg-[var(--ink)] text-[var(--sheet)]"
-                          : "text-[var(--muted)] hover:text-[var(--ink)]"
-                      }`}
-                    >
-                      Search
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="drawer-tab-dictionary"
-                      onClick={() => setDrawerTab("dictionary")}
-                      className={`lbl shrink-0 rounded-full px-2.5 py-1 text-[10px] transition-colors ${
-                        drawerTab === "dictionary"
-                          ? "bg-[var(--ink)] text-[var(--sheet)]"
-                          : "text-[var(--muted)] hover:text-[var(--ink)]"
-                      }`}
-                    >
-                      Dictionary
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setTocOpen(false)}
-                    className="ml-1 flex h-8 w-8 shrink-0 items-center justify-center text-[var(--muted)] hover:text-[var(--ink)]"
-                    aria-label="Close reader drawer"
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-
-                <div className="flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-3.5">
-                  {drawerTab === "chapters" && tocItems.length > 0 && (
-                    <ul className="space-y-1">
-                      {tocItems.map((item, idx) => (
-                        <li key={`${item.href}-${idx}`}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void epubRenditionRef.current?.display?.(item.href);
-                              setTocOpen(false);
-                            }}
-                            className="serif w-full rounded-lg px-2.5 py-2 text-left text-sm text-[var(--ink)] [overflow-wrap:anywhere] hover:bg-[var(--surface)]"
-                          >
-                            {item.label}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-
-                  {drawerTab === "highlights" && (
-                    <div className="space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updatePrefs({
-                              showAnnotations: !readerPrefs.showAnnotations
-                            })
-                          }
-                          aria-pressed={readerPrefs.showAnnotations}
-                          className={`lbl flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[10px] transition-colors ${
-                            readerPrefs.showAnnotations
-                              ? "border-transparent bg-[var(--sage-soft)] text-[var(--sage)]"
-                              : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)]"
-                          }`}
-                        >
-                          {readerPrefs.showAnnotations ? (
-                            <Eye size={12} />
-                          ) : (
-                            <EyeSlash size={12} />
-                          )}
-                          {readerPrefs.showAnnotations
-                            ? "Shown on page"
-                            : "Hidden on page"}
-                        </button>
-
-                        {annotations.some((a) => getAnnotationNotes(a).length > 0) && (
-                          <button
-                            type="button"
-                            onClick={() => setDrawerShowNotes((v) => !v)}
-                            className="lbl h-8 rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-[10px] text-[var(--ink)]"
-                          >
-                            {drawerShowNotes ? "Hide notes" : "Show notes"}
-                          </button>
-                        )}
-                      </div>
-
-                      {annotations.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setHighlightFilterColor("all");
-                              setHighlightNotesOnly(false);
-                            }}
-                            className={`lbl h-7 rounded-full border px-2.5 text-[10px] ${
-                              highlightFilterColor === "all" && !highlightNotesOnly
-                                ? "border-transparent bg-[var(--ink)] text-[var(--sheet)]"
-                                : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)]"
-                            }`}
-                          >
-                            All
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setHighlightNotesOnly((v) => !v)}
-                            className={`lbl h-7 rounded-full border px-2.5 text-[10px] ${
-                              highlightNotesOnly
-                                ? "border-transparent bg-[var(--ink)] text-[var(--sheet)]"
-                                : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)]"
-                            }`}
-                          >
-                            With Notes
-                          </button>
-                          {ANNOTATION_PALETTE.map((c) => (
-                            <button
-                              key={c.id}
-                              type="button"
-                              aria-label={`Filter ${c.label}`}
-                              onClick={() =>
-                                setHighlightFilterColor((prev) =>
-                                  prev === c.id ? "all" : c.id
-                                )
-                              }
-                              className={`flex h-7 w-7 items-center justify-center rounded-full border ${
-                                highlightFilterColor === c.id
-                                  ? "border-[var(--ink)] ring-1 ring-[var(--ink)]"
-                                  : "border-[var(--hairline)]"
-                              }`}
-                            >
-                              <span
-                                className="h-3.5 w-3.5 rounded-full"
-                                style={{ backgroundColor: c.swatch }}
-                              />
-                            </button>
-                          ))}
-                        </div>
-                      )}
-
-                      {annotations.length === 0 ? (
-                        <p className="py-6 text-center text-xs text-[var(--muted)]">
-                          No highlights yet. Select any passage in the book to highlight in color or add a hidden reading note.
-                        </p>
-                      ) : (() => {
-                        const drawerFiltered = annotations.filter((a) => {
-                          if (
-                            highlightFilterColor !== "all" &&
-                            a.color !== highlightFilterColor
-                          ) {
-                            return false;
-                          }
-                          if (
-                            highlightNotesOnly &&
-                            getAnnotationNotes(a).length === 0
-                          ) {
-                            return false;
-                          }
-                          return true;
-                        });
-                        const drawerGroups =
-                          groupAnnotationsByLocation(drawerFiltered);
-                        if (drawerGroups.length === 0) {
-                          return (
-                            <p className="py-6 text-center text-xs text-[var(--muted)]">
-                              No highlights match the current filter.
-                            </p>
-                          );
-                        }
-                        return (
-                          <div className="space-y-4">
-                            {drawerGroups.map((group) => (
-                              <div key={group.key}>
-                                <p className="lbl mb-1.5 max-w-full truncate text-[9.5px] text-[var(--muted)]">
-                                  {group.label}
-                                </p>
-                                <ul className="space-y-2">
-                                  {group.items.map((ann) => {
-                                    const pal = getAnnotationStyle(
-                                      ann.color,
-                                      readerTheme
-                                    );
-                                    const styleKind = getAnnotationStyleKind(ann);
-                                    const annNotes = getAnnotationNotes(ann);
-                                    return (
-                                      <li
-                                        key={ann.id}
-                                        className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3"
-                                        style={{
-                                          borderLeft: `3px solid ${pal.swatch}`
-                                        }}
-                                      >
-                                        <p className="serif text-sm leading-relaxed text-[var(--ink)] [overflow-wrap:anywhere]">
-                                          &ldquo;{ann.text}&rdquo;
-                                        </p>
-                                        {drawerShowNotes && annNotes.length > 0 && (
-                                          <ul className="mt-2 space-y-1.5">
-                                            {annNotes.map((n) => (
-                                              <li
-                                                key={n.id}
-                                                className="rounded-lg border border-[var(--hairline)] bg-[var(--sheet)] px-2.5 py-2 text-xs leading-relaxed text-[var(--ink)] [overflow-wrap:anywhere]"
-                                              >
-                                                {n.text}
-                                              </li>
-                                            ))}
-                                          </ul>
-                                        )}
-                                        <div className="mt-2 flex items-center justify-between gap-2">
-                                          <span className="mono truncate text-[10px] text-[var(--muted)]">
-                                            {ann.location ||
-                                              (ann.pageNumber
-                                                ? `Page ${ann.pageNumber}`
-                                                : "Highlight")}
-                                            {styleKind === "underline"
-                                              ? " · Underline"
-                                              : ""}
-                                            {annNotes.length > 0
-                                              ? ` · ${annNotes.length} ${annNotes.length === 1 ? "note" : "notes"}`
-                                              : ""}
-                                          </span>
-                                          <div className="flex shrink-0 items-center gap-1.5">
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                if (!readerPrefs.showAnnotations) {
-                                                  updatePrefs({
-                                                    showAnnotations: true
-                                                  });
-                                                }
-                                                handleJumpToLocation({
-                                                  cfi: ann.cfiRange,
-                                                  pageNumber: ann.pageNumber
-                                                });
-                                                setAnnotationNoteInput("");
-                                                setActiveAnnotation({
-                                                  annotation: ann,
-                                                  composerMode: null
-                                                });
-                                              }}
-                                              className="lbl rounded-full bg-[var(--cobalt-soft)] px-2.5 py-0.5 text-[10px] text-[var(--cobalt)] hover:bg-[var(--cobalt)] hover:text-white"
-                                            >
-                                              Jump
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                handlePromoteAnnotationToQuote(ann)
-                                              }
-                                              className="lbl rounded-full border border-[var(--hairline)] px-2 py-0.5 text-[10px] text-[var(--ink)] hover:border-[var(--cobalt)]"
-                                              title="Save to Quotes"
-                                            >
-                                              Quote
-                                            </button>
-                                            {onDeleteAnnotation && (
-                                              <button
-                                                type="button"
-                                                onClick={() => {
-                                                  if (
-                                                    activeAnnotation?.annotation
-                                                      .id === ann.id
-                                                  ) {
-                                                    setActiveAnnotation(null);
-                                                  }
-                                                  void onDeleteAnnotation(
-                                                    book.id,
-                                                    ann.id
-                                                  );
-                                                }}
-                                                aria-label="Delete highlight"
-                                                className="flex h-6 w-6 items-center justify-center text-[var(--muted)] hover:text-[var(--danger)]"
-                                              >
-                                                <Trash size={12} />
-                                              </button>
-                                            )}
-                                          </div>
-                                        </div>
-                                      </li>
-                                    );
-                                  })}
-                                </ul>
-                              </div>
-                            ))}
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  )}
-
-                  {drawerTab === "bookmarks" && (
-                    <div className="space-y-3">
-                      <button
-                        type="button"
-                        onClick={handleToggleCurrentBookmark}
-                        disabled={book.ebookFormat === "epub" && !currentEpubCfi}
-                        className="lbl box-btn w-full justify-center py-2 text-[10.5px]"
-                      >
-                        <BookmarkSimple
-                          size={13}
-                          weight={currentBookmarkMatch ? "fill" : "regular"}
-                        />
-                        {currentBookmarkMatch
-                          ? "Remove current page bookmark"
-                          : "Bookmark current page"}
-                      </button>
-
-                      {(() => {
-                        const formatBookmarks = bookmarks.filter((bm) =>
-                          book.ebookFormat === "pdf"
-                            ? bm.pageNumber !== undefined
-                            : Boolean(bm.cfi)
-                        );
-                        if (formatBookmarks.length === 0) {
-                          return (
-                            <p className="py-6 text-center text-xs text-[var(--muted)]">
-                              No bookmarks yet. Tap the bookmark icon on any page to save your place.
-                            </p>
-                          );
-                        }
-                        return (
-                          <ul className="space-y-1.5">
-                            {formatBookmarks.map((bm) => (
-                            <li
-                              key={bm.id}
-                              className="flex items-center justify-between gap-2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2"
-                            >
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleJumpToLocation({
-                                    cfi: bm.cfi,
-                                    pageNumber: bm.pageNumber
-                                  })
-                                }
-                                className="min-w-0 flex-1 text-left"
-                              >
-                                <span className="serif block truncate text-sm text-[var(--ink)]">
-                                  {bm.label}
-                                </span>
-                                <span className="mono text-[10px] text-[var(--muted)]">
-                                  {bm.createdAt.slice(0, 10)}
-                                </span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setBookmarks(
-                                    removeReaderBookmark(book.id, bm.id)
-                                  )
-                                }
-                                aria-label={`Delete bookmark ${bm.label}`}
-                                className="flex h-7 w-7 shrink-0 items-center justify-center text-[var(--muted)] hover:text-[var(--danger)]"
-                              >
-                                <Trash size={13} />
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                        );
-                      })()}
-                    </div>
-                  )}
-
-                  {drawerTab === "quotes" && (
-                    <div className="space-y-2.5">
-                      {savedQuotes.length === 0 ? (
-                        <p className="py-6 text-center text-xs text-[var(--muted)]">
-                          No saved quotes yet. Highlight any passage in the reader to save it here and in your journal.
-                        </p>
-                      ) : (
-                        <ul className="space-y-2">
-                          {savedQuotes.map((q) => {
-                            const canJump = Boolean(
-                              (book.ebookFormat === "epub" && q.cfi) ||
-                                (book.ebookFormat === "pdf" &&
-                                  typeof q.pageNumber === "number")
-                            );
-                            return (
-                              <li
-                                key={q.id}
-                                className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3"
-                              >
-                                <p className="serif text-sm leading-relaxed italic text-[var(--ink)] [overflow-wrap:anywhere]">
-                                  &ldquo;{q.text}&rdquo;
-                                </p>
-                                <div className="mt-2 flex items-center justify-between gap-2">
-                                  <span className="mono truncate text-[10px] text-[var(--muted)]">
-                                    {q.location || q.source}
-                                  </span>
-                                  {canJump && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleJumpToLocation({
-                                          cfi: q.cfi,
-                                          pageNumber: q.pageNumber
-                                        })
-                                      }
-                                      className="lbl shrink-0 rounded-full bg-[var(--cobalt-soft)] px-2.5 py-0.5 text-[10px] text-[var(--cobalt)] hover:bg-[var(--cobalt)] hover:text-white"
-                                    >
-                                      Jump
-                                    </button>
-                                  )}
-                                </div>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      )}
-                    </div>
-                  )}
-
-                  {drawerTab === "search" && (
-                    <div className="space-y-3">
-                      <form
-                        onSubmit={handleRunInBookSearch}
-                        className="flex gap-1.5"
-                      >
-                        <input
-                          ref={inBookSearchInputRef}
-                          type="search"
-                          value={inBookSearchQuery}
-                          onChange={(e) => {
-                            const nextVal = e.target.value;
-                            setInBookSearchQuery(nextVal);
-                            searchAbortRef.current?.abort();
-                            searchRunIdRef.current += 1;
-                            setInBookSearching(false);
-                            clearTemporarySearchHighlight();
-                            if (!nextVal.trim()) {
-                              setInBookSearchHits([]);
-                              setInBookSearchDone(false);
-                              setActiveSearchMatchIndex(-1);
-                            }
-                          }}
-                          placeholder="Search in this book..."
-                          data-testid="in-book-search-input"
-                          className="stationery-input h-9 min-w-0 flex-1 px-3 text-xs"
-                        />
-                        <button
-                          type="submit"
-                          disabled={inBookSearching || !inBookSearchQuery.trim()}
-                          className="lbl box-btn box-btn-solid h-9 shrink-0 px-3 text-[10px]"
-                        >
-                          <MagnifyingGlass size={13} />
-                          {inBookSearching ? "..." : "Find"}
-                        </button>
-                      </form>
-
-                      {inBookSearching && (
-                        <p className="py-4 text-center text-xs text-[var(--muted)]">
-                          {book.ebookFormat === "pdf"
-                            ? "Searching pages..."
-                            : "Searching chapters..."}
-                        </p>
-                      )}
-
-                      {!inBookSearching &&
-                        inBookSearchDone &&
-                        inBookSearchHits.length === 0 && (
-                          <p className="py-4 text-center text-xs text-[var(--muted)] [overflow-wrap:anywhere]">
-                            No passages matched &ldquo;{inBookSearchQuery.trim()}&rdquo;.
-                          </p>
-                        )}
-
-                      {inBookSearchHits.length > 0 && (
-                        <>
-                          <div
-                            data-testid="search-match-bar"
-                            className="flex items-center justify-between rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-2.5 py-1.5"
-                          >
-                            <span className="mono text-[11px] text-[var(--muted)]">
-                              Match{" "}
-                              {activeSearchMatchIndex >= 0
-                                ? activeSearchMatchIndex + 1
-                                : 0}{" "}
-                              of {inBookSearchHits.length}
-                            </span>
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                data-testid="search-prev-match"
-                                aria-label="Previous match"
-                                onClick={() => handleStepSearchMatch(-1)}
-                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--hairline)] text-[var(--ink)] hover:border-[var(--cobalt)]"
-                              >
-                                <CaretLeft size={13} />
-                              </button>
-                              <button
-                                type="button"
-                                data-testid="search-next-match"
-                                aria-label="Next match"
-                                onClick={() => handleStepSearchMatch(1)}
-                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--hairline)] text-[var(--ink)] hover:border-[var(--cobalt)]"
-                              >
-                                <CaretRight size={13} />
-                              </button>
-                            </div>
-                          </div>
-
-                          <ul className="space-y-1.5">
-                            {inBookSearchHits.map((hit, idx) => {
-                              const isActive = idx === activeSearchMatchIndex;
-                              return (
-                                <li key={hit.id}>
-                                  <button
-                                    type="button"
-                                    onClick={() => void jumpToSearchHit(idx)}
-                                    className={`serif w-full rounded-xl border p-2.5 text-left text-xs leading-relaxed text-[var(--ink)] transition-colors ${
-                                      isActive
-                                        ? "border-[var(--cobalt)] bg-[var(--surface)] ring-1 ring-[var(--cobalt)]"
-                                        : "border-[var(--hairline)] bg-[var(--surface)] hover:border-[var(--cobalt)]"
-                                    }`}
-                                  >
-                                    <span className="lbl mb-1 block max-w-full truncate text-[9.5px] text-[var(--muted)]">
-                                      {hit.locationLabel}
-                                    </span>
-                                    <span className="[overflow-wrap:anywhere]">
-                                      {hit.before}
-                                      {hit.match && (
-                                        <mark className="rounded bg-[#F2C14E]/45 px-0.5 text-[var(--ink)]">
-                                          {hit.match}
-                                        </mark>
-                                      )}
-                                      {hit.after}
-                                    </span>
-                                  </button>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </>
-                      )}
-                    </div>
-                  )}
-
-                  {drawerTab === "dictionary" && (
-                    <div className="space-y-3" data-testid="dictionary-panel">
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          void lookupDictionary(dictionaryQuery);
-                        }}
-                        className="flex items-center gap-1.5"
-                      >
-                        <input
-                          ref={dictionaryInputRef}
-                          type="search"
-                          maxLength={500}
-                          value={dictionaryQuery}
-                          onChange={(e) => {
-                            const nextVal = e.target.value;
-                            setDictionaryQuery(nextVal);
-                            if (!nextVal.trim()) {
-                              dictionaryAbortRef.current?.abort();
-                              setDictionaryResult(null);
-                              setDictionaryError(null);
-                              setDictionaryLoading(false);
-                            }
-                          }}
-                          placeholder="Look up a word or sentence..."
-                          data-testid="dictionary-search-input"
-                          className="stationery-input h-9 min-w-0 flex-1 px-3 text-xs"
-                        />
-                        <button
-                          type="button"
-                          data-testid="dictionary-translate-toggle"
-                          aria-pressed={dictionaryTranslateToId}
-                          aria-label="Toggle Indonesian translation"
-                          title="Include Indonesian translation"
-                          onClick={handleToggleDictionaryTranslate}
-                          className={`lbl flex h-9 shrink-0 items-center gap-1 rounded-lg border px-2 text-[10px] transition-colors ${
-                            dictionaryTranslateToId
-                              ? "border-[var(--cobalt)] bg-[var(--cobalt)]/10 text-[var(--cobalt)]"
-                              : "border-[var(--hairline)] text-[var(--muted)] hover:text-[var(--ink)]"
-                          }`}
-                        >
-                          <Translate size={12} />
-                          ID
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={dictionaryLoading || !dictionaryQuery.trim()}
-                          className="lbl box-btn box-btn-solid h-9 shrink-0 px-2.5 text-[10px]"
-                        >
-                          <MagnifyingGlass size={13} />
-                          {dictionaryLoading ? "..." : "Look up"}
-                        </button>
-                      </form>
-
-                      {dictionaryLoading && (
-                        <p className="py-4 text-center text-xs text-[var(--muted)] [overflow-wrap:anywhere]">
-                          Looking up &ldquo;{dictionaryQuery.trim()}&rdquo;...
-                        </p>
-                      )}
-
-                      {!dictionaryLoading && dictionaryError && (
-                        <p className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2.5 text-xs text-[var(--terracotta)] [overflow-wrap:anywhere]">
-                          {dictionaryError}
-                        </p>
-                      )}
-
-                      {!dictionaryLoading &&
-                        !dictionaryError &&
-                        dictionaryResult &&
-                        !dictionaryResult.found && (
-                          <p className="py-4 text-center text-xs text-[var(--muted)] [overflow-wrap:anywhere]">
-                            No definition found for &ldquo;{dictionaryResult.query}&rdquo;.
-                          </p>
-                        )}
-
-                      {!dictionaryLoading &&
-                        !dictionaryError &&
-                        dictionaryResult?.found &&
-                        dictionaryResult.mode === "sentence" &&
-                        dictionaryResult.sentenceExplanation && (
-                          <div className="space-y-3">
-                            <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3">
-                              <span className="lbl text-[9.5px] text-[var(--muted)]">
-                                Plain Meaning
-                              </span>
-                              <p className="serif mt-1 text-xs leading-relaxed text-[var(--ink)] [overflow-wrap:anywhere]">
-                                {dictionaryResult.sentenceExplanation.plainMeaning}
-                              </p>
-
-                              {dictionaryResult.sentenceExplanation
-                                .indonesianTranslation && (
-                                <div className="mt-2.5 rounded-lg border border-[var(--cobalt)]/30 bg-[var(--cobalt)]/8 px-2.5 py-1.5 [overflow-wrap:anywhere]">
-                                  <span className="lbl mr-1.5 text-[9px] text-[var(--cobalt)]">
-                                    Indonesian
-                                  </span>
-                                  <span className="serif text-xs font-medium text-[var(--ink)] [overflow-wrap:anywhere]">
-                                    {
-                                      dictionaryResult.sentenceExplanation
-                                        .indonesianTranslation
-                                    }
-                                  </span>
-                                </div>
-                              )}
-
-                              <div className="mt-2.5 flex flex-col gap-1">
-                                <button
-                                  type="button"
-                                  data-testid="dictionary-save-note-btn"
-                                  disabled={
-                                    !canSaveDictionaryNote ||
-                                    dictionarySavingNote
-                                  }
-                                  onClick={() => void handleSaveDictionaryNote()}
-                                  className="lbl box-btn h-8 w-full justify-center text-[10px] disabled:opacity-50"
-                                >
-                                  <NotePencil size={13} />
-                                  {dictionarySavingNote
-                                    ? "Saving..."
-                                    : "Save to Notes"}
-                                </button>
-                                {!canSaveDictionaryNote && (
-                                  <p className="text-[10px] text-[var(--muted)]">
-                                    Select a word or passage in the book to save
-                                    this note.
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-
-                            {dictionaryResult.sentenceExplanation.keyWords
-                              .length > 0 && (
-                              <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3">
-                                <span className="lbl text-[9.5px] text-[var(--muted)]">
-                                  Key Words
-                                </span>
-                                <div className="mt-2 flex flex-wrap gap-1.5">
-                                  {dictionaryResult.sentenceExplanation.keyWords.map(
-                                    (kw, idx) => (
-                                      <button
-                                        key={`${kw.word}-${idx}`}
-                                        type="button"
-                                        data-testid="dictionary-keyword-chip"
-                                        title={kw.meaning}
-                                        onClick={() => {
-                                          setDictionaryQuery(kw.word);
-                                          void lookupDictionary(
-                                            kw.word,
-                                            dictionaryTranslateToId
-                                          );
-                                        }}
-                                        className="inline-flex max-w-full flex-col items-start rounded-lg border border-[var(--hairline)] bg-[var(--paper)] px-2.5 py-1.5 text-left transition-colors hover:border-[var(--cobalt)]"
-                                      >
-                                        <span className="serif max-w-full text-xs font-semibold text-[var(--ink)] [overflow-wrap:anywhere]">
-                                          {kw.word}
-                                        </span>
-                                        {kw.meaning && (
-                                          <span className="line-clamp-2 max-w-full text-[10.5px] leading-snug text-[var(--muted)] [overflow-wrap:anywhere]">
-                                            {kw.meaning}
-                                          </span>
-                                        )}
-                                      </button>
-                                    )
-                                  )}
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                      {!dictionaryLoading &&
-                        !dictionaryError &&
-                        dictionaryResult?.found &&
-                        !(
-                          dictionaryResult.mode === "sentence" &&
-                          dictionaryResult.sentenceExplanation
-                        ) && (
-                          <div className="space-y-3">
-                            <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3">
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0">
-                                  <div className="flex flex-wrap items-baseline gap-2">
-                                    <h3 className="serif text-base font-semibold text-[var(--ink)] [overflow-wrap:anywhere]">
-                                      {dictionaryResult.word}
-                                    </h3>
-                                    {dictionaryResult.phonetic && (
-                                      <span className="mono text-[11px] text-[var(--muted)] [overflow-wrap:anywhere]">
-                                        {dictionaryResult.phonetic}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                                {dictionaryResult.audioUrl && (
-                                  <button
-                                    type="button"
-                                    onClick={handlePlayDictionaryAudio}
-                                    aria-label={`Play pronunciation for ${dictionaryResult.word}`}
-                                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--hairline)] text-[var(--ink)] hover:border-[var(--cobalt)]"
-                                  >
-                                    <SpeakerHigh size={13} />
-                                  </button>
-                                )}
-                              </div>
-
-                              {dictionaryTranslateToId &&
-                                dictionaryResult.indonesianTranslation && (
-                                  <div className="mt-2 rounded-lg border border-[var(--cobalt)]/30 bg-[var(--cobalt)]/8 px-2.5 py-1.5">
-                                    <span className="lbl mr-1.5 text-[9px] text-[var(--cobalt)]">
-                                      ID
-                                    </span>
-                                    <span className="serif text-xs font-medium text-[var(--ink)] [overflow-wrap:anywhere]">
-                                      {dictionaryResult.indonesianTranslation}
-                                    </span>
-                                  </div>
-                                )}
-
-                              <div className="mt-2.5 flex flex-col gap-1">
-                                <button
-                                  type="button"
-                                  data-testid="dictionary-save-note-btn"
-                                  disabled={!canSaveDictionaryNote || dictionarySavingNote}
-                                  onClick={() => void handleSaveDictionaryNote()}
-                                  className="lbl box-btn h-8 w-full justify-center text-[10px] disabled:opacity-50"
-                                >
-                                  <NotePencil size={13} />
-                                  {dictionarySavingNote ? "Saving..." : "Save to Notes"}
-                                </button>
-                                {!canSaveDictionaryNote && (
-                                  <p className="text-[10px] text-[var(--muted)]">
-                                    Select a word or passage in the book to save this note.
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-
-                            {dictionaryResult.meanings.length > 0 && (
-                              <div className="space-y-2.5">
-                                {dictionaryResult.meanings.map((meaning, mIdx) => (
-                                  <div
-                                    key={`${meaning.partOfSpeech}-${mIdx}`}
-                                    className="space-y-1.5 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3"
-                                  >
-                                    <span className="lbl inline-block rounded-full border border-[var(--hairline)] px-2 py-0.5 text-[9.5px] text-[var(--muted)]">
-                                      {meaning.partOfSpeech}
-                                    </span>
-                                    <ol className="list-decimal space-y-2 pl-4">
-                                      {meaning.definitions.map((def, dIdx) => (
-                                        <li
-                                          key={dIdx}
-                                          className="serif text-xs leading-relaxed text-[var(--ink)] [overflow-wrap:anywhere]"
-                                        >
-                                          <p>{def.definition}</p>
-                                          {def.example && (
-                                            <p className="mt-0.5 italic text-[var(--muted)]">
-                                              &ldquo;{def.example}&rdquo;
-                                            </p>
-                                          )}
-                                          {def.synonyms.length > 0 && (
-                                            <p className="mt-1 text-[10.5px] text-[var(--muted)]">
-                                              <span className="lbl mr-1 text-[9px]">
-                                                Synonyms:
-                                              </span>
-                                              {def.synonyms.slice(0, 5).join(", ")}
-                                            </p>
-                                          )}
-                                        </li>
-                                      ))}
-                                    </ol>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                      {!dictionaryLoading && !dictionaryError && !dictionaryResult && (
-                        <p className="py-4 text-center text-xs text-[var(--muted)]">
-                          Select a word or sentence in the book and tap Define or Explain, or type above.
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </aside>
-            )}
-
-            {uploading && uploadProgress && (
-              <div
-                data-testid="reader-replace-upload-overlay"
-                className="absolute inset-0 z-20 flex flex-col overflow-y-auto overscroll-contain bg-[var(--sheet)]/90 p-3 backdrop-blur-xs sm:p-6"
-              >
-                <div className="m-auto w-full max-w-md space-y-2.5 text-center">
-                  <span className="lbl text-[var(--cobalt)]">
-                    REPLACING ATTACHED EBOOK
-                  </span>
-                  <UploadProgressCard
-                    fileName={uploadProgress.fileName}
-                    progress={uploadProgress.progress}
-                    ariaLabel={`Ebook upload progress for ${book.title}`}
-                    statusMessage={
-                      uploadProgress.progress.percent === 100
-                        ? "Validating and saving replacement file..."
-                        : "Uploading replacement file..."
-                    }
-                    onCancel={() => uploadAbortRef.current?.abort()}
-                    testId="reader-upload-progress"
-                  />
-                </div>
-              </div>
-            )}
-
-            {loading && (
-              <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-1.5 bg-[var(--sheet)]/85 px-6 text-center">
-                <p className="serif max-w-full text-base text-[var(--muted)] [overflow-wrap:anywhere]">
-                  Opening {book.ebookFileName || book.title}...
-                </p>
-                {loadProgress && loadProgress.total > 0 && (
-                  <p className="mono text-xs text-[var(--muted)]">
-                    Downloading {formatFileSize(loadProgress.loaded)} /{" "}
-                    {formatFileSize(loadProgress.total)} (
-                    {Math.min(
-                      100,
-                      Math.round((loadProgress.loaded / loadProgress.total) * 100)
-                    )}
-                    %)
-                  </p>
-                )}
-              </div>
-            )}
-
-            {error && (
-              <div className="m-auto max-w-md rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger-soft)] p-6 text-center">
-                <p className="text-sm text-[var(--danger)]">{error}</p>
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setReloadNonce((n) => n + 1)}
-                    className="lbl box-btn box-btn-solid"
-                  >
-                    Retry download
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="lbl box-btn"
-                  >
-                    Attach another file
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {book.ebookFormat === "epub" ? (
-              <div
-                data-testid="epub-margin-frame"
-                className={`flex h-full w-full min-w-0 flex-1 ${
-                  readerPrefs.margins === "narrow"
-                    ? "px-2 sm:px-4"
-                    : readerPrefs.margins === "wide"
-                      ? "px-7 sm:px-16 md:px-24 lg:px-32"
-                      : "px-4 sm:px-9 md:px-12"
-                } ${
-                  activeKindleMode || focusMode
-                    ? "pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))]"
-                    : "py-1"
-                }`}
-              >
-                <div className="relative h-full w-full">
-                  <div
-                    ref={epubContainerRef}
-                    data-testid="epub-viewport"
-                    className="h-full w-full"
-                  />
-                  {readerPrefs.showAnnotations && epubNoteBadges.length > 0 && (
-                    <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
-                      {epubNoteBadges.map((b) => {
-                        const pal = getAnnotationStyle(
-                          b.annotation.color,
-                          readerTheme
-                        );
-                        return (
-                          <button
-                            key={b.annotation.id}
-                            type="button"
-                            data-testid="epub-note-badge"
-                            data-annotation-id={b.annotation.id}
-                            data-kindle-chrome="true"
-                            aria-label={`Open ${b.noteCount} ${b.noteCount === 1 ? "note" : "notes"} for ${b.annotation.text.slice(0, 32)}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              lastHighlightClickAtRef.current = Date.now();
-                              setSelectedPassage(null);
-                              setPendingNoteDraft(false);
-                              setAnnotationNoteInput("");
-                              setActiveAnnotation({
-                                annotation: b.annotation,
-                                composerMode: null
-                              });
-                            }}
-                            style={{
-                              left: `${b.left}px`,
-                              top: `${b.top}px`,
-                              backgroundColor: pal.swatch
-                            }}
-                            className="pointer-events-auto absolute flex h-5 min-w-5 items-center justify-center gap-0.5 rounded-full px-1 text-[9.5px] font-semibold text-white shadow-sm ring-1 ring-white/80 transition-opacity duration-150 hover:opacity-85"
-                          >
-                            <Note size={10} weight="fill" />
-                            {b.noteCount > 1 && <span>{b.noteCount}</span>}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div
-                ref={pdfScrollContainerRef}
-                data-testid="pdf-scroll-container"
-                className="h-full w-full overflow-auto [container-type:inline-size]"
-                style={{
-                  touchAction:
-                    pdfZoomMultiplier > 1.02 ? "pan-x pan-y" : "pan-y"
+              <ReaderDrawer
+                book={book}
+                readerTheme={readerTheme}
+                readerPrefs={readerPrefs}
+                drawerTab={drawerTab}
+                tocItems={tocItems}
+                annotations={annotations}
+                bookmarks={bookmarks}
+                savedQuotes={savedQuotes}
+                currentEpubCfi={currentEpubCfi}
+                hasCurrentBookmark={Boolean(currentBookmarkMatch)}
+                drawerShowNotes={drawerShowNotes}
+                highlightFilterColor={highlightFilterColor}
+                highlightNotesOnly={highlightNotesOnly}
+                inBookSearchInputRef={inBookSearchInputRef}
+                inBookSearchQuery={inBookSearchQuery}
+                inBookSearching={inBookSearching}
+                inBookSearchDone={inBookSearchDone}
+                inBookSearchHits={inBookSearchHits}
+                activeSearchMatchIndex={activeSearchMatchIndex}
+                dictionaryInputRef={dictionaryInputRef}
+                dictionaryQuery={dictionaryQuery}
+                dictionaryLoading={dictionaryLoading}
+                dictionaryError={dictionaryError}
+                dictionaryResult={dictionaryResult}
+                dictionaryTranslateToId={dictionaryTranslateToId}
+                dictionarySavingNote={dictionarySavingNote}
+                canSaveDictionaryNote={canSaveDictionaryNote}
+                onSetDrawerTab={setDrawerTab}
+                onClose={() => setTocOpen(false)}
+                onSelectChapter={(href) => {
+                  void epubRenditionRef.current?.display?.(href);
+                  setTocOpen(false);
                 }}
-              >
-                <div className="flex min-h-full w-fit min-w-full flex-col items-center px-2.5 py-4 sm:px-4 sm:py-6">
-                  <div
-                    ref={pdfPinchWrapperRef}
-                    className="relative will-change-transform"
-                  >
-                    <canvas
-                      ref={pdfCanvasRef}
-                      data-testid="pdf-canvas"
-                      data-zoom-multiplier={pdfZoomMultiplier.toFixed(2)}
-                      className="block shrink-0 rounded-lg shadow-md"
-                    />
-                    {/* Persistent normalized PDF highlights, underlines & clickable note badges */}
-                    {readerPrefs.showAnnotations && (
-                      <div
-                        data-testid="pdf-highlights-layer"
-                        className="pointer-events-none absolute inset-0 z-30 overflow-hidden rounded-lg"
-                      >
-                        {annotations
-                          .filter(
-                            (a) =>
-                              a.format === "pdf" &&
-                              a.pageNumber === pdfPage &&
-                              Array.isArray(a.rects) &&
-                              a.rects.length > 0
-                          )
-                          .map((ann) => {
-                            const pal = getAnnotationStyle(ann.color, readerTheme);
-                            const styleKind = getAnnotationStyleKind(ann);
-                            const annNotes = getAnnotationNotes(ann);
-                            const hasNote = annNotes.length > 0;
-                            const lastRect = ann.rects![ann.rects!.length - 1];
-                            const openPdfInspector = (
-                              e: React.MouseEvent<HTMLButtonElement>
-                            ) => {
-                              e.stopPropagation();
-                              lastHighlightClickAtRef.current = Date.now();
-                              setSelectedPassage(null);
-                              setPendingNoteDraft(false);
-                              setAnnotationNoteInput("");
-                              setActiveAnnotation({
-                                annotation: ann,
-                                composerMode: null
-                              });
-                            };
-                            return (
-                              <div key={ann.id}>
-                                {ann.rects!.map((rect, idx) => (
-                                  <button
-                                    key={`${ann.id}-${idx}`}
-                                    type="button"
-                                    data-testid="pdf-highlight-rect"
-                                    data-annotation-style={styleKind}
-                                    data-kindle-chrome="true"
-                                    aria-label={
-                                      hasNote
-                                        ? `${styleKind === "underline" ? "Underline" : "Highlight"} with ${annNotes.length} ${annNotes.length === 1 ? "note" : "notes"}: ${ann.text.slice(0, 40)}`
-                                        : `${styleKind === "underline" ? "Underline" : "Highlight"}: ${ann.text.slice(0, 40)}`
-                                    }
-                                    onClick={openPdfInspector}
-                                    style={{
-                                      left: `${rect.x * 100}%`,
-                                      top: `${rect.y * 100}%`,
-                                      width: `${rect.w * 100}%`,
-                                      height: `${rect.h * 100}%`,
-                                      backgroundColor:
-                                        styleKind === "underline"
-                                          ? "transparent"
-                                          : pal.fillRgba,
-                                      borderBottom:
-                                        styleKind === "underline" || hasNote
-                                          ? `2px solid ${pal.border}`
-                                          : undefined
-                                    }}
-                                    className="pointer-events-auto absolute rounded-[2px] transition-opacity hover:opacity-75"
-                                  />
-                                ))}
-                                {hasNote && lastRect && (
-                                  <button
-                                    type="button"
-                                    data-testid="pdf-note-badge"
-                                    data-annotation-id={ann.id}
-                                    data-kindle-chrome="true"
-                                    aria-label={`Open ${annNotes.length} ${annNotes.length === 1 ? "note" : "notes"} for ${ann.text.slice(0, 32)}`}
-                                    onClick={openPdfInspector}
-                                    style={{
-                                      left: `${Math.max(1.5, Math.min(89, (lastRect.x + lastRect.w) * 100))}%`,
-                                      top: `${Math.max(1.5, Math.min(93, lastRect.y * 100 - 0.8))}%`,
-                                      backgroundColor: pal.swatch
-                                    }}
-                                    className="pointer-events-auto absolute flex h-5 min-w-5 items-center justify-center gap-0.5 rounded-full px-1 text-[9.5px] font-semibold text-white shadow-sm ring-1 ring-white/80 transition-opacity duration-150 hover:opacity-85"
-                                  >
-                                    <Note size={10} weight="fill" />
-                                    {annNotes.length > 1 && (
-                                      <span>{annNotes.length}</span>
-                                    )}
-                                  </button>
-                                )}
-                              </div>
-                            );
-                          })}
-                      </div>
-                    )}
-                    {/* Transparent pdf.js selectable text layer aligned 1:1 with pdf-canvas */}
-                    <div
-                      ref={pdfTextLayerRef}
-                      data-testid="pdf-text-layer"
-                      onMouseUp={handlePdfTextSelection}
-                      onTouchEnd={handlePdfTextSelection}
-                      className="pdf-text-layer z-20"
-                    />
-                  </div>
-                  {pdfPageText && (
-                    <details className="mt-5 w-[min(42rem,calc(100cqw-1.5rem))] rounded-xl border border-[var(--hairline)] bg-[var(--sheet)] p-3.5 text-left text-[var(--ink)]">
-                      <summary className="lbl cursor-pointer text-[var(--muted)]">
-                        Selectable page text (highlight to save quote)
-                      </summary>
-                      <p
-                        ref={pdfTextContainerRef}
-                        data-testid="pdf-selectable-text"
-                        onMouseUp={handlePdfTextSelection}
-                        onTouchEnd={handlePdfTextSelection}
-                        className="serif mt-2.5 select-text text-sm leading-relaxed [overflow-wrap:anywhere]"
-                      >
-                        {pdfPageText}
-                      </p>
-                    </details>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Kindle Floating Appearance ("Aa") Button & Popover (hidden when top/bottom chrome, drawer, loading, or error is active) */}
-            {activeKindleMode &&
-              !loading &&
-              !error &&
-              !tocOpen &&
-              !showKindleUi && (
-                <>
-                  <button
-                    type="button"
-                    data-testid="kindle-aa-toggle"
-                    data-kindle-chrome="true"
-                    aria-label="Reading appearance"
-                    aria-expanded={showKindleAa}
-                    onClick={() => setShowKindleAa((v) => !v)}
-                    className="lbl absolute right-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 flex h-10 w-10 items-center justify-center rounded-full border border-[var(--hairline)] bg-[var(--sheet)]/90 text-xs font-medium text-[var(--ink)] shadow-md backdrop-blur-sm transition-colors hover:bg-[var(--sheet)]"
-                  >
-                    Aa
-                  </button>
-
-                  {showKindleAa && (
-                    <div
-                      data-testid="kindle-aa-panel"
-                      data-kindle-chrome="true"
-                      className="absolute right-3 bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+3rem)] z-40 flex max-h-[min(26rem,calc(100%-4.5rem))] w-[min(21rem,calc(100%-1.5rem))] flex-col gap-2.5 overflow-y-auto overscroll-contain rounded-2xl border border-[var(--hairline)] bg-[var(--sheet)] p-3.5 shadow-xl"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="lbl text-[10px] text-[var(--muted)]">
-                          Reading Appearance
-                        </span>
-                        <button
-                          type="button"
-                          onClick={toggleKindleMode}
-                          className="lbl rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-2.5 py-1 text-[10px] text-[var(--ink)] hover:border-[var(--ink)]/40"
-                        >
-                          Exit Kindle
-                        </button>
-                      </div>
-
-                      {book.ebookFormat === "epub" && (
-                        <div
-                          role="group"
-                          aria-label="Kindle reading comfort presets"
-                          className="flex flex-wrap items-center gap-1.5"
-                        >
-                          {READER_COMFORT_PRESETS.map((preset) => {
-                            const active =
-                              readerPrefs.theme === preset.patch.theme &&
-                              readerPrefs.fontFamily === preset.patch.fontFamily &&
-                              readerPrefs.fontSizePct === preset.patch.fontSizePct &&
-                              readerPrefs.lineHeight === preset.patch.lineHeight &&
-                              readerPrefs.margins === preset.patch.margins;
-                            return (
-                              <button
-                                key={preset.id}
-                                type="button"
-                                aria-pressed={active}
-                                onClick={() => updatePrefs(preset.patch)}
-                                className={`lbl h-7 rounded-full border px-2.5 text-[10px] transition-colors ${
-                                  active
-                                    ? "border-[var(--cobalt)] bg-[var(--cobalt-soft)] text-[var(--cobalt)]"
-                                    : "border-[var(--hairline)] bg-[var(--paper)] text-[var(--muted)] hover:text-[var(--ink)]"
-                                }`}
-                              >
-                                {preset.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5">
-                          {(["paper", "sepia", "night"] as ReaderTheme[]).map(
-                            (t) => (
-                              <button
-                                key={t}
-                                type="button"
-                                aria-pressed={readerTheme === t}
-                                onClick={() => updatePrefs({ theme: t })}
-                                className={`lbl h-7 rounded-full px-2.5 text-[10px] transition-colors ${
-                                  readerTheme === t
-                                    ? "bg-[var(--ink)] text-[var(--sheet)]"
-                                    : "text-[var(--muted)] hover:text-[var(--ink)]"
-                                }`}
-                              >
-                                {READER_THEMES[t].label}
-                              </button>
-                            )
-                          )}
-                        </div>
-
-                        {book.ebookFormat === "epub" ? (
-                          <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-1">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updatePrefs({
-                                  fontSizePct: Math.max(85, fontSizePct - 10)
-                                })
-                              }
-                              className="h-7 px-2 text-xs text-[var(--ink)]"
-                              aria-label="Decrease font size"
-                            >
-                              A-
-                            </button>
-                            <span className="mono px-1 text-[10px] text-[var(--muted)]">
-                              {fontSizePct}%
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updatePrefs({
-                                  fontSizePct: Math.min(155, fontSizePct + 10)
-                                })
-                              }
-                              className="h-7 px-2 text-xs text-[var(--ink)]"
-                              aria-label="Increase font size"
-                            >
-                              A+
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-1">
-                            <button
-                              type="button"
-                              disabled={pdfZoomMultiplier <= PDF_ZOOM_MIN}
-                              onClick={() => {
-                                pendingPinchScrollRef.current = null;
-                                setPdfZoomMultiplier((z) =>
-                                  clampPdfZoomMultiplier(z - PDF_ZOOM_STEP)
-                                );
-                              }}
-                              className="flex h-7 w-7 items-center justify-center text-[var(--ink)] disabled:opacity-35"
-                              aria-label="Zoom out PDF"
-                            >
-                              <MagnifyingGlassMinus size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                pendingPinchScrollRef.current = null;
-                                setPdfZoomMultiplier(PDF_ZOOM_DEFAULT);
-                              }}
-                              className="mono flex h-7 items-center gap-1 px-1.5 text-[10px] text-[var(--ink)] hover:text-[var(--cobalt)]"
-                              aria-label="Reset PDF zoom to fit width"
-                            >
-                              <span>{Math.round(pdfZoomMultiplier * 100)}%</span>
-                              {Math.abs(pdfZoomMultiplier - PDF_ZOOM_DEFAULT) >
-                                0.02 && (
-                                <span className="lbl rounded-full bg-[var(--cobalt-soft)] px-1.5 py-0.5 text-[9px] text-[var(--cobalt)]">
-                                  Fit
-                                </span>
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={pdfZoomMultiplier >= PDF_ZOOM_MAX}
-                              onClick={() => {
-                                pendingPinchScrollRef.current = null;
-                                setPdfZoomMultiplier((z) =>
-                                  clampPdfZoomMultiplier(z + PDF_ZOOM_STEP)
-                                );
-                              }}
-                              className="flex h-7 w-7 items-center justify-center text-[var(--ink)] disabled:opacity-35"
-                              aria-label="Zoom in PDF"
-                            >
-                              <MagnifyingGlassPlus size={14} />
-                            </button>
-                          </div>
-                        )}
-                      </div>
-
-                      {book.ebookFormat === "epub" && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <div
-                            className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
-                            role="group"
-                            aria-label="Font family"
-                          >
-                            {(["serif", "sans"] as ReaderFontFamily[]).map(
-                              (f) => (
-                                <button
-                                  key={f}
-                                  type="button"
-                                  aria-pressed={readerPrefs.fontFamily === f}
-                                  onClick={() => updatePrefs({ fontFamily: f })}
-                                  className={`lbl h-7 rounded-full px-2.5 text-[10px] transition-colors ${
-                                    readerPrefs.fontFamily === f
-                                      ? "bg-[var(--ink)] text-[var(--sheet)]"
-                                      : "text-[var(--muted)] hover:text-[var(--ink)]"
-                                  }`}
-                                >
-                                  {f === "serif" ? "Serif" : "Sans"}
-                                </button>
-                              )
-                            )}
-                          </div>
-
-                          <div
-                            className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
-                            role="group"
-                            aria-label="Line spacing"
-                          >
-                            {(
-                              [
-                                ["compact", "1.5"],
-                                ["normal", "1.75"],
-                                ["relaxed", "2.0"]
-                              ] as [ReaderLineHeight, string][]
-                            ).map(([lh, label]) => (
-                              <button
-                                key={lh}
-                                type="button"
-                                aria-pressed={readerPrefs.lineHeight === lh}
-                                onClick={() => updatePrefs({ lineHeight: lh })}
-                                className={`lbl h-7 rounded-full px-2 text-[10px] transition-colors ${
-                                  readerPrefs.lineHeight === lh
-                                    ? "bg-[var(--ink)] text-[var(--sheet)]"
-                                    : "text-[var(--muted)] hover:text-[var(--ink)]"
-                                }`}
-                              >
-                                {label}
-                              </button>
-                            ))}
-                          </div>
-
-                          <div
-                            className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
-                            role="group"
-                            aria-label="Page margins"
-                          >
-                            {(
-                              [
-                                ["narrow", "Narrow"],
-                                ["medium", "Medium"],
-                                ["wide", "Wide"]
-                              ] as [ReaderMargins, string][]
-                            ).map(([m, label]) => (
-                              <button
-                                key={m}
-                                type="button"
-                                aria-pressed={readerPrefs.margins === m}
-                                onClick={() => updatePrefs({ margins: m })}
-                                className={`lbl h-7 rounded-full px-2 text-[10px] transition-colors ${
-                                  readerPrefs.margins === m
-                                    ? "bg-[var(--ink)] text-[var(--sheet)]"
-                                    : "text-[var(--muted)] hover:text-[var(--ink)]"
-                                }`}
-                              >
-                                {label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      <button
-                        type="button"
-                        data-testid="kindle-aa-toggle-annotations"
-                        aria-pressed={readerPrefs.showAnnotations}
-                        onClick={() =>
-                          updatePrefs({
-                            showAnnotations: !readerPrefs.showAnnotations
-                          })
-                        }
-                        className={`lbl flex h-8 items-center justify-between gap-2 rounded-xl border px-3 text-[10.5px] transition-colors ${
-                          readerPrefs.showAnnotations
-                            ? "border-transparent bg-[var(--sage-soft)] text-[var(--sage)]"
-                            : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)]"
-                        }`}
-                      >
-                        <span className="inline-flex items-center gap-1.5">
-                          {readerPrefs.showAnnotations ? (
-                            <Eye size={13} />
-                          ) : (
-                            <EyeSlash size={13} />
-                          )}
-                          Highlights &amp; Notes
-                        </span>
-                        <span>
-                          {readerPrefs.showAnnotations ? "Shown" : "Hidden"}
-                        </span>
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
-
-            {/* Step 1: Compact floating mini-pill on text selection so handles stay unobstructed */}
-            {selectedPassage &&
-              !selectionMenuExpanded &&
-              !activeAnnotation &&
-              !quoteToast &&
-              !isTouchDraggingSelection && (
-                <div
-                  data-testid="selection-mini-trigger"
-                  data-kindle-chrome="true"
-                  className={`pointer-events-auto absolute right-3 z-40 flex items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[var(--sheet)]/96 py-1 pl-2.5 pr-1.5 shadow-lg backdrop-blur-md sm:right-5 ${
-                    activeKindleMode && showKindleUi
-                      ? "bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.5rem)]"
-                      : "bottom-[max(0.75rem,env(safe-area-inset-bottom))]"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    data-testid="selection-mini-define-btn"
-                    onClick={() => handleDefineFromSelection()}
-                    className="lbl flex items-center gap-1 rounded-full bg-[var(--surface)] px-2 py-1 text-[11px] font-medium text-[var(--cobalt)] hover:bg-[var(--ink)] hover:text-[var(--sheet)]"
-                  >
-                    <BookOpenText size={13} />
-                    <span>
-                      {selectedPassage.text
-                        .trim()
-                        .split(/\s+/)
-                        .filter(Boolean).length <= 3
-                        ? "Define"
-                        : "Explain"}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="selection-mini-open-btn"
-                    onClick={() => setSelectionMenuExpanded(true)}
-                    className="lbl flex items-center gap-1 px-1.5 py-1 text-[11px] font-medium text-[var(--ink)] hover:text-[var(--cobalt)]"
-                  >
-                    <span>
-                      Tools &middot;{" "}
-                      {
-                        selectedPassage.text
-                          .trim()
-                          .split(/\s+/)
-                          .filter(Boolean).length
-                      }
-                      w
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedPassage(null);
-                      setSelectionMenuExpanded(false);
-                      setPendingNoteDraft(false);
-                      clearReaderSelection();
-                    }}
-                    className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
-                    aria-label="Dismiss passage selection"
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-              )}
-
-            {/* Step 2: Expanded Docked Selection & Annotation Card (0px layout reflow, non-colliding with OS Copy bubble) */}
-            {((selectedPassage && selectionMenuExpanded) ||
-              activeAnnotation ||
-              quoteToast) && (
-              <div
-                data-testid="selection-action-card"
-                data-kindle-chrome="true"
-                className={`motion-toast pointer-events-auto absolute left-1/2 z-40 w-[min(32rem,calc(100%-1rem))] -translate-x-1/2 rounded-2xl border border-[var(--hairline)] bg-[var(--sheet)]/96 p-2.5 shadow-xl backdrop-blur-md sm:w-[min(32rem,calc(100%-1.5rem))] sm:p-3 ${
-                  activeKindleMode && showKindleUi
-                    ? "bottom-[calc(max(0.5rem,env(safe-area-inset-bottom))+4.5rem)]"
-                    : "bottom-[max(0.5rem,env(safe-area-inset-bottom))]"
-                }`}
-              >
-                {selectedPassage ? (
-                  <div className="flex flex-col gap-2 sm:gap-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="serif line-clamp-1 min-w-0 flex-1 text-xs italic text-[var(--ink)] [overflow-wrap:anywhere] sm:line-clamp-2">
-                        &ldquo;{selectedPassage.text}&rdquo;
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedPassage(null);
-                          setPendingNoteDraft(false);
-                          clearReaderSelection();
-                        }}
-                        className="flex h-6 w-6 shrink-0 items-center justify-center text-[var(--muted)] hover:text-[var(--ink)] sm:h-7 sm:w-7"
-                        aria-label="Dismiss passage selection"
-                      >
-                        <X size={14} />
-                      </button>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <div
-                          className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
-                          role="group"
-                          aria-label="Annotation style"
-                        >
-                          <button
-                            type="button"
-                            aria-label="Highlight style"
-                            aria-pressed={
-                              readerPrefs.defaultAnnotationStyle === "highlight"
-                            }
-                            onClick={() =>
-                              updatePrefs({ defaultAnnotationStyle: "highlight" })
-                            }
-                            className={`flex h-6 w-7 items-center justify-center rounded-full transition-colors ${
-                              readerPrefs.defaultAnnotationStyle === "highlight"
-                                ? "bg-[var(--ink)] text-[var(--sheet)]"
-                                : "text-[var(--muted)] hover:text-[var(--ink)]"
-                            }`}
-                            title="Highlight fill"
-                          >
-                            <HighlighterCircle size={13} />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="Underline style"
-                            aria-pressed={
-                              readerPrefs.defaultAnnotationStyle === "underline"
-                            }
-                            onClick={() =>
-                              updatePrefs({ defaultAnnotationStyle: "underline" })
-                            }
-                            className={`flex h-6 w-7 items-center justify-center rounded-full transition-colors ${
-                              readerPrefs.defaultAnnotationStyle === "underline"
-                                ? "bg-[var(--ink)] text-[var(--sheet)]"
-                                : "text-[var(--muted)] hover:text-[var(--ink)]"
-                            }`}
-                            title="Underline"
-                          >
-                            <TextUnderline size={13} />
-                          </button>
-                        </div>
-
-                        <div
-                          className="flex items-center gap-1.5"
-                          role="group"
-                          aria-label="Highlight color"
-                        >
-                          {ANNOTATION_PALETTE.map((c) => (
-                            <button
-                              key={c.id}
-                              type="button"
-                              disabled={savingAnnotation}
-                              aria-label={`Highlight ${c.label}`}
-                              onClick={() =>
-                                void handleCreateHighlightFromSelection(
-                                  c.id,
-                                  false
-                                )
-                              }
-                              className={`flex h-7 w-7 items-center justify-center rounded-full border transition-colors duration-150 hover:border-[var(--ink)] ${
-                                readerPrefs.defaultHighlightColor === c.id
-                                  ? "border-[var(--ink)] ring-1 ring-[var(--ink)]"
-                                  : "border-[var(--hairline)]"
-                              }`}
-                            >
-                              {readerPrefs.defaultAnnotationStyle ===
-                              "underline" ? (
-                                <span
-                                  className="serif text-xs font-semibold leading-none"
-                                  style={{
-                                    color: "var(--ink)",
-                                    borderBottom: `2.5px solid ${c.swatch}`
-                                  }}
-                                >
-                                  A
-                                </span>
-                              ) : (
-                                <span
-                                  className="h-4 w-4 rounded-full"
-                                  style={{ backgroundColor: c.swatch }}
-                                />
-                              )}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {selectedPassage.text.trim().length > 0 && (
-                          <button
-                            type="button"
-                            data-testid="selection-define-btn"
-                            onClick={() => handleDefineFromSelection()}
-                            className="lbl box-btn h-8 px-2.5 text-[10.5px]"
-                          >
-                            <BookOpenText size={13} />
-                            {selectedPassage.text.trim().split(/\s+/).filter(Boolean).length <= 3
-                              ? "Define"
-                              : "Explain"}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          data-testid="selection-find-in-book-btn"
-                          onClick={() =>
-                            handleFindInBookFromSelection(selectedPassage.text)
-                          }
-                          className="lbl box-btn h-8 px-2.5 text-[10.5px]"
-                        >
-                          <MagnifyingGlass size={13} />
-                          Find in book
-                        </button>
-                        <button
-                          type="button"
-                          disabled={savingAnnotation}
-                          onClick={() =>
-                            void handleCreateHighlightFromSelection(
-                              readerPrefs.defaultHighlightColor,
-                              true
-                            )
-                          }
-                          className="lbl box-btn h-8 px-2.5 text-[10.5px]"
-                        >
-                          <NotePencil size={13} />
-                          + Note
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleSaveSelectedQuote}
-                          className="lbl box-btn box-btn-solid h-8 px-3 text-[10.5px]"
-                        >
-                          <Quotes size={12} weight="fill" />
-                          Save Quote
-                        </button>
-                      </div>
-                    </div>
-                    {pendingNoteDraft && (
-                      <p className="text-[11px] text-[var(--muted)]">
-                        Saving highlight to attach your note...
-                      </p>
-                    )}
-                  </div>
-                ) : activeAnnotation ? (
-                  (() => {
-                    const activeNotes = getAnnotationNotes(
-                      activeAnnotation.annotation
-                    );
-                    const activeStyleKind = getAnnotationStyleKind(
-                      activeAnnotation.annotation
-                    );
-                    const isComposing = activeAnnotation.composerMode !== null;
-                    return (
-                      <div
-                        data-testid="annotation-inspector-card"
-                        className="flex flex-col gap-2.5"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0 flex-1">
-                            <p className="serif line-clamp-2 text-xs italic text-[var(--muted)] [overflow-wrap:anywhere]">
-                              &ldquo;{activeAnnotation.annotation.text}&rdquo;
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setActiveAnnotation(null)}
-                            className="lbl shrink-0 rounded-full border border-[var(--hairline)] px-2.5 py-1 text-[10px] text-[var(--ink)]"
-                            aria-label="Hide note"
-                          >
-                            Hide
-                          </button>
-                        </div>
-
-                        {activeNotes.length > 0 && (
-                          <ul
-                            data-testid="annotation-notes-thread"
-                            className="max-h-36 space-y-1.5 overflow-y-auto pr-0.5"
-                          >
-                            {activeNotes.map((noteItem) => {
-                              const isEditingThis =
-                                activeAnnotation.composerMode === noteItem.id;
-                              return (
-                                <li
-                                  key={noteItem.id}
-                                  data-testid="annotation-note-item"
-                                  className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--ink)]"
-                                >
-                                  {isEditingThis ? (
-                                    <div className="flex flex-col gap-2">
-                                      <textarea
-                                        autoFocus
-                                        rows={2}
-                                        value={annotationNoteInput}
-                                        onChange={(e) =>
-                                          setAnnotationNoteInput(e.target.value)
-                                        }
-                                        placeholder="Edit your note..."
-                                        data-testid="annotation-note-input"
-                                        className="stationery-input serif w-full p-2 text-base leading-snug sm:text-sm"
-                                      />
-                                      <div className="flex items-center justify-end gap-2">
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            setActiveAnnotation((prev) =>
-                                              prev
-                                                ? { ...prev, composerMode: null }
-                                                : null
-                                            )
-                                          }
-                                          className="lbl box-btn h-7 px-2.5 text-[10px]"
-                                        >
-                                          Cancel
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={savingAnnotation}
-                                          onClick={() =>
-                                            void handleUpdateActiveAnnotation({
-                                              updateNote: {
-                                                id: noteItem.id,
-                                                text: annotationNoteInput
-                                              }
-                                            })
-                                          }
-                                          className="lbl box-btn box-btn-solid h-7 px-3 text-[10px]"
-                                        >
-                                          Save Note
-                                        </button>
-                                      </div>
-                                    </div>
-                                  ) : (
-                                    <div className="flex items-start justify-between gap-2">
-                                      <div className="min-w-0 flex-1">
-                                        <p className="whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]">
-                                          {noteItem.text}
-                                        </p>
-                                        <p className="mono mt-1 text-[9.5px] text-[var(--muted)]">
-                                          {new Date(
-                                            noteItem.updatedAt ||
-                                              noteItem.createdAt
-                                          ).toLocaleString(undefined, {
-                                            month: "short",
-                                            day: "numeric",
-                                            hour: "numeric",
-                                            minute: "2-digit"
-                                          })}
-                                        </p>
-                                      </div>
-                                      <div className="flex shrink-0 items-center gap-1">
-                                        <button
-                                          type="button"
-                                          aria-label="Edit note entry"
-                                          onClick={() => {
-                                            setAnnotationNoteInput(noteItem.text);
-                                            setActiveAnnotation((prev) =>
-                                              prev
-                                                ? {
-                                                    ...prev,
-                                                    composerMode: noteItem.id
-                                                  }
-                                                : null
-                                            );
-                                          }}
-                                          className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--sheet)] hover:text-[var(--ink)]"
-                                        >
-                                          <PencilSimple size={12} />
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={savingAnnotation}
-                                          aria-label="Delete note entry"
-                                          onClick={() =>
-                                            void handleUpdateActiveAnnotation({
-                                              deleteNoteId: noteItem.id
-                                            })
-                                          }
-                                          className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--sheet)] hover:text-[var(--danger)]"
-                                        >
-                                          <Trash size={12} />
-                                        </button>
-                                      </div>
-                                    </div>
-                                  )}
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        )}
-
-                        {activeAnnotation.composerMode === "add" && (
-                          <div className="flex flex-col gap-2">
-                            <textarea
-                              autoFocus
-                              rows={2}
-                              value={annotationNoteInput}
-                              onChange={(e) =>
-                                setAnnotationNoteInput(e.target.value)
-                              }
-                              placeholder="Write your note for this passage..."
-                              data-testid="annotation-note-input"
-                              className="stationery-input serif w-full p-2.5 text-base leading-snug sm:text-sm"
-                            />
-                            <div className="flex items-center justify-end gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setActiveAnnotation((prev) =>
-                                    prev ? { ...prev, composerMode: null } : null
-                                  )
-                                }
-                                className="lbl box-btn h-8 px-3 text-[10.5px]"
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                type="button"
-                                disabled={
-                                  savingAnnotation ||
-                                  annotationNoteInput.trim().length === 0
-                                }
-                                onClick={() =>
-                                  void handleUpdateActiveAnnotation({
-                                    addNoteText: annotationNoteInput
-                                  })
-                                }
-                                className="lbl box-btn box-btn-solid h-8 px-3.5 text-[10.5px]"
-                              >
-                                Save Note
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <div
-                              className="flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
-                              role="group"
-                              aria-label="Change annotation style"
-                            >
-                              <button
-                                type="button"
-                                disabled={savingAnnotation}
-                                aria-label="Use highlight style"
-                                aria-pressed={activeStyleKind === "highlight"}
-                                onClick={() =>
-                                  void handleUpdateActiveAnnotation({
-                                    style: "highlight"
-                                  })
-                                }
-                                className={`flex h-6 w-7 items-center justify-center rounded-full transition-colors ${
-                                  activeStyleKind === "highlight"
-                                    ? "bg-[var(--ink)] text-[var(--sheet)]"
-                                    : "text-[var(--muted)] hover:text-[var(--ink)]"
-                                }`}
-                                title="Highlight fill"
-                              >
-                                <HighlighterCircle size={13} />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={savingAnnotation}
-                                aria-label="Use underline style"
-                                aria-pressed={activeStyleKind === "underline"}
-                                onClick={() =>
-                                  void handleUpdateActiveAnnotation({
-                                    style: "underline"
-                                  })
-                                }
-                                className={`flex h-6 w-7 items-center justify-center rounded-full transition-colors ${
-                                  activeStyleKind === "underline"
-                                    ? "bg-[var(--ink)] text-[var(--sheet)]"
-                                    : "text-[var(--muted)] hover:text-[var(--ink)]"
-                                }`}
-                                title="Underline"
-                              >
-                                <TextUnderline size={13} />
-                              </button>
-                            </div>
-
-                            <div
-                              className="flex items-center gap-1.5"
-                              role="group"
-                              aria-label="Change highlight color"
-                            >
-                              {ANNOTATION_PALETTE.map((c) => (
-                                <button
-                                  key={c.id}
-                                  type="button"
-                                  disabled={savingAnnotation}
-                                  aria-label={`Change color to ${c.label}`}
-                                  onClick={() =>
-                                    void handleUpdateActiveAnnotation({
-                                      color: c.id
-                                    })
-                                  }
-                                  className={`flex h-7 w-7 items-center justify-center rounded-full border ${
-                                    activeAnnotation.annotation.color === c.id
-                                      ? "border-[var(--ink)] ring-1 ring-[var(--ink)]"
-                                      : "border-[var(--hairline)]"
-                                  }`}
-                                >
-                                  <span
-                                    className="h-4 w-4 rounded-full"
-                                    style={{ backgroundColor: c.swatch }}
-                                  />
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleDefineFromSelection({
-                                  text: activeAnnotation.annotation.text,
-                                  location: activeAnnotation.annotation.location,
-                                  cfiRange: activeAnnotation.annotation.cfiRange,
-                                  rects: activeAnnotation.annotation.rects,
-                                  pageNumber: activeAnnotation.annotation.pageNumber
-                                })
-                              }
-                              className="lbl box-btn h-8 px-2.5 text-[10.5px]"
-                            >
-                              <BookOpenText size={12} />
-                              {activeAnnotation.annotation.text
-                                .trim()
-                                .split(/\s+/)
-                                .filter(Boolean).length <= 3
-                                ? "Define"
-                                : "Explain"}
-                            </button>
-                            {!isComposing && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setAnnotationNoteInput("");
-                                  setActiveAnnotation((prev) =>
-                                    prev ? { ...prev, composerMode: "add" } : null
-                                  );
-                                }}
-                                className="lbl box-btn h-8 px-2.5 text-[10.5px]"
-                              >
-                                <Plus size={12} weight="bold" />
-                                {activeNotes.length > 0
-                                  ? "Add note"
-                                  : "Note"}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handlePromoteAnnotationToQuote(
-                                  activeAnnotation.annotation
-                                )
-                              }
-                              className="lbl box-btn h-8 px-2.5 text-[10.5px]"
-                            >
-                              <Quotes size={12} />
-                              Save Quote
-                            </button>
-                            <button
-                              type="button"
-                              disabled={savingAnnotation}
-                              onClick={() => void handleDeleteActiveAnnotation()}
-                              aria-label="Delete highlight"
-                              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--hairline)] text-[var(--muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
-                            >
-                              <Trash size={13} />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })()
-                ) : (
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-medium text-[var(--cobalt)]">
-                      {quoteToast}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setQuoteToast(null)}
-                      className="text-[var(--muted)] hover:text-[var(--ink)]"
-                      aria-label="Dismiss message"
-                    >
-                      <X size={13} />
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Bottom Touch Navigation & Progress Bar */}
-          {(!activeKindleMode || showKindleUi) && (
-          <div
-            data-testid="reader-bottom-bar"
-            data-kindle-chrome="true"
-            className={`flex items-center justify-between gap-2 border-t border-[var(--hairline)] px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:gap-3 sm:px-4 ${
-              activeKindleMode
-                ? "absolute right-0 bottom-0 left-0 z-40 bg-[var(--sheet)]/95 shadow-[0_-4px_16px_rgba(0,0,0,0.08)] backdrop-blur-md"
-                : "shrink-0 bg-[var(--sheet)]"
-            }`}
-          >
-            <button
-              type="button"
-              onClick={handlePrevPage}
-              disabled={
-                loading ||
-                (book.ebookFormat === "pdf" &&
-                  (pdfNumPages === 0 || pdfPage <= 1))
-              }
-              className="lbl box-btn h-11 min-w-[78px] px-3 sm:min-w-[92px] sm:px-4"
-              aria-label="Previous page"
-            >
-              <CaretLeft size={15} weight="bold" />
-              Prev
-            </button>
-
-            <div className="flex min-w-0 flex-1 flex-col items-center gap-1">
-              <div className="mono truncate text-xs text-[var(--muted)]">
-                {(() => {
-                  const totalPages =
-                    book.ebookFormat === "pdf" && pdfNumPages > 0
-                      ? pdfNumPages
-                      : book.pageCount;
-                  const eta = formatRemainingReadingTime(
-                    estimateRemainingReadingMinutes({
-                      pageCount: totalPages,
-                      currentPage:
-                        book.ebookFormat === "pdf" && pdfPage > 0
-                          ? pdfPage
-                          : undefined,
-                      percentComplete: progressPct
-                    })
-                  );
-                  const etaSuffix = eta && eta !== "Finished" ? ` · ${eta}` : "";
-                  if (book.ebookFormat === "pdf") {
-                    return pdfNumPages > 0
-                      ? `Page ${pdfPage} / ${pdfNumPages} · ${progressPct}%${etaSuffix}`
-                      : "Loading PDF...";
+                onUpdatePrefs={updatePrefs}
+                onToggleDrawerShowNotes={() => setDrawerShowNotes((v) => !v)}
+                onResetHighlightFilters={() => {
+                  setHighlightFilterColor("all");
+                  setHighlightNotesOnly(false);
+                }}
+                onToggleHighlightNotesOnly={() =>
+                  setHighlightNotesOnly((v) => !v)
+                }
+                onToggleHighlightFilterColor={(color) =>
+                  setHighlightFilterColor((prev) =>
+                    prev === color ? "all" : color
+                  )
+                }
+                onJumpToAnnotation={(ann) => {
+                  if (!readerPrefs.showAnnotations) {
+                    updatePrefs({ showAnnotations: true });
                   }
-                  return `${progressPct}% read${etaSuffix}`;
-                })()}
-              </div>
-              <div className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-[var(--surface)]">
-                <div
-                  className="h-full w-full origin-left rounded-full bg-[var(--cobalt)] transition-transform duration-150 ease-[var(--ease-out)]"
-                  style={{ transform: `scaleX(${Math.max(0, Math.min(100, progressPct)) / 100})` }}
-                />
-              </div>
-            </div>
+                  handleJumpToLocation({
+                    cfi: ann.cfiRange,
+                    pageNumber: ann.pageNumber
+                  });
+                  setAnnotationNoteInput("");
+                  setActiveAnnotation({
+                    annotation: ann,
+                    composerMode: null
+                  });
+                }}
+                onPromoteAnnotationToQuote={handlePromoteAnnotationToQuote}
+                onDeleteAnnotation={
+                  onDeleteAnnotation
+                    ? (annotationId) => {
+                        if (activeAnnotation?.annotation.id === annotationId) {
+                          setActiveAnnotation(null);
+                        }
+                        void onDeleteAnnotation(book.id, annotationId);
+                      }
+                    : undefined
+                }
+                onToggleCurrentBookmark={handleToggleCurrentBookmark}
+                onJumpToLocation={handleJumpToLocation}
+                onDeleteBookmark={(bookmarkId) =>
+                  setBookmarks(removeReaderBookmark(book.id, bookmarkId))
+                }
+                onSearchQueryChange={(nextVal) => {
+                  setInBookSearchQuery(nextVal);
+                  searchAbortRef.current?.abort();
+                  searchRunIdRef.current += 1;
+                  setInBookSearching(false);
+                  clearTemporarySearchHighlight();
+                  if (!nextVal.trim()) {
+                    setInBookSearchHits([]);
+                    setInBookSearchDone(false);
+                    setActiveSearchMatchIndex(-1);
+                  }
+                }}
+                onRunInBookSearch={handleRunInBookSearch}
+                onStepSearchMatch={handleStepSearchMatch}
+                onJumpToSearchHit={(idx) => void jumpToSearchHit(idx)}
+                onDictionaryQueryChange={(nextVal) => {
+                  setDictionaryQuery(nextVal);
+                  if (!nextVal.trim()) {
+                    dictionaryAbortRef.current?.abort();
+                    setDictionaryResult(null);
+                    setDictionaryError(null);
+                    setDictionaryLoading(false);
+                  }
+                }}
+                onLookupDictionary={(query, translate) =>
+                  void lookupDictionary(query, translate)
+                }
+                onToggleDictionaryTranslate={handleToggleDictionaryTranslate}
+                onSaveDictionaryNote={() => void handleSaveDictionaryNote()}
+                onPlayDictionaryAudio={handlePlayDictionaryAudio}
+              />
+            )}
 
-            <button
-              type="button"
-              onClick={handleNextPage}
-              disabled={
-                loading ||
-                (book.ebookFormat === "pdf" &&
-                  (pdfNumPages === 0 || pdfPage >= pdfNumPages))
+            <ReaderViewport
+              book={book}
+              readerTheme={readerTheme}
+              readerPrefs={readerPrefs}
+              activeKindleMode={activeKindleMode}
+              focusMode={focusMode}
+              uploading={uploading}
+              uploadProgress={uploadProgress}
+              loading={loading}
+              loadProgress={loadProgress}
+              error={error}
+              annotations={annotations}
+              epubNoteBadges={epubNoteBadges}
+              pdfPage={pdfPage}
+              pdfZoomMultiplier={pdfZoomMultiplier}
+              pdfPageText={pdfPageText}
+              epubContainerRef={epubContainerRef}
+              pdfScrollContainerRef={pdfScrollContainerRef}
+              pdfPinchWrapperRef={pdfPinchWrapperRef}
+              pdfCanvasRef={pdfCanvasRef}
+              pdfTextLayerRef={pdfTextLayerRef}
+              pdfTextContainerRef={pdfTextContainerRef}
+              onCancelUpload={() => uploadAbortRef.current?.abort()}
+              onRetryDownload={() => setReloadNonce((n) => n + 1)}
+              onTriggerFilePicker={() => fileInputRef.current?.click()}
+              onInspectAnnotation={(ann, e) => {
+                e.stopPropagation();
+                lastHighlightClickAtRef.current = Date.now();
+                setSelectedPassage(null);
+                setPendingNoteDraft(false);
+                setAnnotationNoteInput("");
+                setActiveAnnotation({
+                  annotation: ann,
+                  composerMode: null
+                });
+              }}
+              onPdfTextSelection={handlePdfTextSelection}
+            />
+
+            <ReaderOverlays
+              book={book}
+              readerTheme={readerTheme}
+              readerPrefs={readerPrefs}
+              fontSizePct={fontSizePct}
+              pdfZoomMultiplier={pdfZoomMultiplier}
+              activeKindleMode={activeKindleMode}
+              showKindleUi={showKindleUi}
+              showKindleAa={showKindleAa}
+              loading={loading}
+              error={error}
+              tocOpen={tocOpen}
+              selectedPassage={selectedPassage}
+              selectionMenuExpanded={selectionMenuExpanded}
+              isTouchDraggingSelection={isTouchDraggingSelection}
+              pendingNoteDraft={pendingNoteDraft}
+              activeAnnotation={activeAnnotation}
+              annotationNoteInput={annotationNoteInput}
+              savingAnnotation={savingAnnotation}
+              quoteToast={quoteToast}
+              onToggleKindleAa={() => setShowKindleAa((v) => !v)}
+              onToggleKindleMode={toggleKindleMode}
+              onUpdatePrefs={updatePrefs}
+              onAdjustPdfZoom={(updater) => {
+                pendingPinchScrollRef.current = null;
+                setPdfZoomMultiplier(updater);
+              }}
+              onResetPdfZoom={() => {
+                pendingPinchScrollRef.current = null;
+                setPdfZoomMultiplier(PDF_ZOOM_DEFAULT);
+              }}
+              onDefineFromSelection={handleDefineFromSelection}
+              onExpandSelectionMenu={() => setSelectionMenuExpanded(true)}
+              onDismissSelection={() => {
+                setSelectedPassage(null);
+                setSelectionMenuExpanded(false);
+                setPendingNoteDraft(false);
+                clearReaderSelection();
+              }}
+              onCreateHighlightFromSelection={(color, openNoteAfter) =>
+                void handleCreateHighlightFromSelection(color, openNoteAfter)
               }
-              className="lbl box-btn h-11 min-w-[78px] px-3 sm:min-w-[92px] sm:px-4"
-              aria-label="Next page"
-            >
-              Next
-              <CaretRight size={15} weight="bold" />
-            </button>
+              onFindInBookFromSelection={handleFindInBookFromSelection}
+              onSaveSelectedQuote={handleSaveSelectedQuote}
+              onCloseActiveAnnotation={() => setActiveAnnotation(null)}
+              onSetAnnotationComposerMode={(mode) =>
+                setActiveAnnotation((prev) =>
+                  prev ? { ...prev, composerMode: mode } : null
+                )
+              }
+              onAnnotationNoteInputChange={setAnnotationNoteInput}
+              onUpdateActiveAnnotation={(patch) =>
+                void handleUpdateActiveAnnotation(patch)
+              }
+              onPromoteAnnotationToQuote={handlePromoteAnnotationToQuote}
+              onDeleteActiveAnnotation={() => void handleDeleteActiveAnnotation()}
+              onDismissQuoteToast={() => setQuoteToast(null)}
+            />
           </div>
+
+          {(!activeKindleMode || showKindleUi) && (
+            <ReaderBottomBar
+              book={book}
+              activeKindleMode={activeKindleMode}
+              loading={loading}
+              pdfPage={pdfPage}
+              pdfNumPages={pdfNumPages}
+              progressPct={progressPct}
+              onPrevPage={handlePrevPage}
+              onNextPage={handleNextPage}
+            />
           )}
         </div>
       )}

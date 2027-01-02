@@ -143,6 +143,7 @@ describe("reader prefs (localStorage)", () => {
     for (const preset of READER_COMFORT_PRESETS) {
       expect(preset.patch.fontSizePct).toBeGreaterThanOrEqual(85);
       expect(preset.patch.fontSizePct).toBeLessThanOrEqual(155);
+      expect(preset.label).not.toMatch(/paper|sepia|night/i);
     }
   });
 });

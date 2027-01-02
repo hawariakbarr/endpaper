@@ -1338,7 +1338,7 @@ export function BookDetailSheet({
                     ? "Saved in browser storage for offline reading"
                     : "Download ebook into browser storage for offline reading"
                 }
-                className={`lbl hidden h-8 items-center gap-1 rounded-full border px-2.5 text-[10px] transition-colors md:inline-flex ${
+                className={`lbl hidden h-8 items-center gap-1 rounded-full border px-2.5 text-[10px] transition-colors lg:inline-flex ${
                   offlineCached
                     ? "border-transparent bg-[var(--sage-soft)] text-[var(--sage)]"
                     : "border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--rule)] hover:text-[var(--ink)]"
