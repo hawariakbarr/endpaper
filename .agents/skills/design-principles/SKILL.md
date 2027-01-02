@@ -10,7 +10,7 @@ Durable decision rules for Endpaper (`Ex Libris, Mila`). Apply these in priority
 1. **Data integrity over speed.** Never lose user books, reading progress, annotations, or Personal Journal pages. Keep SQLite WAL writes atomic, migrations backward-compatible, and backups verifiable (`verify-local-storage`).
 2. **Calm editorial clarity over feature density.** Preserve the quiet book-and-paper aesthetic across `paper` and `night` Themes. Reject raw external metadata clutter, noisy chrome, or controls that crowd the shelf (see `docs/adr/0001-dual-collections-and-fixed-genre-taxonomy.md`).
 3. **Small-VPS survivability over heavy tooling.** Production shares a 2-vCPU, 3.6 GiB RAM Linux host with zero GPU. Prefer local SQLite, FTS5, and bounded serial workers over external services, GPU models, or unbounded RAM spikes (see `docs/adr/0003-local-pdf2epub-service-and-dual-format-storage.md`).
-4. **Cross-device usability over desktop-only polish.** Every interaction must work on `375px` mobile touch screens and `1280px–1440px` desktops with zero horizontal overflow, zero scroll traps, and real mouse-wheel/touch scrolling.
+4. **Cross-device usability over desktop-only polish.** Every interaction must work on `375px` mobile touch screens and `1280px` to `1440px` desktops with zero horizontal overflow, zero scroll traps, and real mouse-wheel/touch scrolling.
 5. **Deep, single-source modules over clever abstractions.** Compute layout, ranking, and storage invariants in one pure function shared by UI and tests. Never let JS and CSS guess each other's geometry.
 
 ## Architectural invariants

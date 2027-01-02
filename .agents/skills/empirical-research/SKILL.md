@@ -14,7 +14,7 @@ Investigate a new ask or idea with primary evidence and a cheap falsifying check
 
 ### 2. Map to project goals and baseline numbers
 - Identify which subsystem rows in `project-goals` the change touches.
-- Measure the current baseline from the real codebase, SQLite DB schema, or live isolated run — never estimate from memory.
+- Measure the current baseline from the real codebase, SQLite DB schema, or live isolated run. Never estimate from memory.
 - **Done when:** At least one concrete before-number (latency, RAM, viewport width, test count, or failure mode) is recorded from a command output.
 
 ### 3. Inspect primary sources

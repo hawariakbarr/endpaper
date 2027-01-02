@@ -137,6 +137,14 @@ export function ReaderOverlays({
   onDeleteActiveAnnotation,
   onDismissQuoteToast
 }: ReaderOverlaysProps) {
+  const activeNotes = activeAnnotation
+    ? getAnnotationNotes(activeAnnotation.annotation)
+    : [];
+  const activeStyleKind = activeAnnotation
+    ? getAnnotationStyleKind(activeAnnotation.annotation)
+    : "highlight";
+  const isComposing = Boolean(activeAnnotation?.composerMode);
+
   return (
     <>
       {activeKindleMode && !loading && !error && !tocOpen && !showKindleUi && (
@@ -636,19 +644,10 @@ export function ReaderOverlays({
               )}
             </div>
           ) : activeAnnotation ? (
-            (() => {
-              const activeNotes = getAnnotationNotes(
-                activeAnnotation.annotation
-              );
-              const activeStyleKind = getAnnotationStyleKind(
-                activeAnnotation.annotation
-              );
-              const isComposing = activeAnnotation.composerMode !== null;
-              return (
-                <div
-                  data-testid="annotation-inspector-card"
-                  className="flex flex-col gap-2.5"
-                >
+            <div
+              data-testid="annotation-inspector-card"
+              className="flex flex-col gap-2.5"
+            >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <p className="serif line-clamp-2 text-xs italic text-[var(--muted)] [overflow-wrap:anywhere]">
@@ -943,8 +942,6 @@ export function ReaderOverlays({
                     </div>
                   </div>
                 </div>
-              );
-            })()
           ) : (
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-medium text-[var(--cobalt)]">

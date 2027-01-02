@@ -141,6 +141,21 @@ export function ReaderDrawer({
   onSaveDictionaryNote,
   onPlayDictionaryAudio
 }: ReaderDrawerProps) {
+  const drawerGroups = groupAnnotationsByLocation(
+    annotations.filter((a) => {
+      if (highlightFilterColor !== "all" && a.color !== highlightFilterColor) {
+        return false;
+      }
+      if (highlightNotesOnly && getAnnotationNotes(a).length === 0) {
+        return false;
+      }
+      return true;
+    })
+  );
+  const formatBookmarks = bookmarks.filter((bm) =>
+    book.ebookFormat === "pdf" ? bm.pageNumber !== undefined : Boolean(bm.cfi)
+  );
+
   return (
     <aside
       data-testid="reader-drawer"
@@ -334,33 +349,12 @@ export function ReaderDrawer({
                 No highlights yet. Select any passage in the book to highlight
                 in color or add a hidden reading note.
               </p>
+            ) : drawerGroups.length === 0 ? (
+              <p className="py-6 text-center text-xs text-[var(--muted)]">
+                No highlights match the current filter.
+              </p>
             ) : (
-              (() => {
-                const drawerFiltered = annotations.filter((a) => {
-                  if (
-                    highlightFilterColor !== "all" &&
-                    a.color !== highlightFilterColor
-                  ) {
-                    return false;
-                  }
-                  if (
-                    highlightNotesOnly &&
-                    getAnnotationNotes(a).length === 0
-                  ) {
-                    return false;
-                  }
-                  return true;
-                });
-                const drawerGroups = groupAnnotationsByLocation(drawerFiltered);
-                if (drawerGroups.length === 0) {
-                  return (
-                    <p className="py-6 text-center text-xs text-[var(--muted)]">
-                      No highlights match the current filter.
-                    </p>
-                  );
-                }
-                return (
-                  <div className="space-y-4">
+              <div className="space-y-4">
                     {drawerGroups.map((group) => (
                       <div key={group.key}>
                         <p className="lbl mb-1.5 max-w-full truncate text-[9.5px] text-[var(--muted)]">
@@ -449,8 +443,6 @@ export function ReaderDrawer({
                       </div>
                     ))}
                   </div>
-                );
-              })()
             )}
           </div>
         )}
@@ -472,22 +464,13 @@ export function ReaderDrawer({
                 : "Bookmark current page"}
             </button>
 
-            {(() => {
-              const formatBookmarks = bookmarks.filter((bm) =>
-                book.ebookFormat === "pdf"
-                  ? bm.pageNumber !== undefined
-                  : Boolean(bm.cfi)
-              );
-              if (formatBookmarks.length === 0) {
-                return (
-                  <p className="py-6 text-center text-xs text-[var(--muted)]">
-                    No bookmarks yet. Tap the bookmark icon on any page to save
-                    your place.
-                  </p>
-                );
-              }
-              return (
-                <ul className="space-y-1.5">
+            {formatBookmarks.length === 0 ? (
+              <p className="py-6 text-center text-xs text-[var(--muted)]">
+                No bookmarks yet. Tap the bookmark icon on any page to save your
+                place.
+              </p>
+            ) : (
+              <ul className="space-y-1.5">
                   {formatBookmarks.map((bm) => (
                     <li
                       key={bm.id}
@@ -521,8 +504,7 @@ export function ReaderDrawer({
                     </li>
                   ))}
                 </ul>
-              );
-            })()}
+            )}
           </div>
         )}
 

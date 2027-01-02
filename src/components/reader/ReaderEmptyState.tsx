@@ -42,6 +42,15 @@ export function ReaderEmptyState({
   const isRemoteDownloading = Boolean(
     activeDownloadJob && !isTerminalAttachStatus(activeDownloadJob.status)
   );
+  const metricsLine =
+    isRemoteDownloading && activeDownloadJob
+      ? formatDownloadMetricsLine({
+          receivedBytes: activeDownloadJob.receivedBytes,
+          totalBytes: activeDownloadJob.totalBytes,
+          percent: activeDownloadJob.percent,
+          speedBytesPerSec: activeDownloadJob.speedBytesPerSec
+        })
+      : null;
 
   return (
     <div className="flex h-full w-full flex-1 overflow-y-auto overscroll-contain px-4 py-8">
@@ -84,17 +93,8 @@ export function ReaderEmptyState({
             </div>
           </>
         ) : isRemoteDownloading && activeDownloadJob ? (
-          (() => {
-            const metricsLine = formatDownloadMetricsLine({
-              receivedBytes: activeDownloadJob.receivedBytes,
-              totalBytes: activeDownloadJob.totalBytes,
-              percent: activeDownloadJob.percent,
-              speedBytesPerSec: activeDownloadJob.speedBytesPerSec
-            });
-
-            return (
-              <>
-                <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--cobalt-soft,rgba(79,116,168,0.12))] text-[var(--cobalt)]">
+          <>
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--cobalt-soft,rgba(79,116,168,0.12))] text-[var(--cobalt)]">
                   <BookOpenText size={26} />
                 </div>
                 <h3 className="serif mt-5 max-w-full text-2xl font-normal text-[var(--ink)] [overflow-wrap:anywhere]">
@@ -157,8 +157,6 @@ export function ReaderEmptyState({
                   </div>
                 </div>
               </>
-            );
-          })()
         ) : (
           <>
             <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--sage-soft)] text-[var(--sage)]">
