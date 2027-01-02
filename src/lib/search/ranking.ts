@@ -351,7 +351,7 @@ export function promoteUnmatchedEbookMatches(
   candidates: BookSearchCandidate[],
   discovered: EbookMatch[],
   resolveSourceMeta: (match: EbookMatch) => SourceMetaEntry,
-  maxTotal = 12,
+  maxTotal = 20,
   rawQuery = ""
 ): BookSearchCandidate[] {
   if (discovered.length === 0) return candidates.slice(0, maxTotal);

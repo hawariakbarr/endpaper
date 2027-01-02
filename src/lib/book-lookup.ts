@@ -478,7 +478,7 @@ export async function searchBooksHybrid(
             const fastMerged = promoteUnmatchedLegalMatches(
               fastAttached,
               localCatalogHits,
-              12,
+              20,
               query
             );
             if (fastMerged.length > 0) {
@@ -626,7 +626,7 @@ export async function searchBooksHybrid(
       const merged = promoteUnmatchedLegalMatches(
         attached,
         legalEbooks,
-        12,
+        20,
         query
       );
 

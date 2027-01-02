@@ -681,7 +681,7 @@ export function resolveSourceMeta(match: EbookMatch): SourceMetaEntry {
 export function promoteUnmatchedLegalMatches(
   candidates: BookSearchCandidate[],
   discovered: EbookMatch[],
-  maxTotal = 12,
+  maxTotal = 20,
   rawQuery = ""
 ): BookSearchCandidate[] {
   return promoteUnmatchedEbookMatches(
