@@ -65,8 +65,19 @@ function isPidAlive(pid) {
   }
 }
 
-function readRepoBuildId() {
-  const buildIdPath = path.join(REPO_ROOT, ".next", "BUILD_ID");
+function resolveDistDir(flagDistDir) {
+  const explicit =
+    (typeof flagDistDir === "string" && flagDistDir.trim()) ||
+    (process.env.NEXT_DIST_DIR || "").trim();
+  if (explicit) return explicit;
+  if (fs.existsSync(path.join(REPO_ROOT, ".next-verify", "BUILD_ID"))) {
+    return ".next-verify";
+  }
+  return ".next";
+}
+
+function readRepoBuildId(distDir = ".next") {
+  const buildIdPath = path.join(REPO_ROOT, distDir, "BUILD_ID");
   if (!fs.existsSync(buildIdPath)) return null;
   return fs.readFileSync(buildIdPath, "utf8").trim();
 }
@@ -135,10 +146,11 @@ async function cmdLaunch(flags) {
     throw new Error("Refusing to launch verification on production port 3000.");
   }
 
-  const buildId = readRepoBuildId();
+  const distDir = resolveDistDir(flags["dist-dir"]);
+  const buildId = readRepoBuildId(distDir);
   if (!buildId) {
     throw new Error(
-      "Missing .next/BUILD_ID. Run `npm run build` in /opt/ex-libris-mila first."
+      `Missing ${distDir}/BUILD_ID. Run \`npm run build:verify\` (or \`npm run build\` in CI) first.`
     );
   }
 
@@ -166,7 +178,7 @@ async function cmdLaunch(flags) {
     "config",
     "public",
     "node_modules",
-    ".next"
+    distDir
   ]) {
     const src = path.join(REPO_ROOT, entry);
     const dst = path.join(appDir, entry);
@@ -186,6 +198,7 @@ async function cmdLaunch(flags) {
     env: {
       ...process.env,
       NODE_ENV: "production",
+      NEXT_DIST_DIR: distDir,
       APP_URL: url,
       EMAIL_CAPTURE_FILE: emailCaptureFile,
       OWNER_EMAIL,
@@ -216,6 +229,7 @@ async function cmdLaunch(flags) {
     emailCaptureFile,
     logFile,
     evidenceDir,
+    distDir,
     buildId,
     gitSha: readGitSha(),
     owner: {
@@ -271,9 +285,10 @@ async function cmdLaunch(flags) {
 
 async function cmdDoctor(flags) {
   const state = readState(flags["run-id"]);
+  const distDir = state.distDir || ".next";
   const checks = {
     pidAlive: isPidAlive(state.pid),
-    buildMatches: readRepoBuildId() === state.buildId,
+    buildMatches: readRepoBuildId(distDir) === state.buildId,
     isolatedDataDir:
       state.dataDir.startsWith(INSTANCE_BASE) &&
       fs.existsSync(state.dbPath) &&
